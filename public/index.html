@@ -969,6 +969,15 @@
             <div id="mgp-usage" class="mgp-usage"></div>
           </div>
           <div class="mlc-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🛡️</span><div><b>Conexiones bloqueadas</b><small>Quien prueba keys de clientes: 4 fallos → 1 min, luego 10 min, 1 hora, 6 horas y bloqueo permanente. El cliente te da el código que le sale (ej. MG-12).</small></div></div>
+            <form id="mgp-unblock" class="mgp-actions" autocomplete="off">
+              <input id="mgp-unblock-code" type="text" placeholder="Código, ej. MG-12" maxlength="12">
+              <button class="btn-secondary" type="submit">Quitar bloqueo</button>
+            </form>
+            <p id="mgp-msg3" class="panel-hint"></p>
+            <div id="mgp-blocks"></div>
+          </div>
+          <div class="mlc-card">
             <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🛒</span><div><b>Venta de Manguito Pro</b><small>Plan mensual (con límites cada 3 horas y por semana) y créditos (sin límites). Se paga con Yape como el resto de la tienda.</small></div></div>
             <form id="mgs-form" autocomplete="off">
               <label class="mgp-check"><input type="checkbox" id="mgs-enabled" /> Mostrar Manguito Pro a la venta en la tienda</label>

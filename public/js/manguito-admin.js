@@ -61,7 +61,25 @@
           u.byTier.map(r => `<tr><td>${esc(TIER_NAMES[r.tier] || r.tier)}</td><td>${r.calls}</td><td>${usd(r.usd)}</td></tr>`).join("") +
           `</tbody></table>`
         : `<p class="text-muted">Todavía no hay uso este mes.</p>`);
+    renderBlocks(v.keyBlocks || []);
     renderStore(v);
+  }
+
+  // ── Conexiones bloqueadas por probar keys ──
+  function renderBlocks(list) {
+    if (!$("mgp-blocks")) return;
+    const left = ms => { const m = Math.ceil((ms - Date.now()) / 60000); return m < 60 ? `${Math.max(1, m)} min` : `${Math.ceil(m / 60)} h`; };
+    $("mgp-blocks").innerHTML = !list.length ? `<p class="text-muted">Ninguna conexión bloqueada.</p>`
+      : `<table class="mgp-table"><thead><tr><th>Código</th><th>Conexión</th><th>Bloqueo</th><th>Fallos</th><th></th></tr></thead><tbody>` +
+        list.map(b => `<tr><td><b>${esc(b.code)}</b></td><td>${esc(b.conn)}</td>` +
+          `<td>${b.permanent ? "⛔ Permanente" : "⏳ " + esc(left(b.lockedUntil))}</td><td>${Number(b.totalFails) || 0}</td>` +
+          `<td><button type="button" class="btn-secondary btn-sm" data-unblock="${Number(b.id)}">Quitar</button></td></tr>`).join("") +
+        `</tbody></table>`;
+  }
+  async function unblock(id) {
+    msg("Quitando…", "mgp-msg3");
+    try { render(await call("DELETE", `/key-blocks/${encodeURIComponent(id)}`)); msg("✅ Desbloqueada: ya puede volver a entrar con su key.", "mgp-msg3"); }
+    catch (err) { msg("⚠️ " + err.message, "mgp-msg3"); }
   }
 
   // ── Venta (plan mensual y créditos) ──
@@ -205,6 +223,19 @@
         msg("✅ Clave agregada. Tócale «Probar» para confirmar que tiene saldo.");
       } catch (err) { msg("⚠️ " + err.message); }
     });
+    if ($("mgp-unblock")) {
+      $("mgp-unblock").addEventListener("submit", async e => {
+        e.preventDefault();
+        const c = $("mgp-unblock-code").value.trim().toUpperCase().replace(/^MG-?/, "");
+        if (!/^\d{1,9}$/.test(c)) { msg("⚠️ Escribe el código que le sale al cliente, ej. MG-12.", "mgp-msg3"); return; }
+        await unblock(c);
+        $("mgp-unblock-code").value = "";
+      });
+      $("mgp-blocks").addEventListener("click", e => {
+        const b = e.target.closest("[data-unblock]");
+        if (b && confirm("¿Quitar el bloqueo de esta conexión?")) unblock(b.dataset.unblock);
+      });
+    }
     $("mgp-test").addEventListener("click", async () => {
       msg("Probando…");
       try { showTest(await call("POST", "/test")); } catch (err) { msg("⚠️ " + err.message); }

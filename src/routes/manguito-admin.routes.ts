@@ -4,6 +4,7 @@ import {
   addCredential, editCredential, deleteCredential, storeAdminView, saveStoreConfig, giftToPhone,
 } from "../services/manguito.service";
 import { usageSummary, monthSpendByCredential } from "../db/manguito.repository";
+import { listKeyBlocks, clearKeyBlock } from "../services/manguito-key-guard.service";
 
 // ── Configuración › 🥭 Manguito Pro (solo admin) ──
 // Las claves nunca vuelven al navegador: solo sus últimos 4 caracteres.
@@ -28,6 +29,7 @@ function view() {
     clientMonthlyCap: c.clientMonthlyCap,
     monthlyCap: c.monthlyCap,
     usage: usageSummary(),
+    keyBlocks: listKeyBlocks(),
     ...storeAdminView(),
   };
 }
@@ -84,6 +86,13 @@ router.post("/keys/:id/test", async (req, res) => {
 router.post("/test", async (_req, res) => {
   const r = await testAiConnection();
   res.json({ ...r, view: view() });
+});
+
+// Conexiones bloqueadas por probar keys de clientes: quitar el bloqueo
+// (el cliente da el código «MG-123» que le sale en pantalla).
+router.delete("/key-blocks/:id", (req, res) => {
+  if (!clearKeyBlock(req.params.id)) { res.status(404).json({ message: "Ese bloqueo ya no existe." }); return; }
+  res.json(view());
 });
 
 export default router;
