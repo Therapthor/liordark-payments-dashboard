@@ -352,8 +352,9 @@ async function withCredential<T>(
       if (cred.failedAt || !cred.lastOkAt || now - cred.lastOkAt > 3600e3) updateCredential(cred.id, { failedAt: null, failKind: "", lastOkAt: Date.now() });
       return { value, cred };
     } catch (err) {
-      // Pedido muy pesado para esa clave: no es culpa de la clave (no se pausa); se prueba la siguiente.
-      if (err instanceof PayloadTooLargeError) {
+      // Pedido muy pesado para esa clave, o contenido bloqueado por su intermediario
+      // (451): no es culpa de la clave (no se pausa); se prueba la siguiente.
+      if (err instanceof PayloadTooLargeError || isBlocked(err)) {
         lastErr = err;
         if (!canSwitch()) throw err;
         continue;
@@ -383,6 +384,7 @@ function usageOf(u: any): Usage {
 export function friendlyApiError(err: unknown): string {
   if (err instanceof NoCredentialError) return err.message;
   if (isTooLarge(err)) return TOO_LARGE_TEXT;
+  if (isBlocked(err)) return BLOCKED_TEXT;
   let A: typeof Anthropic;
   try { A = sdk(); } catch { return "Manguito Pro no pudo iniciar (falta la librería de la API)."; }
   const kind = credentialFailure(err);
@@ -799,6 +801,10 @@ export class PayloadTooLargeError extends Error {
   constructor(public credLabel: string, public custom: boolean) { super("Pedido demasiado grande (HTTP 413)"); }
 }
 const isTooLarge = (err: unknown) => err instanceof PayloadTooLargeError || (err as any)?.status === 413;
+// 451: el intermediario de una clave con dirección personalizada bloqueó el
+// contenido (filtro o censura propia). La API oficial nunca responde 451.
+const isBlocked = (err: unknown) => (err as any)?.status === 451;
+const BLOCKED_TEXT = "El proveedor de la IA bloqueó este contenido (no es por el tamaño del archivo). Prueba con otro archivo o con otra pregunta.";
 const TOO_LARGE_TEXT = "El archivo es muy pesado para enviarlo ahora. Prueba con uno más liviano o en un mensaje aparte.";
 const NOTICE_DROPPED = "⚠️ Algún archivo era muy pesado para enviarlo ahora y no pude leerlo. Prueba con uno más liviano o en un mensaje aparte.\n\n";
 
@@ -1535,6 +1541,7 @@ export function safeErr(err: unknown): string {
   const status = e?.status ? `HTTP ${e.status} · ` : "";
   // 413: el proveedor devuelve una página HTML de nginx; no sirve de nada copiarla.
   if (e instanceof PayloadTooLargeError || e?.status === 413) return "HTTP 413 · pedido demasiado pesado para la dirección de la clave";
+  if (e?.status === 451) return "HTTP 451 · el intermediario de la clave bloqueó el contenido";
   // Sin claves ni datos: solo el tipo y el mensaje del proveedor, recortado.
   const msg = String(e?.error?.error?.message || e?.message || e || "desconocido")
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-…").replace(/\s+/g, " ").slice(0, 300);
@@ -1580,6 +1587,8 @@ function noteChatError(err: unknown): void {
     ? (err.custom
       ? `La clave «${err.credLabel}» usa una dirección personalizada que rechaza mensajes de más de ~1 MB; se están recortando adjuntos (imágenes, documentos y cuadros de video). Si pasa seguido, usa la dirección oficial o pide al proveedor subir el límite.`
       : `La clave «${err.credLabel}» rechazó un mensaje por pesado (HTTP 413); se están recortando adjuntos.`)
+    : isBlocked(err)
+    ? "Una clave con dirección personalizada (intermediario) está bloqueando contenido (HTTP 451: filtro o censura del intermediario, no es por tamaño). La API oficial de Anthropic no hace esto: usa una clave oficial sin dirección personalizada."
     : undefined;
   chatErrors.push({ at: now, kind: safeErr(err), hint });
   while (chatErrors.length && now - chatErrors[0]!.at > 10 * 60e3) chatErrors.shift();
