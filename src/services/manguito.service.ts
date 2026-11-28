@@ -352,6 +352,12 @@ async function withCredential<T>(
       if (cred.failedAt || !cred.lastOkAt || now - cred.lastOkAt > 3600e3) updateCredential(cred.id, { failedAt: null, failKind: "", lastOkAt: Date.now() });
       return { value, cred };
     } catch (err) {
+      // Pedido muy pesado para esa clave: no es culpa de la clave (no se pausa); se prueba la siguiente.
+      if (err instanceof PayloadTooLargeError) {
+        lastErr = err;
+        if (!canSwitch()) throw err;
+        continue;
+      }
       const kind = credentialFailure(err);
       if (!kind) throw err;
       updateCredential(cred.id, { failedAt: Date.now(), failKind: kind });
@@ -376,6 +382,7 @@ function usageOf(u: any): Usage {
 /** Mensaje de error de la API apto para mostrar (sin claves ni detalles internos). */
 export function friendlyApiError(err: unknown): string {
   if (err instanceof NoCredentialError) return err.message;
+  if (isTooLarge(err)) return TOO_LARGE_TEXT;
   let A: typeof Anthropic;
   try { A = sdk(); } catch { return "Manguito Pro no pudo iniciar (falta la librería de la API)."; }
   const kind = credentialFailure(err);
@@ -583,6 +590,123 @@ function buildHistory(conversationId: number, summaryUpto: number): Anthropic.Me
   });
 }
 
+// ── Tamaño del pedido ──
+// Algunas claves usan una dirección personalizada (un intermediario con nginx)
+// que rechaza pedidos de más de ~1 MB con «413 Request Entity Too Large».
+// Antes de enviar se estima el tamaño y, si no cabe, se recorta en este orden:
+// 1) imágenes y cuadros de video de turnos anteriores, 2) texto de documentos
+// anteriores, 3) los turnos más viejos, 4) lo más pesado del mensaje actual
+// (se avisa al cliente). El texto del mensaje actual nunca se toca.
+export const BUDGET_CUSTOM_BYTES = 900_000;       // dirección personalizada (nginx ~1 MB)
+export const BUDGET_OFFICIAL_BYTES = 25_000_000;  // API oficial: igual que antes
+const REQUEST_OVERHEAD_BYTES = 4_000;             // modelo, opciones, etiquetas
+const OLD_DOC_TEXT_CHARS = 6_000;                 // documentos de texto anteriores, recortados
+
+/** Tope de bytes del pedido según la clave (la dirección personalizada es más estricta). */
+export function requestBudget(cred: { baseUrl: string }): number {
+  return cred.baseUrl ? BUDGET_CUSTOM_BYTES : BUDGET_OFFICIAL_BYTES;
+}
+
+function blockBytes(b: any): number {
+  if (!b || typeof b !== "object") return 0;
+  if (b.type === "text") return Buffer.byteLength(JSON.stringify(String(b.text ?? ""))) + 40;
+  const src = b.source;
+  const data = typeof src?.data === "string" ? src.data : "";
+  return (src?.type === "text" ? Buffer.byteLength(JSON.stringify(data)) : data.length) + Buffer.byteLength(String(b.title ?? "")) + 150;
+}
+
+function messageBytes(m: any): number {
+  return Array.isArray(m.content) ? m.content.reduce((s: number, b: any) => s + blockBytes(b), 30) : Buffer.byteLength(JSON.stringify(String(m.content ?? ""))) + 30;
+}
+
+/** Tamaño aproximado (bytes) del pedido ya serializado. */
+export function estimateRequestBytes(system: string, messages: any[]): number {
+  return REQUEST_OVERHEAD_BYTES + Buffer.byteLength(JSON.stringify(system)) + messages.reduce((s, m) => s + messageBytes(m), 0);
+}
+
+const isMedia = (b: any) => b?.type === "image";
+const isDoc = (b: any) => b?.type === "document";
+
+/** Reemplaza los bloques que cumplen `pick` por una nota corta (sin repetirla seguida). */
+function swapBlocks(m: any, pick: (b: any) => boolean, note: string): any {
+  if (!Array.isArray(m.content)) return m;
+  const out: any[] = [];
+  for (const b of m.content) {
+    if (!pick(b)) { out.push(b); continue; }
+    const prev = out[out.length - 1];
+    if (!(prev?.type === "text" && prev.text === note)) out.push({ type: "text", text: note });
+  }
+  return { ...m, content: out };
+}
+
+export type FitResult = { messages: any[]; bytes: number; fits: boolean; droppedCurrent: boolean; shrunk: boolean };
+
+/**
+ * Ajusta el historial para que el pedido quepa en `budget` bytes. No modifica
+ * `messages` (devuelve copias). El último mensaje es el del cliente (actual).
+ */
+export function fitRequest(system: string, messages: any[], budget: number): FitResult {
+  let msgs: any[] = messages.slice();
+  const size = () => estimateRequestBytes(system, msgs);
+  const before = size();
+  const done = (droppedCurrent: boolean): FitResult => ({ messages: msgs, bytes: size(), fits: size() <= budget, droppedCurrent, shrunk: size() < before });
+  if (before <= budget) return done(false);
+  const last = () => msgs.length - 1;
+
+  // 1) Imágenes y cuadros de video de turnos anteriores (los más viejos primero).
+  for (let i = 0; i < last() && size() > budget; i++) {
+    if (msgs[i].role === "user") msgs[i] = swapBlocks(msgs[i], isMedia, "[imagen anterior omitida]");
+  }
+  // 2) Documentos anteriores: primero se recorta el texto; después se omiten.
+  for (let pass = 0; pass < 2 && size() > budget; pass++) {
+    for (let i = 0; i < last() && size() > budget; i++) {
+      const m = msgs[i];
+      if (m.role !== "user" || !Array.isArray(m.content)) continue;
+      msgs[i] = { ...m, content: m.content.map((b: any) => {
+        if (!isDoc(b)) return b;
+        if (pass === 1) return { type: "text", text: "[documento anterior omitido]" };
+        const data = b.source?.type === "text" ? String(b.source.data || "") : "";
+        return data.length > OLD_DOC_TEXT_CHARS
+          ? { ...b, source: { ...b.source, data: data.slice(0, OLD_DOC_TEXT_CHARS) + "\n[…documento anterior recortado]" } } : b;
+      }) };
+    }
+  }
+  // 3) Turnos más viejos (siempre queda el actual y se empieza en un mensaje del cliente).
+  while (size() > budget && msgs.length > 1) {
+    msgs = msgs.slice(1);
+    while (msgs.length > 1 && msgs[0].role !== "user") msgs = msgs.slice(1);
+  }
+  // 4) El mensaje actual: se suelta lo más pesado (nunca su texto) hasta que quepa.
+  let droppedCurrent = false;
+  const cur = msgs[last()];
+  if (size() > budget && cur?.role === "user" && Array.isArray(cur.content)) {
+    let blocks: any[] = cur.content.slice();
+    const weight = (b: any) => (isMedia(b) || isDoc(b) ? blockBytes(b) : 0);
+    const put = () => { msgs[last()] = { ...cur, content: blocks }; };
+    while (size() > budget) {
+      let k = -1;
+      blocks.forEach((b, j) => { if (weight(b) > 0 && (k < 0 || weight(b) > weight(blocks[k]))) k = j; });
+      if (k < 0) break;
+      blocks = blocks.filter((_, j) => j !== k);
+      droppedCurrent = true;
+      put();
+    }
+    if (droppedCurrent) {
+      blocks = [{ type: "text", text: "[Se omitieron adjuntos del cliente porque eran muy pesados para enviarlos. Dile con amabilidad que no pudiste verlos y que los envíe más livianos o en un mensaje aparte.]" }, ...blocks];
+      put();
+    }
+  }
+  return done(droppedCurrent);
+}
+
+/** El proveedor (o su nginx) rechazó el pedido por pesado, incluso ya recortado. */
+export class PayloadTooLargeError extends Error {
+  constructor(public credLabel: string, public custom: boolean) { super("Pedido demasiado grande (HTTP 413)"); }
+}
+const isTooLarge = (err: unknown) => err instanceof PayloadTooLargeError || (err as any)?.status === 413;
+const TOO_LARGE_TEXT = "El archivo es muy pesado para enviarlo ahora. Prueba con uno más liviano o en un mensaje aparte.";
+const NOTICE_DROPPED = "⚠️ Algún archivo era muy pesado para enviarlo ahora y no pude leerlo. Prueba con uno más liviano o en un mensaje aparte.\n\n";
+
 function systemPrompt(customerId: number, conv: AiConversation | null): string {
   const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/");
   const memory = customerState(customerId).memory.trim();
@@ -666,6 +790,8 @@ export async function runChat(opts: {
   let status = "ok" as "ok" | "stopped" | "refusal" | "error";
   let errorMessage = "";
   let credId = "";
+  let notice = "";        // aviso al cliente (adjuntos que no cupieron); va antes de la respuesta
+  let noticeSent = false;
   try {
     const route = await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind);
     // Un archivo para descargar no entra en el rápido (se cortaría a la mitad).
@@ -679,11 +805,13 @@ export async function runChat(opts: {
     // Experto puede pensar a fondo (nunca xhigh ni max).
     const effort: Effort = tier === "rapido" ? "low" : tier === "equilibrado" && route.effort === "high" ? "medium" : route.effort;
     const conv = getConversation(customerId, conversationId);
+    const system = systemPrompt(customerId, conv);
+    const history = buildHistory(conversationId, conv?.summaryUpto ?? 0);
     const base = {
       model: cfg.model,
       max_tokens: cfg.maxTokens,
-      system: systemPrompt(customerId, conv),
-      messages: buildHistory(conversationId, conv?.summaryUpto ?? 0),
+      system,
+      messages: history,
       thinking: tier === "rapido" ? { type: "disabled" as const } : { type: "adaptive" as const },
       output_config: { effort },
       cache_control: { type: "ephemeral" as const }, // la conversación queda en caché: releerla cuesta ~10 %
@@ -692,14 +820,14 @@ export async function runChat(opts: {
     // Respaldo del lado de la API (si el modelo declina, sigue otro de su
     // misma familia, nunca Fable). Si el proveedor no lo acepta, se repite
     // sin él (un 400 no cobra tokens).
-    const open = (client: Anthropic, withFallback: boolean) => withFallback && cfg.fallback
+    const open = (client: Anthropic, withFallback: boolean, messages: Anthropic.MessageParam[]) => withFallback && cfg.fallback
       ? client.beta.messages.stream({
           ...base,
-          messages: base.messages as Anthropic.Beta.BetaMessageParam[],
+          messages: messages as Anthropic.Beta.BetaMessageParam[],
           betas: ["server-side-fallback-2026-07-01"],
           fallbacks: [{ model: cfg.fallback }],
         }, { signal })
-      : client.messages.stream(base, { signal });
+      : client.messages.stream({ ...base, messages }, { signal });
 
     const consume = async (stream: ReturnType<typeof open>) => {
       text = ""; // un intento fallido con otra clave no dejó texto
@@ -708,6 +836,7 @@ export async function runChat(opts: {
           model = ev.message?.model || model;
           usage = usageOf(ev.message?.usage);
         } else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") {
+          if (notice && !noticeSent) { noticeSent = true; emit({ type: "text", text: notice }); }
           text += ev.delta.text;
           emit({ type: "text", text: ev.delta.text });
         } else if (ev.type === "message_delta") {
@@ -730,12 +859,34 @@ export async function runChat(opts: {
 
     // Con la primera clave disponible; si esa se quedó sin saldo (o la
     // rechazan) antes de escribir nada, sigue con la siguiente de la lista.
-    const { cred } = await withCredential(async client => {
+    const attempt = async (client: Anthropic, messages: Anthropic.MessageParam[]) => {
       try {
-        await consume(open(client, true));
+        await consume(open(client, true, messages));
       } catch (err) {
         if (!(err instanceof sdk().BadRequestError) || credentialFailure(err) || text || !cfg.fallback || signal.aborted) throw err;
-        await consume(open(client, false));
+        await consume(open(client, false, messages));
+      }
+    };
+    const { cred } = await withCredential(async (client, c) => {
+      // Cada clave tiene su tope de tamaño (la dirección personalizada, ~900 KB).
+      const budget = requestBudget(c);
+      const plan = fitRequest(system, history, budget);
+      notice = plan.droppedCurrent ? NOTICE_DROPPED : "";
+      if (plan.shrunk) console.warn(`ℹ️ Manguito Pro: pedido recortado a ~${Math.round(plan.bytes / 1024)} KB (tope ${Math.round(budget / 1024)} KB, clave «${c.label}»)`);
+      try {
+        await attempt(client, plan.messages);
+      } catch (err) {
+        if (!isTooLarge(err) || text || signal.aborted) throw err;
+        // 413: un único reintento con un tope a la mitad.
+        console.warn(`⚠️ Manguito Pro: la clave «${c.label}» rechazó un pedido de ~${Math.round(plan.bytes / 1024)} KB (413); reintento con tope menor`);
+        const tight = fitRequest(system, history, Math.floor(budget / 2));
+        notice = tight.droppedCurrent ? NOTICE_DROPPED : "";
+        try {
+          await attempt(client, tight.messages);
+        } catch (err2) {
+          if (isTooLarge(err2)) throw new PayloadTooLargeError(c.label, !!c.baseUrl);
+          throw err2;
+        }
       }
     }, () => !text && !signal.aborted);
     credId = cred.id;
@@ -751,6 +902,7 @@ export async function runChat(opts: {
   if (model && (usage.inputTokens || usage.outputTokens)) {
     logUsage({ customerId, kind: "chat", tier, model, credId, ...usage, costUsd: costUsd(model, usage), source: source.kind });
   }
+  if (noticeSent && status !== "error") text = notice + text;
   if (status === "refusal" && !text.trim()) text = "Lo siento, con eso no puedo ayudarte. ¿Te ayudo con otra cosa?";
   const messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
   emit({ type: "done", status, messageId, ...(errorMessage ? { message: errorMessage } : {}) });
@@ -1283,6 +1435,8 @@ const limaStamp = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0,
 export function safeErr(err: unknown): string {
   const e = err as any;
   const status = e?.status ? `HTTP ${e.status} · ` : "";
+  // 413: el proveedor devuelve una página HTML de nginx; no sirve de nada copiarla.
+  if (e instanceof PayloadTooLargeError || e?.status === 413) return "HTTP 413 · pedido demasiado pesado para la dirección de la clave";
   // Sin claves ni datos: solo el tipo y el mensaje del proveedor, recortado.
   const msg = String(e?.error?.error?.message || e?.message || e || "desconocido")
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-…").replace(/\s+/g, " ").slice(0, 300);
@@ -1317,21 +1471,27 @@ function reportKeyProblem(cred: AiCredential, kind: FailKind): void {
 }
 
 // Errores al responder: 3 o más en 10 minutos → incidencia.
-const chatErrors: { at: number; kind: string }[] = [];
+const chatErrors: { at: number; kind: string; hint?: string | undefined }[] = [];
 function noteChatError(err: unknown): void {
   if (err instanceof NoCredentialError) {
     incident("Manguito Pro: no hay claves activas", "Nadie puede usar el chat. Agrega o activa una clave en Configuración › 🥭 Manguito Pro.");
     return;
   }
   const now = Date.now();
-  chatErrors.push({ at: now, kind: safeErr(err) });
+  const hint = err instanceof PayloadTooLargeError
+    ? (err.custom
+      ? `La clave «${err.credLabel}» usa una dirección personalizada que rechaza mensajes de más de ~1 MB; se están recortando adjuntos (imágenes, documentos y cuadros de video). Si pasa seguido, usa la dirección oficial o pide al proveedor subir el límite.`
+      : `La clave «${err.credLabel}» rechazó un mensaje por pesado (HTTP 413); se están recortando adjuntos.`)
+    : undefined;
+  chatErrors.push({ at: now, kind: safeErr(err), hint });
   while (chatErrors.length && now - chatErrors[0]!.at > 10 * 60e3) chatErrors.shift();
   if (chatErrors.length >= 3) {
     const counts = new Map<string, number>();
     for (const e of chatErrors) counts.set(e.kind, (counts.get(e.kind) || 0) + 1);
     incident("Manguito Pro: errores seguidos al responder",
       `${chatErrors.length} respuestas fallaron en los últimos 10 minutos.\n\n` +
-      [...counts].map(([k, n]) => `• ${n}× ${k}`).join("\n") + `\n\nClaves:\n${keyStates()}`);
+      [...counts].map(([k, n]) => `• ${n}× ${k}`).join("\n") +
+      [...new Set(chatErrors.map(e => e.hint).filter(Boolean))].map(h => `\n\n💡 ${h}`).join("") + `\n\nClaves:\n${keyStates()}`);
     chatErrors.length = 0;
   }
 }
