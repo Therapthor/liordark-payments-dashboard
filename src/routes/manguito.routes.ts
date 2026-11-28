@@ -34,9 +34,10 @@ const MAX_PDF_BYTES_PER_MESSAGE = 15 * MB;
 const VIDEO_MAX_BYTES = 15 * MB;       // el video nunca se sube: el navegador saca cuadros
 const MAX_TEXT_DOC_CHARS = 200_000;   // ~50 mil tokens
 // Tope por kind (el navegador ya comprime imágenes y cuadros).
-const UPLOAD_LIMIT: Record<UploadKind, number> = { image: 4 * MB, frame: 1.5 * MB, pdf: 10 * MB, text: 900 * 1024 };
+const UPLOAD_LIMIT: Record<UploadKind, number> = { image: 4 * MB, frame: 1.5 * MB, pdf: 10 * MB, text: 900 * 1024, pdfpage: 600 * 1024 };
+const MAX_PDF_PAGES_SHOWN = 12;        // capturas de páginas por PDF (el navegador manda hasta 12)
 // Nadie llena el disco: como mucho 80 archivos o 120 MB por hora.
-const HOURLY_UPLOADS = 80;
+const HOURLY_UPLOADS = 140;
 const HOURLY_BYTES = 120 * MB;
 
 /** Nombre de archivo seguro para mostrar (sin rutas ni caracteres raros). */
@@ -127,7 +128,7 @@ router.get("/conversations/:id", (req, res) => {
       id: m.id, role: m.role, text: m.text, images: m.images.map(imageUrl), status: m.status,
       files: m.files.map(f => f.kind === "video"
         ? { kind: "video", name: f.name, bytes: f.bytes, duration: f.duration, thumb: f.frames[0] && getUpload(f.frames[0]) ? imageUrl(f.frames[0]) : null }
-        : { kind: f.kind, name: f.name, bytes: f.bytes, available: !!getUpload(f.id) }),
+        : { kind: f.fromPdf ? "pdf" : f.kind, name: f.name, bytes: f.bytes, available: !!getUpload(f.id) }),
       label: (TIERS as Record<string, { label: string }>)[m.tier]?.label || "",
     })),
   });
@@ -191,7 +192,10 @@ function sniffImage(buf: Buffer): string | null {
 // POST /api/store/ai/upload — multipart: file (o image, el de antes) + kind:
 //   image  foto (JPG/PNG/WEBP/GIF, 4 MB)
 //   frame  cuadro de un video (el navegador saca hasta 8; el video no se sube)
-//   pdf    documento PDF (10 MB, hasta 100 páginas)
+//   pdf    documento PDF (10 MB, hasta 100 páginas); solo si el navegador no pudo leerlo
+//   pdfpage captura JPG de una página de PDF con imágenes (el navegador lee el
+//          PDF con pdf.js: manda su texto como «text» y estas capturas aparte;
+//          el servidor las describe en pocas palabras y nunca las abre)
 //   text   texto de un documento (txt, csv, código… o lo que el navegador
 //          sacó de un Word/Excel/PowerPoint), en UTF-8
 // El servidor web deja pasar ~1 MB por pedido: lo más grande llega en
@@ -208,9 +212,9 @@ setInterval(() => { const now = Date.now(); for (const [id, p] of partialUploads
 
 /** Revisa el archivo completo: devuelve su tipo o un error para el cliente. */
 function checkUpload(kind: UploadKind, buf: Buffer): { mediaType: string } | { error: string } {
-  if (kind === "image" || kind === "frame") {
+  if (kind === "image" || kind === "frame" || kind === "pdfpage") {
     const mediaType = sniffImage(buf);
-    if (!mediaType || (kind === "frame" && mediaType === "image/gif")) return { error: "Solo imágenes JPG, PNG, WEBP o GIF." };
+    if (!mediaType || (kind !== "image" && mediaType === "image/gif")) return { error: "Solo imágenes JPG, PNG, WEBP o GIF." };
     return { mediaType };
   }
   if (kind === "pdf") {
@@ -239,7 +243,7 @@ router.post("/upload", (req, res) => {
     let p: PartialUpload;
     if (part === 0) {
       const kindRaw = String(body.kind || "image");
-      const kind: UploadKind = (["image", "frame", "pdf", "text"] as const).find(k => k === kindRaw) || "image";
+      const kind: UploadKind = (["image", "frame", "pdf", "text", "pdfpage"] as const).find(k => k === kindRaw) || "image";
       const total = Math.min(MAX_PARTS, Math.max(1, Math.floor(Number(body.total) || 1)));
       const recent = recentUploadBytes(customerId);
       if (recent.count >= HOURLY_UPLOADS || recent.bytes > HOURLY_BYTES) {
@@ -317,6 +321,17 @@ router.post("/chat", async (req, res) => {
     if (!up) { res.status(400).json({ message: "Uno de los documentos ya no está disponible. Vuelve a adjuntarlo." }); return; }
     if (up.kind === "pdf") pdfBytes += up.bytes;
     files.push({ kind: up.kind as "pdf" | "text", id, name: up.name || (up.kind === "pdf" ? "documento.pdf" : "documento.txt"), bytes: up.bytes });
+  }
+  // PDF leído en el navegador: pdfs = [{ doc: id del texto, pages: [{ id, n }] }]
+  const pdfs: any[] = Array.isArray(req.body?.pdfs) ? req.body.pdfs.slice(0, MAX_DOCS) : [];
+  for (const g of pdfs) {
+    const f = files.find(x => x.kind === "text" && x.id === String(g?.doc));
+    const pages: { id: string; n: number }[] = Array.isArray(g?.pages) ? g.pages.slice(0, MAX_PDF_PAGES_SHOWN + 1).map((q: any) => ({ id: String(q?.id), n: Math.floor(Number(q?.n)) })) : [];
+    if (!f || f.kind !== "text" || pages.length > MAX_PDF_PAGES_SHOWN || pages.some(q => !(q.n >= 1 && q.n <= 100000) || !own(q.id, ["pdfpage"]))) {
+      res.status(400).json({ message: "Una página del PDF ya no está disponible. Vuelve a adjuntarlo." }); return;
+    }
+    f.fromPdf = true;
+    if (pages.length) f.pages = pages;
   }
   if (pdfBytes > MAX_PDF_BYTES_PER_MESSAGE) { res.status(400).json({ message: "Los PDF de un mensaje suman más de 15 MB. Envíalos por separado." }); return; }
   const v = req.body?.video;

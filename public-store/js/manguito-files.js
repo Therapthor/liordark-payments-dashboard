@@ -473,7 +473,7 @@
 
   /** Prepara un documento para mandarlo: PDF tal cual; lo demás, como texto.
    *  Se reconoce por su contenido (no solo por la extensión). */
-  async function readDocument(file) {
+  async function readDocument(file, opts) {
     const name = file.name || "documento";
     const ext = (name.match(/\.([a-z0-9]+)$/i) || [, ""])[1].toLowerCase();
     const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
@@ -485,7 +485,15 @@
     const locked = () => userErr(`«${name}» tiene contraseña. Ábrelo, quítale la contraseña y vuelve a enviarlo.`);
     if (isPdf || ext === "pdf") {
       if (!isPdf) throw userErr(`«${name}» no es un PDF válido.`);
-      if (file.size > 10 * 1024 * 1024) throw userErr("El PDF pesa más de 10 MB.");
+      // Se lee aquí (pdf.js): texto + capturas de las páginas con imágenes. Si no se puede
+      // (dañado, con contraseña, la librería no cargó), se sube el PDF tal cual.
+      if (file.size <= 30 * 1024 * 1024 && window.MangoPdf) {
+        try {
+          const r = await window.MangoPdf.read(file, opts && opts.onProgress);
+          return { kind: "text", fromPdf: true, blob: new Blob([r.text], { type: "text/plain" }), name, note: r.note, shots: r.shots, pages: r.pages };
+        } catch (err) { /* sigue: PDF tal cual */ }
+      }
+      if (file.size > 10 * 1024 * 1024) throw userErr("El PDF pesa más de 10 MB y no pude leerlo aquí. Prueba con uno más liviano.");
       return { kind: "pdf", blob: file, name, note: "" };
     }
     let text;

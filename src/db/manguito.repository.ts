@@ -68,6 +68,8 @@ db.exec(`
   const up = (db.prepare(`PRAGMA table_info(ai_uploads)`).all() as { name: string }[]).map(c => c.name);
   if (!up.includes("kind")) db.exec(`ALTER TABLE ai_uploads ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'`); // image | pdf | text | frame
   if (!up.includes("name")) db.exec(`ALTER TABLE ai_uploads ADD COLUMN name TEXT NOT NULL DEFAULT ''`);
+  // Descripción corta de una página de PDF (pdfpage), hecha una sola vez por la IA.
+  if (!up.includes("description")) db.exec(`ALTER TABLE ai_uploads ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
   const msg = (db.prepare(`PRAGMA table_info(ai_messages)`).all() as { name: string }[]).map(c => c.name);
   if (!msg.includes("files")) db.exec(`ALTER TABLE ai_messages ADD COLUMN files TEXT NOT NULL DEFAULT '[]'`);
 }
@@ -159,7 +161,9 @@ if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).som
 export type AiConversation = { id: number; title: string; createdAt: string; updatedAt: string; summary: string; compacted: number; summaryUpto: number };
 /** Adjunto que no es imagen: documento (pdf/texto) o video (sus cuadros). */
 export type AiFile =
-  | { kind: "pdf" | "text"; id: string; name: string; bytes: number }
+  | { kind: "pdf" | "text"; id: string; name: string; bytes: number;
+      /** PDF leído en el navegador: `id` es su texto; `pages` son capturas (kind pdfpage) de las páginas con imágenes. */
+      fromPdf?: boolean; pages?: { id: string; n: number }[] }
   | { kind: "video"; name: string; bytes: number; duration: number; frames: string[] };
 export type AiMessage = {
   id: number; conversationId: number; role: "user" | "assistant"; text: string;
@@ -179,7 +183,7 @@ function toMessage(r: any): AiMessage {
 
 /** Todos los archivos subidos de un mensaje (imágenes, documentos y cuadros de video). */
 export function attachmentIds(m: AiMessage): string[] {
-  return [...m.images, ...m.files.flatMap(f => f.kind === "video" ? f.frames : [f.id])];
+  return [...m.images, ...m.files.flatMap(f => f.kind === "video" ? f.frames : [f.id, ...(f.pages ?? []).map(p => p.id)])];
 }
 
 export function listConversations(customerId: number, limit = 60): AiConversation[] {
@@ -229,16 +233,21 @@ export function addMessage(m: {
   return Number(r.lastInsertRowid);
 }
 
-export type UploadKind = "image" | "pdf" | "text" | "frame";
-export type AiUpload = { id: string; customerId: number; mediaType: string; kind: UploadKind; name: string; bytes: number };
+export type UploadKind = "image" | "pdf" | "text" | "frame" | "pdfpage";
+export type AiUpload = { id: string; customerId: number; mediaType: string; kind: UploadKind; name: string; bytes: number; description: string };
 
 export function saveUpload(id: string, customerId: number, mediaType: string, bytes: number, kind: UploadKind = "image", name = ""): void {
   db.prepare(`INSERT INTO ai_uploads (id, customer_id, media_type, bytes, kind, name) VALUES (?, ?, ?, ?, ?, ?)`).run(id, customerId, mediaType, bytes, kind, name);
 }
 
 export function getUpload(id: string): AiUpload | null {
-  const r = db.prepare(`SELECT id, customer_id AS customerId, media_type AS mediaType, kind, name, bytes FROM ai_uploads WHERE id = ?`).get(id) as any;
+  const r = db.prepare(`SELECT id, customer_id AS customerId, media_type AS mediaType, kind, name, bytes, description FROM ai_uploads WHERE id = ?`).get(id) as any;
   return r ?? null;
+}
+
+/** Guarda la descripción corta de una página de PDF (para no repetirla). */
+export function setUploadDescription(id: string, description: string): void {
+  db.prepare(`UPDATE ai_uploads SET description = ? WHERE id = ?`).run(description, id);
 }
 
 /** Cuánto subió el cliente en la última hora (para que nadie llene el disco). */
@@ -258,7 +267,7 @@ export type UsageSource = "plan" | "credits" | "free";
 
 /** Guarda el gasto; si salió de los créditos, los descuenta (nunca bajan de 0). */
 export const logUsage = db.transaction((u: {
-  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory"; tier?: string; model: string; credId?: string;
+  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage"; tier?: string; model: string; credId?: string;
   inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUsd: number; source?: UsageSource;
 }): void => {
   db.prepare(`

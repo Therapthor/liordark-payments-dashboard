@@ -13,6 +13,7 @@
   const CHUNK = 900 * 1024;            // el servidor web deja pasar ~1 MB por pedido: lo grande va en partes
   const IMG_MAX_SIDE = 1568;          // más grande no mejora y gasta más tokens
   const UPLOAD_MAX_BYTES = 900 * 1024; // el servidor web acepta hasta ~1 MB por pedido
+  const IMG_TARGET_BYTES = 350 * 1024; // cada foto pesa poco: la dirección de la clave de la API puede rechazar pedidos de ~1 MB
   const PAY_WINDOW_MS = 5 * 60 * 1000;
   const POLL_MS = 4000;
   const POLL_MAX_MS = 15 * 60 * 1000;
@@ -483,9 +484,17 @@
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // PNG transparente → fondo blanco
       ctx.drawImage(img, 0, 0, w, h);
       let blob = null;
-      for (const q of [0.85, 0.75, 0.62, 0.5]) {
-        blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", q));
-        if (blob && blob.size <= UPLOAD_MAX_BYTES) break;
+      // Hasta ~350 KB: primero baja la calidad y, si aún pesa, reduce el tamaño.
+      for (let step = 0; step < 4; step++) {
+        for (const q of [0.82, 0.7, 0.58, 0.46]) {
+          blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", q));
+          if (blob && blob.size <= IMG_TARGET_BYTES) break;
+        }
+        if (blob && blob.size <= IMG_TARGET_BYTES) break;
+        w = Math.max(1, Math.round(w * 0.8)); h = Math.max(1, Math.round(h * 0.8));
+        canvas.width = w; canvas.height = h;
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
       }
       if (!blob || blob.size > UPLOAD_MAX_BYTES) throw new Error("La imagen es muy pesada.");
       return blob;
@@ -505,7 +514,8 @@
         return `<div class="${cls} video" title="${esc(p.name)}">${p.url ? `<img src="${esc(p.url)}" alt="">` : ""}<span class="mg-thumb-badge">▶ ${p.duration ? fmtDur(p.duration) : "video"}</span>${rm(p)}</div>`;
       }
       return `<div class="${cls}"><img src="${esc(p.url)}" alt="">${rm(p)}</div>`;
-    }).join("") + (state.pending.some(p => p.kind === "video") ? `<p class="mg-thumbs-note">🎬 ${VIDEO_NOTE}</p>` : "");
+    }).join("") + (state.pending.some(p => p.kind === "video") ? `<p class="mg-thumbs-note">🎬 ${VIDEO_NOTE}</p>` : "") +
+      state.pending.filter(p => p.loading && p.status).map(p => `<p class="mg-thumbs-note" role="status">📄 ${esc(p.status)}</p>`).join("");
     updateSend();
   }
   $("mg-thumbs").addEventListener("click", e => {
@@ -567,9 +577,22 @@
     state.pending.push(p);
     renderThumbs();
     try {
-      const d = await window.MangoFiles.readDocument(file);
-      p.docKind = d.kind;
+      const isPdf = p.docKind === "pdf";
+      const setStatus = t => { if (p.status !== t) { p.status = t; renderThumbs(); } };
+      if (isPdf) setStatus("Leyendo PDF…");
+      const d = await window.MangoFiles.readDocument(file, {
+        onProgress: e => setStatus(e.phase === "text" ? `Leyendo PDF… página ${e.page}/${e.total}` : `Mirando imágenes… ${e.page}/${e.total}`),
+      });
+      p.docKind = d.fromPdf ? "pdf" : d.kind;
+      if (d.fromPdf) setStatus("Subiendo…");
       p.id = (await uploadBlob(d.blob, d.kind, d.name)).id;
+      if (d.shots && d.shots.length) {
+        p.pages = [];
+        for (const sh of d.shots) {
+          p.pages.push({ id: (await uploadBlob(sh.blob, "pdfpage", `pagina-${sh.n}.jpg`)).id, n: sh.n });
+        }
+      }
+      p.status = "";
       p.loading = false;
       if (d.note) toast(`«${d.name}»: ${d.note}`);
     } catch (err) {
@@ -664,6 +687,7 @@
     const imgs = ready.filter(p => p.kind === "image");
     const images = imgs.map(p => p.id);
     const docs = ready.filter(p => p.kind === "doc").map(p => p.id);
+    const pdfs = ready.filter(p => p.kind === "doc" && p.pages && p.pages.length).map(p => ({ doc: p.id, pages: p.pages }));
     const vid = ready.find(p => p.kind === "video");
     const video = vid ? { name: vid.name, bytes: vid.bytes, duration: vid.duration, frames: vid.frames } : null;
     const shownFiles = ready.filter(p => p.kind !== "image").map(p => p.kind === "video"
@@ -688,7 +712,7 @@
       const res = await fetch(API + "/chat", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: state.convId, text, images, docs, video }),
+        body: JSON.stringify({ conversationId: state.convId, text, images, docs, pdfs, video }),
         signal: state.controller.signal,
       });
       if (!res.ok) {

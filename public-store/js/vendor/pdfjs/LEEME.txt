@@ -1,0 +1,5 @@
+Mozilla pdf.js (pdfjs-dist) 5.7.284, licencia Apache-2.0 (ver LICENSE).
+Se sirve desde nuestro propio dominio (la CSP de /manguito/ no deja cargar nada de afuera).
+Archivos: pdf.min.mjs, pdf.worker.min.mjs y wasm/*_nowasm_fallback.js (decodificadores JPX/JBIG2 en JS).
+Para actualizar: npm i pdfjs-dist@<versión> en una carpeta temporal y copiar esos mismos archivos
+(build/pdf.min.mjs, build/pdf.worker.min.mjs, wasm/*_nowasm_fallback.js y licencias). Usar siempre >= 4.2.67.
