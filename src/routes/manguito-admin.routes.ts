@@ -17,7 +17,7 @@ function view() {
     configured: isAiConfigured(),
     credentials: listCredentials().map(k => ({
       id: k.id, label: k.label, kind: k.kind, tail: k.secret.slice(-4), baseUrl: k.baseUrl,
-      enabled: k.enabled, ...credentialState(k), failedAt: k.failedAt, lastOkAt: k.lastOkAt,
+      enabled: k.enabled, reader: !!k.reader, ...credentialState(k), failedAt: k.failedAt, lastOkAt: k.lastOkAt,
       monthUsd: spend[k.id] ?? 0,
     })),
     phones: c.phones,

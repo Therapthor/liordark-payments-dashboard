@@ -73,6 +73,11 @@ db.exec(`
   const msg = (db.prepare(`PRAGMA table_info(ai_messages)`).all() as { name: string }[]).map(c => c.name);
   if (!msg.includes("files")) db.exec(`ALTER TABLE ai_messages ADD COLUMN files TEXT NOT NULL DEFAULT '[]'`);
 }
+// Resumen de los archivos de un mensaje (lo escribe el «lector» una sola vez y
+// se reutiliza en los turnos siguientes; ver services/manguito.service.ts).
+if (!(db.prepare(`PRAGMA table_info(ai_messages)`).all() as { name: string }[]).some(c => c.name === "digest")) {
+  db.exec(`ALTER TABLE ai_messages ADD COLUMN digest TEXT NOT NULL DEFAULT ''`);
+}
 // «Cerebro» de cada cliente: lo que Manguito recuerda de él entre
 // conversaciones, y la pausa de 1 hora cuando gasta mucho de golpe.
 db.exec(`
@@ -168,6 +173,8 @@ export type AiFile =
 export type AiMessage = {
   id: number; conversationId: number; role: "user" | "assistant"; text: string;
   images: string[]; files: AiFile[]; tier: string; model: string; status: string; createdAt: string;
+  /** Resumen de los archivos adjuntos hecho por el lector ('' = no hay). */
+  digest: string;
 };
 
 function toMessage(r: any): AiMessage {
@@ -177,7 +184,7 @@ function toMessage(r: any): AiMessage {
   try { files = JSON.parse(r.files || "[]"); } catch { files = []; }
   return {
     id: r.id, conversationId: r.conversation_id, role: r.role, text: r.text, images, files: Array.isArray(files) ? files : [],
-    tier: r.tier, model: r.model, status: r.status, createdAt: r.created_at,
+    tier: r.tier, model: r.model, status: r.status, createdAt: r.created_at, digest: String(r.digest || ""),
   };
 }
 
@@ -233,6 +240,11 @@ export function addMessage(m: {
   return Number(r.lastInsertRowid);
 }
 
+/** Guarda el resumen de los archivos de un mensaje (para no volver a leerlos). */
+export function setMessageDigest(messageId: number, digest: string): void {
+  db.prepare(`UPDATE ai_messages SET digest = ? WHERE id = ?`).run(digest, messageId);
+}
+
 export type UploadKind = "image" | "pdf" | "text" | "frame" | "pdfpage";
 export type AiUpload = { id: string; customerId: number; mediaType: string; kind: UploadKind; name: string; bytes: number; description: string };
 
@@ -267,7 +279,7 @@ export type UsageSource = "plan" | "credits" | "free";
 
 /** Guarda el gasto; si salió de los créditos, los descuenta (nunca bajan de 0). */
 export const logUsage = db.transaction((u: {
-  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage"; tier?: string; model: string; credId?: string;
+  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage" | "digest"; tier?: string; model: string; credId?: string;
   inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUsd: number; source?: UsageSource;
 }): void => {
   db.prepare(`

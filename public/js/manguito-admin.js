@@ -12,7 +12,7 @@
     const m = Math.round((Date.now() - ms) / 60000);
     return m < 1 ? "recién" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`;
   };
-  const TIER_NAMES = { rapido: "⚡ Rápido (Haiku)", equilibrado: "🧠 Equilibrado (Sonnet)", experto: "🏆 Experto (Opus)", router: "🧭 Selector de modelo", compact: "📦 Compactar conversaciones", memory: "🧠 Memoria de clientes", test: "🔌 Pruebas de conexión" };
+  const TIER_NAMES = { rapido: "⚡ Rápido (Haiku)", equilibrado: "🧠 Equilibrado (Sonnet)", experto: "🏆 Experto (Opus)", router: "🧭 Selector de modelo", compact: "📦 Compactar conversaciones", memory: "🧠 Memoria de clientes", test: "🔌 Pruebas de conexión", pdfpage: "🖼️ Describir páginas de PDF", digest: "📖 Lectura de archivos" };
 
   const msg = (text, id) => { $(id || "mgp-msg").textContent = text || ""; };
 
@@ -24,13 +24,14 @@
       <div class="mgp-key-main">
         <b>${i + 1}. ${esc(k.label)}</b>
         <small>${k.kind === "authToken" ? "Token" : "Clave"} ••••${esc(k.tail)}${k.baseUrl ? " · " + esc(k.baseUrl) : ""} · este mes ${usd(k.monthUsd)}${k.lastOkAt ? " · respondió " + ago(k.lastOkAt) : ""}</small>
-        ${chip}
+        ${chip}${k.reader ? ` <span class="mgp-chip ok" title="Lee los archivos adjuntos (Haiku). No responde chats; solo es el último respaldo si las demás claves fallan.">📖 Lector de archivos</span>` : ""}
       </div>
       <div class="mgp-key-btns">
         <button type="button" class="btn-secondary btn-sm" data-act="up" ${i === 0 ? "disabled" : ""} title="Usar antes">↑</button>
         <button type="button" class="btn-secondary btn-sm" data-act="down" ${i === n - 1 ? "disabled" : ""} title="Usar después">↓</button>
         <button type="button" class="btn-secondary btn-sm" data-act="test">Probar</button>
         ${k.state === "paused" ? `<button type="button" class="btn-secondary btn-sm" data-act="reset">Quitar pausa</button>` : ""}
+        <button type="button" class="btn-secondary btn-sm" data-act="reader" title="Leer archivos (lector, Haiku)">${k.reader ? "Quitar de lector" : "Usar de lector"}</button>
         <button type="button" class="btn-secondary btn-sm" data-act="toggle">${k.enabled ? "Desactivar" : "Activar"}</button>
         <button type="button" class="btn-secondary btn-sm" data-act="delete">Borrar</button>
       </div>
@@ -212,7 +213,7 @@
     }
     $("mgp-add").addEventListener("submit", async e => {
       e.preventDefault();
-      const body = { label: $("mgp-label").value, baseUrl: $("mgp-base").value };
+      const body = { label: $("mgp-label").value, baseUrl: $("mgp-base").value, reader: $("mgp-reader").checked };
       if ($("mgp-key").value.trim()) body.apiKey = $("mgp-key").value.trim();
       else if ($("mgp-token").value.trim()) body.authToken = $("mgp-token").value.trim();
       else { msg("⚠️ Pega la clave de la API (o el token)."); return; }
@@ -220,6 +221,7 @@
       try {
         render(await call("POST", "/keys", body));
         ["mgp-label", "mgp-key", "mgp-token", "mgp-base"].forEach(id => { $(id).value = ""; });
+        $("mgp-reader").checked = false;
         msg("✅ Clave agregada. Tócale «Probar» para confirmar que tiene saldo.");
       } catch (err) { msg("⚠️ " + err.message); }
     });
@@ -252,7 +254,8 @@
           render(await call("DELETE", `/keys/${id}`)); msg("Clave borrada."); return;
         }
         const enabled = btn.textContent.trim() === "Activar";
-        const body = act === "up" || act === "down" ? { move: act } : act === "reset" ? { reset: true } : { enabled };
+        const body = act === "up" || act === "down" ? { move: act } : act === "reset" ? { reset: true }
+          : act === "reader" ? { reader: btn.textContent.trim() === "Usar de lector" } : { enabled };
         render(await call("PATCH", `/keys/${id}`, body));
         msg("");
       } catch (err) { msg("⚠️ " + err.message); }
