@@ -129,7 +129,7 @@
 
   function rowHtml(c) {
     const [label, cls] = STATUS[c.status] || STATUS.active;
-    const who = c.loggedIn ? `📱 ${esc(c.phone)} · ${esc(c.emailDomain || "sin correo")}` : "👤 Sin sesión";
+    const who = c.loggedIn && c.phone ? `📱 ${esc(c.phone)}` : "👤 Sin sesión";
     return `<button type="button" class="sca-row${c.unread ? " unread" : ""}${c.id === openId ? " on" : ""}" data-chat="${c.id}">
       <div class="sca-row-top"><b>#${c.id} · ${esc(TOPICS[c.topic] || "General")}</b><span class="soporte-badge ${cls}">${label}</span></div>
       <div class="sca-row-sub">${who} · ${esc(fmtDT(c.createdAt))} · ${c.msgCount} msj</div>
@@ -164,14 +164,17 @@
     lastMsgId = d.messages.length ? d.messages[d.messages.length - 1].id : 0;
     if (!keepScroll || atBottom) box.scrollTop = box.scrollHeight;
     const [label] = STATUS[d.status] || STATUS.active;
-    $("chat-info").innerHTML = `<b>#${d.id} · ${esc(TOPICS[d.topic] || "General")}</b> · ${label}<br><small>${d.loggedIn ? "📱 " + esc(d.phone) + " · " + esc(d.emailDomain || "sin correo") : "👤 Sin sesión"} · ${d.msgCount} mensajes · ${d.imageCount} imágenes · ${usd(d.costUsd)}${d.status === "closed" ? " · Motivo: " + esc(d.closeReason || "—") : d.handoffReason ? " · Pide persona: " + esc(d.handoffReason) : ""}</small>`;
+    $("chat-info").innerHTML = `<b>#${d.id} · ${esc(TOPICS[d.topic] || "General")}</b> · ${label}<br><small>${d.loggedIn && d.phone ? "📱 " + esc(d.phone) : "👤 Sin sesión"} · ${d.msgCount} mensajes · ${d.imageCount} imágenes · ${usd(d.costUsd)}${d.status === "closed" ? " · Motivo: " + esc(d.closeReason || "—") : d.handoffReason ? " · Pide persona: " + esc(d.handoffReason) : ""}</small>`;
     const closed = d.status === "closed";
+    chatData = d;
+    setToolsState(d);
     $("chat-reply").hidden = closed;
     $("chat-close").hidden = closed;
     $("chat-note").textContent = closed ? "Chat cerrado: no se puede responder." : d.status === "active" ? "La IA está atendiendo. Si escribes, la IA deja de responder y sigues tú." : "";
   }
   async function openChat(id) {
     openId = id;
+    accountsOpen = false; $("chat-accounts").hidden = true; $("chat-quick-edit").hidden = true;
     $("chat-detail").hidden = false;
     document.querySelector(".sca-grid").classList.add("detail-open");
     $("chat-msgs").innerHTML = `<p class="feed-empty">Cargando…</p>`;
@@ -212,13 +215,105 @@
 
   function setTab(t) {
     tab = t;
-    document.querySelectorAll("[data-soportes-tab]").forEach(b => b.classList.toggle("active", b.dataset.soportesTab === t));
-    $("soportes-reports").hidden = t !== "reports";
-    $("soportes-chats").hidden = t !== "chats";
+    document.querySelectorAll("[data-soportes-tab]").forEach(b => {
+      const on = b.dataset.soportesTab === t;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    ["reports", "chats", "unlocks"].forEach(name => { const el = $("soportes-" + name); if (el) el.hidden = t !== name; });
     clearInterval(listTimer);
     if (t === "chats") { loadList(); listTimer = setInterval(() => { if (!document.hidden) loadList(); }, 10000); }
     else { clearInterval(detailTimer); }
+    if (window.LiordarkSoportes && window.LiordarkSoportes.onTab) window.LiordarkSoportes.onTab(t);
   }
+
+  // ───────────── Respuestas rápidas y herramientas del chat ─────────────
+  let chatData = null, accountsOpen = false, quick = {};
+  const NO_LOGIN = "El cliente no inició sesión en este chat: no se pueden ver sus cuentas.";
+
+  function setToolsState(d) {
+    const can = !!d.canTools && d.status !== "closed";
+    document.querySelectorAll('#chat-quick [data-q="code"], #chat-quick [data-q="account"]').forEach(b => {
+      b.disabled = !can;
+      b.title = !d.canTools ? NO_LOGIN : d.status === "closed" ? "Chat cerrado" : "";
+    });
+    const bye = document.querySelector('#chat-quick [data-q="bye"]');
+    if (bye) bye.disabled = d.status === "closed";
+    const welcome = document.querySelector('#chat-quick [data-q="welcome"]');
+    if (welcome) welcome.disabled = d.status === "closed";
+    if (!can && accountsOpen) { accountsOpen = false; $("chat-accounts").hidden = true; }
+  }
+
+  async function loadQuick() {
+    try { const r = await call("GET", "/quick-replies", undefined, true); quick = {}; (r.replies || []).forEach(x => { quick[x.id] = x.text; }); } catch { /* sin red */ }
+  }
+
+  async function toggleAccounts(force) {
+    const box = $("chat-accounts");
+    if (!openId || !chatData || !chatData.canTools) { $("chat-note").textContent = NO_LOGIN; return; }
+    accountsOpen = force === undefined ? !accountsOpen : force;
+    box.hidden = !accountsOpen;
+    if (!accountsOpen) return;
+    box.innerHTML = `<p class="feed-empty">Cargando cuentas…</p>`;
+    const id = openId;
+    try {
+      const d = await call("GET", `/chats/${id}/accounts`);
+      if (id !== openId) return;
+      const act = d.active.map(a => `<div class="sp-acc-row" data-codes="${a.codesAccountId || ""}">
+          <div class="sp-acc-main"><b>${esc(a.platformTag || a.platform)}</b><span>${esc(a.email)}</span><small>${a.profileName ? esc(a.profileName) + " · " : ""}Vence ${esc(fmtDay(a.expiresAt))}</small></div>
+          ${a.codesAccountId ? `<button type="button" class="sp-btn-ink sp-btn-sm" data-sendcode="${a.codesAccountId}">🔑 Enviar código al chat</button>` : `<span class="sp-pill is-review">Sin códigos</span>`}
+        </div>`).join("");
+      const exp = d.expired.map(a => `<div class="sp-acc-row is-old"><div class="sp-acc-main"><b>${esc(a.platform)}</b><span>${esc(a.email)}</span><small>${a.profileName ? esc(a.profileName) + " · " : ""}Venció ${esc(fmtDay(a.expiresAt))}</small></div></div>`).join("");
+      box.innerHTML = `<div class="sp-acc-head"><b>Cuentas del cliente</b><button type="button" class="sp-link" data-acc-close>Cerrar ✕</button></div>
+        ${act || `<p class="sp-acc-none">No tiene cuentas vigentes.</p>`}
+        ${exp ? `<details class="sp-acc-old"><summary>Vencidas (${d.expired.length})</summary>${exp}</details>` : ""}
+        <p class="sp-acc-msg" id="chat-acc-msg"></p>`;
+    } catch (err) { box.innerHTML = `<p class="feed-empty">${esc(err.message)}</p>`; }
+  }
+  function fmtDay(iso) { if (!iso) return "—"; const [y, m, d] = String(iso).slice(0, 10).split("-"); return d && m && y ? `${d}/${m}/${y}` : iso; }
+
+  async function sendCode(accountId, btn) {
+    if (!openId) return;
+    const msgEl = $("chat-acc-msg");
+    btn.disabled = true;
+    try {
+      const d = await call("POST", `/chats/${openId}/send-code`, { accountId });
+      renderDetail(d);
+      if (quick.code && !$("chat-text").value.trim()) $("chat-text").value = quick.code;
+      if (msgEl) msgEl.textContent = `✅ Código enviado al chat. Le quedan ${d.remaining} consulta${d.remaining === 1 ? "" : "s"} hoy en esa cuenta.`;
+      loadList();
+    } catch (err) { if (msgEl) msgEl.textContent = "⚠️ " + err.message; }
+    btn.disabled = false;
+  }
+
+  async function quickAction(kind) {
+    if (!openId || !chatData) return;
+    const ta = $("chat-text");
+    if (kind === "welcome") {
+      if (!quick.welcome) await loadQuick();
+      ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + (quick.welcome || "");
+      ta.focus();
+    } else if (kind === "account") {
+      await toggleAccounts();
+    } else if (kind === "code") {
+      await toggleAccounts(true);
+    } else if (kind === "bye") {
+      if (!quick.bye) await loadQuick();
+      if (!confirm("¿Enviar la despedida y cerrar este chat?")) return;
+      try {
+        const text = ta.value.trim() || quick.bye;
+        await call("POST", `/chats/${openId}/reply`, { text });
+        ta.value = "";
+        renderDetail(await call("POST", `/chats/${openId}/close`, {}));
+        loadList();
+      } catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
+    } else if (kind === "edit") {
+      const f = $("chat-quick-edit");
+      f.hidden = !f.hidden;
+      if (!f.hidden) { await loadQuick(); f.querySelectorAll("[data-qe]").forEach(t => { t.value = quick[t.dataset.qe] || ""; }); }
+    }
+  }
+
   function initChats() {
     if (!$("soportes-chats")) return;
     document.querySelectorAll("[data-soportes-tab]").forEach(b => b.addEventListener("click", () => setTab(b.dataset.soportesTab)));
@@ -232,12 +327,34 @@
     $("chat-reply").addEventListener("submit", sendReply);
     $("chat-text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendReply(e); });
     $("chat-close").addEventListener("click", closeCurrent);
+    $("chat-quick").addEventListener("click", e => { const b = e.target.closest("[data-q]"); if (b && !b.disabled) quickAction(b.dataset.q); });
+    $("chat-accounts").addEventListener("click", e => {
+      if (e.target.closest("[data-acc-close]")) { toggleAccounts(false); return; }
+      const b = e.target.closest("[data-sendcode]"); if (b) sendCode(Number(b.dataset.sendcode), b);
+    });
+    $("chat-quick-edit").addEventListener("submit", async e => {
+      e.preventDefault();
+      const replies = Array.from($("chat-quick-edit").querySelectorAll("[data-qe]")).map(t => ({ id: t.dataset.qe, text: t.value }));
+      try {
+        const r = await call("POST", "/quick-replies", { replies });
+        quick = {}; r.replies.forEach(x => { quick[x.id] = x.text; });
+        $("chat-quick-edit").hidden = true; $("chat-note").textContent = "✅ Textos guardados.";
+      } catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
+    });
+    $("chat-quick-reset").addEventListener("click", async () => {
+      try {
+        const r = await call("POST", "/quick-replies", { reset: true });
+        quick = {}; r.replies.forEach(x => { quick[x.id] = x.text; });
+        $("chat-quick-edit").querySelectorAll("[data-qe]").forEach(t => { t.value = quick[t.dataset.qe] || ""; });
+      } catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
+    });
   }
   // Se llama desde boot() del panel, solo con la sesión iniciada.
   let started = false;
   function start() {
     if (started || !$("soportes-chats")) return;
     started = true;
+    loadQuick();
     refreshCounts();
     setInterval(() => { if (!document.hidden) refreshCounts(); }, 60000);
   }

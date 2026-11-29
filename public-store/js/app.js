@@ -2645,6 +2645,7 @@
             </header>
             <p class="sp-ticket-problem">${escapeHtml(t.problem)}</p>
             <ol class="sp-steps">${steps.map(s => `<li class="${s.on ? "on" : ""}"><span>${s.label}</span>${s.on && s.at ? `<small>${escapeHtml(spDate(s.at))}</small>` : ""}</li>`).join("")}</ol>
+            ${(t.replies || []).map(r => `<div class="sp-reply-msg"><span>💬 Soporte · ${escapeHtml(spDate(r.at))}</span><p>${escapeHtml(r.text).replace(/\n/g, "<br>")}</p></div>`).join("")}
             ${t.resolutionLabel ? `<p class="sp-ticket-result">✅ ${escapeHtml(t.resolutionLabel)}${t.resolution === "replaced" ? ` · <button type="button" class="sp-link" data-sp-go="dashboard">Ver en Mis cuentas</button>` : ""}</p>` : ""}
           </article>`;
       }).join("");

@@ -2612,6 +2612,7 @@
         </div>
         ${isCodes ? "" : `<div class="ticket-problem">${escapeHtml(t.problem)}</div>`}
         ${t.detail ? `<div class="ticket-detail">${escapeHtml(t.detail)}</div>` : ""}
+        ${(t.replies || []).map(r => `<div class="ticket-reply"><span>💬 Soporte · ${escapeHtml(fmtDateTime(sqliteToIso(r.at)))}</span><p>${escapeHtml(r.text).replace(/\n/g, "<br>")}</p></div>`).join("")}
         ${canForward ? `<button class="btn-wa btn-sm" data-act="ticket-send" data-id="${t.id}" type="button">${icon("send")}Enviar a mi cliente</button>` : ""}
       </article>`;
   }

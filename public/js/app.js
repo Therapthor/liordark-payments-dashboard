@@ -843,6 +843,12 @@
         if (window.LiordarkSoportes) window.LiordarkSoportes.load();
       }
 
+      // Un cliente bloqueado pidió que lo desbloqueen (Soportes › Desbloqueos).
+      if (evt.type === "unlock_request") {
+        playSound("support");
+        if (window.LiordarkSoportes) window.LiordarkSoportes.onUnlockEvent();
+      }
+
       // Chat de soporte con IA: alguien pidió una persona (suena) o llegó un mensaje / se cerró un chat.
       if (evt.type === "support_chat") {
         if (evt.kind === "waiting" || evt.kind === "message") playSound("support");
