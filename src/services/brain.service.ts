@@ -10,7 +10,6 @@ import { listPlatforms } from "../db/access.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
 import { createPendingAssignment } from "../db/pending-assignments.repository";
-import { sendEmail } from "./email.service";
 
 // ─────────────────────────────────────────────────────────────
 // CEREBRO DE CUENTAS — corre todas las noches a las 10 pm (y a mano desde
@@ -200,19 +199,7 @@ function notifyMoved(p: Prof, u: Unit, gift = 0): void {
     return;
   }
   createCustomerNotification(p.clientPhone, "account_replaced", u.platform, u.email, detail);
-  const row = db.prepare(`SELECT email FROM customers WHERE substr(phone, -9) = substr(?, -9) AND email != '' LIMIT 1`).get(p.clientPhone) as { email: string } | undefined;
-  if (row?.email) {
-    const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;line-height:1.5">` +
-      `<h2 style="margin:0 0 12px">Tu cuenta de ${escapeHtml(u.platform)} fue cambiada ✅</h2>` +
-      `<p>Te pasamos a otra cuenta para darte un mejor servicio. <b>Tus días se mantienen.</b></p>` +
-      `<p style="background:#f6f3ea;border-radius:10px;padding:12px 14px;white-space:pre-line">${escapeHtml(detail.split("\n\n")[0] ?? "")}</p>` +
-      `<p>También lo ves en <a href="https://liordark.com">liordark.com</a> › Mis cuentas.</p></div>`;
-    sendEmail(row.email, `Tu cuenta de ${u.platform} fue cambiada`, html).catch(() => {});
-  }
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+  // El correo (mismo diseño que los demás cambios de cuenta) sale solo de createCustomerNotification.
 }
 
 function freeExpired(p: Prof, u: Unit): void {

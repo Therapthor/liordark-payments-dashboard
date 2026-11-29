@@ -3,9 +3,13 @@ import {
   listMailConnections, deleteMailConnection, getMicrosoftClientId, setMicrosoftClientId,
   startOutlookLogin, outlookLoginStatus, connectGmail, testMailConnection,
 } from "../services/mail-connections.service";
+import { emailStatsLast7Days } from "../services/email.service";
 
 // Panel › Configuración › Correos (requiere sesión del panel).
 const router = Router();
+
+// Diagnóstico: correos de los últimos 7 días por tipo (solo totales, sin direcciones).
+router.get("/stats", (_req, res) => { res.json(emailStatsLast7Days()); });
 
 router.get("/", (_req, res) => {
   res.json({ microsoftClientId: getMicrosoftClientId(), connections: listMailConnections() });

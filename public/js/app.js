@@ -365,6 +365,7 @@
         if (window.LiordarkBrain) window.LiordarkBrain.load();
         window.LiordarkAccess.loadPasswordChangePending();
       }
+      if (window.LiordarkMasivo) window.LiordarkMasivo.load();
       if (window.LiordarkFullRenewals) window.LiordarkFullRenewals.load();
     }
     if (view === "access" && window.LiordarkAccess) window.LiordarkAccess.load();

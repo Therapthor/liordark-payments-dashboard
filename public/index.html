@@ -723,6 +723,41 @@
           </div>
         </div>
 
+        <!-- 📣 PRIMER MASIVO — aviso de una sola vez (campanita + correo). Ver public/js/masivo.js. -->
+        <div class="panel-header standalone">
+          <h2>📣 Primer masivo <small class="text-muted">(se usa una sola vez)</small></h2>
+        </div>
+        <div class="mlc-card" id="masivo-card">
+          <p class="panel-hint" id="masivo-loading">Cargando…</p>
+          <div id="masivo-done" hidden>
+            <p class="masivo-lock" id="masivo-done-text"></p>
+            <div class="masivo-progress" id="masivo-done-progress"></div>
+          </div>
+          <div id="masivo-run" hidden>
+            <p class="masivo-lock" id="masivo-run-title"></p>
+            <div class="masivo-bar"><i id="masivo-bar-fill"></i></div>
+            <div class="masivo-progress" id="masivo-progress"></div>
+            <p class="form-error" id="masivo-pause-reason" hidden></p>
+            <button type="button" class="btn-secondary btn-sm" id="masivo-pause-btn">⏸ Pausar</button>
+            <button type="button" class="btn-primary btn-sm" id="masivo-resume-btn" hidden>▶ Reanudar</button>
+          </div>
+          <form id="masivo-form" hidden autocomplete="off">
+            <p class="panel-hint">Avisa que el WhatsApp ya no existe y que todo es en liordark.com. Solo por campanita y correo, una sola vez: después de enviarlo este cuadro queda bloqueado.</p>
+            <label class="mgp-label" for="masivo-subject">Asunto del correo</label>
+            <input id="masivo-subject" maxlength="150" />
+            <label class="mgp-label" for="masivo-message">Mensaje (campanita y correo)</label>
+            <textarea id="masivo-message" rows="9" maxlength="2000"></textarea>
+            <label class="masivo-check"><input type="checkbox" id="masivo-wholesalers" /> Incluir también a los mayoristas (su campanita, y correo si también tienen cuenta en la tienda con correo)</label>
+            <div class="masivo-counts" id="masivo-counts"></div>
+            <details class="masivo-preview" open>
+              <summary>Vista previa del correo</summary>
+              <iframe id="masivo-preview" title="Vista previa del correo" sandbox="" class="masivo-iframe"></iframe>
+            </details>
+            <p class="form-error" id="masivo-error" hidden></p>
+            <button type="submit" class="btn-primary" id="masivo-send-btn">📣 Enviar a todos…</button>
+          </form>
+        </div>
+
         <!-- OTRAS PLATAFORMAS (sin cerebro, ej. YouTube): solo aparecen si hay algo.
              RENOVADOS — ver public/js/full-renewals.js. -->
         <div id="full-renewals-wrap" hidden>
@@ -1063,6 +1098,9 @@
             </form>
             <p class="form-error" id="mlc-g-error" hidden></p>
           </div>
+
+          <h3 class="mlc-title">Diagnóstico de correos · últimos 7 días</h3>
+          <div class="mlc-card" id="mail-stats"><p class="panel-hint">Cargando…</p></div>
 
           <h3 class="mlc-title">Correos conectados</h3>
           <div id="mlc-list" class="mlc-list"><p class="panel-hint">Cargando…</p></div>
@@ -2138,6 +2176,7 @@
   <script src="js/soportes.js"></script>
   <script src="js/full-renewals.js"></script>
   <script src="js/brain.js"></script>
+  <script src="js/masivo.js"></script>
   <script src="js/course-admin.js"></script>
   <script src="js/mango.js"></script>
   <script src="js/mango-views.js"></script>

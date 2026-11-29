@@ -1,34 +1,119 @@
 import { Resend } from "resend";
 import { env } from "../config/env";
+import { db } from "../db/db";
 
 // ─────────────────────────────────────────────────────────────
-// CORREOS (Resend) — recordatorio de vencimiento a clientes retail que
-// registraron su correo. Sin RESEND_API_KEY configurado, sendEmail() no
-// hace nada (no rompe el job diario, solo no manda nada — mismo criterio
-// que sms.service.ts con SMS_API_KEY).
+// CORREOS (Resend) — todos los correos al cliente salen por sendEmail().
+//   · Sin RESEND_API_KEY no manda nada (no rompe los jobs) y queda anotado
+//     como fallo «sin clave».
+//   · Resend permite 2 envíos por segundo: todos los correos pasan por una
+//     sola fila con ~0,6 s entre uno y otro, y los errores pasajeros
+//     (límite, 5xx, red) se reintentan 2 veces.
+//   · Cada resultado final queda en email_log (tipo + si salió o falló, SIN
+//     direcciones) para el diagnóstico de Configuración › Correos. En los
+//     logs tampoco se escriben direcciones.
 // ─────────────────────────────────────────────────────────────
 
 const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 
-export async function sendEmail(to: string, subject: string, html: string): Promise<boolean> {
-  if (!resend) {
-    console.warn("⚠️ RESEND_API_KEY no configurado — correo no enviado:", to, subject);
-    return false;
-  }
+db.exec(`
+  CREATE TABLE IF NOT EXISTS email_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT    NOT NULL,
+    ok         INTEGER NOT NULL,
+    reason     TEXT    NOT NULL DEFAULT '',
+    created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_email_log_created ON email_log(created_at);
+`);
+
+export type EmailKind =
+  | "purchase" | "welcome" | "pin_reset" | "reminder_3d" | "reminder_1d"
+  | "account_replaced" | "password_changed" | "pin_changed" | "support_update" | "support_resolved"
+  | "renewed" | "manguito" | "masivo" | "other";
+
+export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
+  purchase: "Compra (datos de acceso)", welcome: "Bienvenida", pin_reset: "Restablecer PIN",
+  reminder_3d: "Vencimiento · 3 días", reminder_1d: "Vencimiento · 1 día",
+  account_replaced: "Cuenta nueva / cambio", password_changed: "Contraseña nueva", pin_changed: "PIN nuevo",
+  support_update: "Soporte · avance", support_resolved: "Soporte · resuelto",
+  renewed: "Renovación activa", manguito: "Manguito Pro", masivo: "Aviso masivo", other: "Otros",
+};
+
+export type SendEmailOptions = { kind?: EmailKind; text?: string };
+
+function logResult(kind: EmailKind, ok: boolean, reason = ""): void {
+  try { db.prepare(`INSERT INTO email_log (kind, ok, reason) VALUES (?, ?, ?)`).run(kind, ok ? 1 : 0, reason); }
+  catch { /* el registro nunca debe romper un envío */ }
+}
+
+export const isEmailConfigured = (): boolean => !!resend;
+
+/** Correos de los últimos 7 días por tipo — solo totales. */
+export function emailStatsLast7Days(): { configured: boolean; rows: { kind: string; label: string; sent: number; failed: number }[]; sent: number; failed: number } {
+  try { db.prepare(`DELETE FROM email_log WHERE created_at < datetime('now', '-30 days')`).run(); } catch { /* no crítico */ }
+  const rows = db.prepare(`
+    SELECT kind, SUM(ok) AS sent, SUM(1 - ok) AS failed FROM email_log
+    WHERE created_at >= datetime('now', '-7 days') GROUP BY kind ORDER BY (SUM(ok) + SUM(1 - ok)) DESC
+  `).all() as { kind: string; sent: number; failed: number }[];
+  return {
+    configured: !!resend,
+    rows: rows.map(r => ({ kind: r.kind, label: EMAIL_KIND_LABELS[r.kind as EmailKind] || r.kind, sent: r.sent, failed: r.failed })),
+    sent: rows.reduce((s, r) => s + r.sent, 0),
+    failed: rows.reduce((s, r) => s + r.failed, 0),
+  };
+}
+
+// Quien no declara su tipo: se deduce del asunto (solo el de restablecer PIN, que sale de otro archivo).
+function guessKind(subject: string): EmailKind {
+  return /Crea tu PIN nuevo/i.test(subject) ? "pin_reset" : "other";
+}
+
+const MIN_GAP_MS = 600;
+let chain: Promise<unknown> = Promise.resolve();
+let lastSentAt = 0;
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+function isTransient(err: any): boolean {
+  const code = Number(err?.statusCode);
+  return code === 429 || code >= 500 || /rate_limit|application_error|internal_server_error|network|timeout/i.test(String(err?.name || ""));
+}
+
+async function attemptSend(to: string, subject: string, html: string, text?: string): Promise<{ ok: boolean; transient: boolean; reason: string }> {
   try {
-    const { error } = await resend.emails.send({
-      from:    env.RESEND_FROM_EMAIL,
-      to,
-      subject,
-      html,
-    });
-    if (error) {
-      console.error("⚠️ Resend rechazó el correo:", to, error.message);
-      return false;
-    }
-    return true;
-  } catch (err: any) {
-    console.error("⚠️ Error enviando correo:", to, err?.message);
+    const { error } = await resend!.emails.send({ from: env.RESEND_FROM_EMAIL, to, subject, html, ...(text ? { text } : {}) });
+    if (error) return { ok: false, transient: isTransient(error), reason: "rejected" };
+    return { ok: true, transient: false, reason: "" };
+  } catch {
+    return { ok: false, transient: true, reason: "error" };
+  }
+}
+
+async function deliver(to: string, subject: string, html: string, kind: EmailKind, text?: string): Promise<boolean> {
+  if (!resend) {
+    console.warn(`⚠️ RESEND_API_KEY no configurado — correo «${kind}» no enviado`);
+    logResult(kind, false, "no_key");
     return false;
   }
+  let last = { ok: false, transient: false, reason: "error" };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const wait = lastSentAt + MIN_GAP_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastSentAt = Date.now();
+    last = await attemptSend(to, subject, html, text);
+    if (last.ok) { logResult(kind, true); return true; }
+    if (!last.transient || attempt === 2) break;
+    await sleep(attempt === 0 ? 2000 : 5000);
+  }
+  console.error(`⚠️ Correo «${kind}» no salió (${last.reason})`);
+  logResult(kind, false, last.reason);
+  return false;
+}
+
+/** Nunca lanza error: devuelve false si no salió. */
+export function sendEmail(to: string, subject: string, html: string, opts: SendEmailOptions = {}): Promise<boolean> {
+  const kind = opts.kind || guessKind(subject);
+  const run = chain.then(() => deliver(to, subject, html, kind, opts.text));
+  chain = run.catch(() => {});
+  return run.catch(() => false);
 }

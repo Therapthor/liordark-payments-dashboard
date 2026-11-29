@@ -6,6 +6,7 @@ import manguitoPublicRoutes from "./manguito-public.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
 import { env } from "../config/env";
 import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listCombos } from "../db/combo.repository";
@@ -812,6 +813,8 @@ router.post("/account/email", (req, res) => {
     return res.status(409).json({ message: "Ese correo ya está en otra cuenta. Usa otro correo." });
   }
   const updated = setCustomerEmail(customer.id, email);
+  // Correo de bienvenida (una sola vez; no se repite a quien ya la recibió).
+  if (updated) sendWelcomeEmail(updated).catch(() => {});
   res.json({ email: updated?.email || email });
 });
 
