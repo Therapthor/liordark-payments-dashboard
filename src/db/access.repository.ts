@@ -5,6 +5,7 @@ import { createCustomerNotification } from "./customer-notifications.repository"
 import { createWholesalerNotification } from "./wholesaler-notifications.repository";
 import { createManualOverride, deleteManualOverride, findManualOverride, listManualOverridesForClient } from "./manual-overrides.repository";
 import { isBrainPlatform, isRotatePlatform, isSingleBrainPlatform, setNewClientDate, recordBrainSale, brainPlatforms } from "./brain-platforms";
+import { saleFloorDays, usesSellFloor } from "./sell-floor";
 
 // ─────────────────────────────────────────────────────────────
 // TIPOS
@@ -84,19 +85,18 @@ export type PlatformSummary = {
   accountCount:  number;
   profileCount:  number;
   occupiedCount: number;
-  sellableCount: number; // libres Y con al menos MIN_SELLABLE_DAYS por delante — lo que de verdad se le puede vender a un cliente nuevo
+  sellableCount: number; // libres Y con al menos el piso de venta por delante — lo que de verdad se le puede vender a un cliente nuevo
+  pinPendingCount: number; // libres pero con «PIN por cambiar»: no se venden hasta que el admin lo resuelva
+  oldFreeCount:  number; // libres en cuentas viejas (menos días que el piso): no se venden
+  floorDays:     number | null; // piso de venta en uso (null = plataforma sin piso variable)
 };
 
 // Regla del negocio: nunca vender un perfil cuya cuenta vaya a vencer en
 // menos de 28 días — si no, el cliente reclama que no le llegó el mes
 // completo. Aplica tanto a la venta real (sellProfile) como al conteo de
 // "disponibles" que ve el admin y el catálogo del bot, para que ambos
-// digan siempre lo mismo.
-const MIN_SELLABLE_DAYS = 28;
-
-function minSellableDateISO(): string {
-  return addDaysISOLocal(limaTodayISOLocal(), MIN_SELLABLE_DAYS);
-}
+// digan siempre lo mismo. Las plataformas del cerebro usan su propio piso
+// (db/sell-floor.ts: 28 o 25 días); este 28 queda para las demás.
 
 // ─────────────────────────────────────────────────────────────
 // CUENTAS
@@ -306,34 +306,74 @@ export function getAccountById(id: number): AccessAccountWithProfiles | null {
   return { ...toAccount(row), profiles: getProfilesByAccount(id) };
 }
 
-export function listPlatforms(): PlatformSummary[] {
-  const floor = minSellableDateISO();
+// ── Qué perfiles libres se pueden vender (una sola regla para venta y conteo) ──
+
+type FreeStats = { sellable: number; pinPending: number; old: number };
+
+/** Fecha mínima de la cuenta para vender en esa plataforma, y si la cuenta
+ *  «ya renovada» cuenta como fresca (solo en las del cerebro con piso). */
+function sellRule(platform: string): { floorDate: string; renewOk: boolean; tomorrow: string } {
   const tomorrow = addDaysISOLocal(limaTodayISOLocal(), 1);
-  // Mismo criterio que la venta (ver pickFreeProfile): en los perfiles del
-  // cerebro cuenta todo perfil libre de una cuenta viva mañana que no se va
-  // a dejar vencer y no espera PIN nuevo.
+  return { floorDate: sellFloor(platform), renewOk: usesSellFloor(platform), tomorrow };
+}
+
+/** Perfiles libres de las cuentas que no se dejan vencer ni están en pausa,
+ *  contados según la regla de venta. wholesalerId = null: pool retail; con
+ *  número: lo asignado a ese mayorista + el pool retail (lo que él vería). */
+function freeProfileStats(wholesalerId: number | null): Map<string, FreeStats> {
+  const owner = wholesalerId === null ? "p.wholesaler_id IS NULL" : "(p.wholesaler_id = @wid OR p.wholesaler_id IS NULL)";
+  const rows = db.prepare(`
+    SELECT a.platform AS platform, a.expires_at AS expiresAt, a.brain_action AS act, a.brain_action_for AS actFor,
+           a.has_profiles AS hasProfiles, p.pin_reset_pending AS pin
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+    WHERE p.client_phone = '' AND ${owner} AND a.brain_action != 'drop' AND a.sale_paused = 0
+  `).all(wholesalerId === null ? {} : { wid: wholesalerId }) as any[];
+  const rules = new Map<string, ReturnType<typeof sellRule>>();
+  const out = new Map<string, FreeStats>();
+  for (const r of rows) {
+    const plat = String(r.platform).trim().toUpperCase();
+    let rule = rules.get(plat);
+    if (!rule) { rule = sellRule(plat); rules.set(plat, rule); }
+    const st = out.get(r.platform) ?? { sellable: 0, pinPending: 0, old: 0 };
+    out.set(r.platform, st);
+    if (!r.expiresAt) continue;
+    const brain = isBrainPlatform(plat);
+    // Cuenta completa ya vendida (sin perfiles) en una plataforma de perfiles: no es stock.
+    if (brain && !isRotatePlatform(plat) && !isSingleBrainPlatform(plat) && r.hasProfiles !== 1) continue;
+    const renewed = rule.renewOk && r.act === "renew" && r.actFor === r.expiresAt && r.expiresAt >= rule.tomorrow;
+    if (r.expiresAt >= rule.floorDate || renewed) {
+      if (r.pin === 1) st.pinPending++; else st.sellable++;
+    } else if (rule.renewOk && r.expiresAt >= rule.tomorrow && r.pin !== 1) {
+      st.old++;
+    }
+  }
+  return out;
+}
+
+export function listPlatforms(): PlatformSummary[] {
   const rows = db.prepare(`
     SELECT
       a.platform AS platform,
       COUNT(DISTINCT a.id) AS accountCount,
       COUNT(p.id) AS profileCount,
-      SUM(CASE WHEN p.client_phone != '' THEN 1 ELSE 0 END) AS occupiedCount,
-      SUM(CASE WHEN p.client_phone = '' AND p.wholesaler_id IS NULL AND a.brain_action != 'drop' AND a.sale_paused = 0
-               AND a.expires_at IS NOT NULL AND a.expires_at >= @floor THEN 1 ELSE 0 END) AS sellableCount,
-      SUM(CASE WHEN p.client_phone = '' AND p.wholesaler_id IS NULL AND a.brain_action != 'drop' AND a.sale_paused = 0
-               AND a.has_profiles = 1 AND a.expires_at IS NOT NULL AND a.expires_at >= @tomorrow THEN 1 ELSE 0 END) AS brainSellable,
-      SUM(CASE WHEN p.client_phone = '' AND p.wholesaler_id IS NULL AND a.brain_action != 'drop' AND a.sale_paused = 0
-               AND a.expires_at IS NOT NULL AND a.expires_at >= @tomorrow THEN 1 ELSE 0 END) AS rotateSellable
+      SUM(CASE WHEN p.client_phone != '' THEN 1 ELSE 0 END) AS occupiedCount
     FROM access_accounts a
     LEFT JOIN access_profiles p ON p.account_id = a.id
     GROUP BY a.platform
     ORDER BY a.platform ASC
-  `).all({ floor, tomorrow }) as (PlatformSummary & { brainSellable: number; rotateSellable: number })[];
-  return rows.map(({ brainSellable, rotateSellable, ...r }) => ({
-    ...r,
-    sellableCount: isRotatePlatform(r.platform) || isSingleBrainPlatform(r.platform) ? (rotateSellable ?? 0)
-      : isBrainPlatform(r.platform) ? (brainSellable ?? 0) : (r.sellableCount ?? 0),
-  }));
+  `).all() as { platform: string; accountCount: number; profileCount: number; occupiedCount: number }[];
+  const stats = freeProfileStats(null);
+  return rows.map(r => {
+    const st = stats.get(r.platform);
+    return {
+      ...r,
+      occupiedCount: r.occupiedCount ?? 0,
+      sellableCount: st?.sellable ?? 0,
+      pinPendingCount: st?.pinPending ?? 0,
+      oldFreeCount: st?.old ?? 0,
+      floorDays: usesSellFloor(r.platform) ? saleFloorDays(r.platform) : null,
+    };
+  });
 }
 
 export function listAccountsByPlatform(platform: string): AccessAccountWithProfiles[] {
@@ -529,7 +569,8 @@ export function releaseProfile(id: number, origin = ""): AccessProfile | null {
   // expires_override también se limpia: si no, un cliente nuevo que caiga
   // en este mismo slot heredaría la fecha congelada del cliente anterior.
   // Cuenta con PIN: quien se va conoce el PIN de ese perfil → queda el aviso
-  // «¿cambiar PIN?» (pin_reset_pending). No bloquea la venta: decide el admin.
+  // «¿cambiar PIN?» (pin_reset_pending). Ese perfil NO se vende hasta que el
+  // admin lo resuelva («PIN nuevo» o «Dejar igual»).
   const result = db.prepare(`
     UPDATE access_profiles SET client_phone = '', renewal_status = '', order_ref = '', expires_override = NULL,
       plan_months = NULL, moved_at = NULL,
@@ -712,7 +753,7 @@ export type SellOptions = { days?: number; months?: number | null };
 // proveedor), luego las que todavía duran (≥ 28 días), las más llenas
 // primero (así no quedan perfiles muertos repartidos), y la que más dura.
 // Nunca una cuenta que el cerebro decidió dejar vencer. Dentro de la cuenta,
-// primero los perfiles sin el aviso «¿cambiar PIN?» (el aviso no bloquea).
+// los perfiles con «¿cambiar PIN?» pendiente no se venden (ver pickFreeProfile).
 // Regla del negocio: una cuenta se vende con 28 días o más (una nueva se
 // llena en sus primeros 2 días). Primero esas — o las que ya se van a
 // renovar —, así nadie tiene que saltar de cuenta; las más cortas quedan
@@ -727,16 +768,19 @@ const BRAIN_SELL_ORDER = `
     (SELECT COUNT(*) FROM access_profiles q WHERE q.account_id = a.id AND (q.client_phone != '' OR q.wholesaler_id IS NOT NULL)) DESC,
     a.expires_at DESC, p.pin_reset_pending ASC, p.slot_number ASC`;
 
-/** Piso de venta: rotativas (ChatGPT, CapCut) y plataformas de siempre,
- *  28 días; perfiles del cerebro, que la cuenta siga viva mañana (el cerebro
- *  la renueva o mueve al cliente). */
+/** Fecha mínima de la cuenta para vender: perfiles del cerebro, el piso de la
+ *  plataforma (28 o 25 días, ver db/sell-floor.ts); rotativas (ChatGPT,
+ *  CapCut) y Spotify, que la cuenta siga viva mañana; las demás, 28 días. */
 function sellFloor(platform: string): string {
-  return isBrainPlatform(platform) ? addDaysISOLocal(limaTodayISOLocal(), 1) : minSellableDateISO();
+  return addDaysISOLocal(limaTodayISOLocal(), saleFloorDays(platform));
 }
 
 function pickFreeProfile(platform: string, wholesalerId: number | null, preferAccountId: number | null): any {
   const plat = platform.trim().toUpperCase();
   const floor = sellFloor(plat);
+  // La cuenta ya marcada «renovar» cuenta como fresca (se le paga al proveedor
+  // y vuelve a tener ~30 días); solo en las del cerebro con piso.
+  const renewOk = usesSellFloor(plat);
   const owner = wholesalerId === null ? "p.wholesaler_id IS NULL" : "(p.wholesaler_id = @wid OR p.wholesaler_id IS NULL)";
   const rotate = isRotatePlatform(plat);
   const brain = isBrainPlatform(plat) && !rotate;
@@ -757,10 +801,12 @@ function pickFreeProfile(platform: string, wholesalerId: number | null, preferAc
     JOIN access_accounts a ON a.id = p.account_id
     WHERE a.platform = @plat AND p.client_phone = '' AND ${owner}
       AND a.brain_action != 'drop' AND a.sale_paused = 0 ${shape}
-      AND a.expires_at IS NOT NULL AND a.expires_at >= @floor
+      AND p.pin_reset_pending = 0
+      AND a.expires_at IS NOT NULL AND (a.expires_at >= @floor${renewOk
+        ? " OR (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at AND a.expires_at >= @tomorrow)" : ""})
     ${order}
     LIMIT 1
-  `).get({ plat, floor, floor28: minSellableDateISO(), tomorrow: addDaysISOLocal(limaTodayISOLocal(), 1), prefer: preferAccountId ?? -1, wid: wholesalerId ?? -1 }) as any;
+  `).get({ plat, floor, floor28: floor, tomorrow: addDaysISOLocal(limaTodayISOLocal(), 1), prefer: preferAccountId ?? -1, wid: wholesalerId ?? -1 }) as any;
 }
 
 /** Después de vender en una plataforma del cerebro: fecha propia del cliente
@@ -974,31 +1020,20 @@ export function listPendingActivations(): PendingActivation[] {
 /**
  * Cuánto stock puede comprar este mayorista por plataforma: lo que ya
  * tiene asignado de antemano + lo disponible del pool compartido de
- * retail (mismo piso de MIN_SELLABLE_DAYS que sellProfile) — es lo mismo
+ * retail (mismo piso por plataforma que sellProfile) — es lo mismo
  * que vería sellProfileForWholesaler si vendiera ahora mismo.
  */
 export function listWholesalerAvailability(wholesalerId: number): { platform: string; free: number }[] {
-  const floor = minSellableDateISO();
-  const tomorrow = addDaysISOLocal(limaTodayISOLocal(), 1);
-  const rows = db.prepare(`
-    SELECT a.platform AS platform,
-           SUM(CASE WHEN p.client_phone = '' AND a.brain_action != 'drop' AND a.sale_paused = 0
-                    AND a.expires_at IS NOT NULL AND a.expires_at >= @floor THEN 1 ELSE 0 END) AS free,
-           SUM(CASE WHEN p.client_phone = '' AND a.brain_action != 'drop' AND a.sale_paused = 0
-                    AND a.has_profiles = 1 AND a.expires_at IS NOT NULL AND a.expires_at >= @tomorrow THEN 1 ELSE 0 END) AS brainFree,
-           SUM(CASE WHEN p.client_phone = '' AND a.brain_action != 'drop' AND a.sale_paused = 0
-                    AND a.expires_at IS NOT NULL AND a.expires_at >= @tomorrow THEN 1 ELSE 0 END) AS rotateFree
-    FROM access_profiles p
-    JOIN access_accounts a ON a.id = p.account_id
-    WHERE p.wholesaler_id = @wholesalerId OR p.wholesaler_id IS NULL
-    GROUP BY a.platform
+  // Mismo criterio de venta que el retail (piso por plataforma, PIN por cambiar
+  // no se vende), sobre su inventario asignado + el pool compartido.
+  const stats = freeProfileStats(wholesalerId);
+  const platforms = db.prepare(`
+    SELECT DISTINCT a.platform AS platform
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+    WHERE p.wholesaler_id = ? OR p.wholesaler_id IS NULL
     ORDER BY a.platform ASC
-  `).all({ wholesalerId, floor, tomorrow }) as { platform: string; free: number; brainFree: number; rotateFree: number }[];
-  return rows.map(r => ({
-    platform: r.platform,
-    free: isRotatePlatform(r.platform) || isSingleBrainPlatform(r.platform) ? (r.rotateFree ?? 0)
-      : isBrainPlatform(r.platform) ? (r.brainFree ?? 0) : (r.free ?? 0),
-  }));
+  `).all(wholesalerId) as { platform: string }[];
+  return platforms.map(r => ({ platform: r.platform, free: stats.get(r.platform)?.sellable ?? 0 }));
 }
 
 /** Asigna perfiles ya existentes (libres, sin dueño) a un mayorista — bulk, por ids. Admin-only. */
@@ -1347,14 +1382,16 @@ export function listAccountsWithFreeProfiles(platform: string, minFree: number, 
  *  cliente que no son stock de un mayorista, en cuentas vigentes de la
  *  plataforma (al menos uno por cuenta). */
 export function listPlacementSlots(platform: string, todayISO: string):
-  { id: number; email: string; expiresAt: string | null; freeCount: number }[] {
-  return db.prepare(`
-    SELECT a.id AS id, a.email AS email, a.expires_at AS expiresAt, COUNT(p.id) AS freeCount
+  { id: number; email: string; expiresAt: string | null; freeCount: number; renewing: boolean }[] {
+  return (db.prepare(`
+    SELECT a.id AS id, a.email AS email, a.expires_at AS expiresAt, COUNT(p.id) AS freeCount,
+           (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at) AS renewing
     FROM access_accounts a
     JOIN access_profiles p ON p.account_id = a.id AND p.client_phone = '' AND p.wholesaler_id IS NULL
     WHERE a.platform = ? AND a.has_profiles = 1 AND (a.expires_at IS NULL OR a.expires_at >= ?) AND a.sale_paused = 0
     GROUP BY a.id
-  `).all(platform.trim().toUpperCase(), todayISO) as { id: number; email: string; expiresAt: string | null; freeCount: number }[];
+  `).all(platform.trim().toUpperCase(), todayISO) as { id: number; email: string; expiresAt: string | null; freeCount: number; renewing: number }[])
+    .map(r => ({ ...r, renewing: r.renewing === 1 }));
 }
 
 /** Coloca a un cliente (sin cuenta de origen — ej. un pendiente de cuenta
@@ -1364,7 +1401,7 @@ export const assignClientToFreeProfile = db.transaction((params: {
   accountId: number; clientPhone: string; wholesalerId: number | null; expiresAt: string;
 }): number | null => {
   const row = db.prepare(`
-    SELECT id FROM access_profiles WHERE account_id = ? AND client_phone = '' AND wholesaler_id IS NULL ORDER BY slot_number ASC LIMIT 1
+    SELECT id FROM access_profiles WHERE account_id = ? AND client_phone = '' AND wholesaler_id IS NULL ORDER BY pin_reset_pending ASC, slot_number ASC LIMIT 1
   `).get(params.accountId) as { id: number } | undefined;
   const freeProfileId = row ? row.id : null;
   if (!freeProfileId) return null;

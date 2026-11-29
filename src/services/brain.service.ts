@@ -3,7 +3,10 @@ import path from "path";
 import { db } from "../db/db";
 import {
   brainPlatforms, isRotatePlatform, isBrainPlatform, isSingleBrainPlatform, limaToday, addDays, invalidateBrainPlatforms,
+  alignRank, recordGift,
 } from "../db/brain-platforms";
+import { refreshAutoFloors, planFloorDays, listFloorInfos, usesSellFloor, type FloorInfo } from "../db/sell-floor";
+import { listPlatforms } from "../db/access.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
 import { createPendingAssignment } from "../db/pending-assignments.repository";
@@ -29,7 +32,7 @@ import { sendEmail } from "./email.service";
 // ─────────────────────────────────────────────────────────────
 
 const GRACE_DAYS = 2;
-const MIN_SELL_DAYS = 28;          // una cuenta se vende con 28 días o más (regla del negocio)            // días que se espera un «Ya la renové» antes de mover a todos
+// Piso de venta por plataforma (28 o 25 días, db/sell-floor.ts): el mismo en la venta, los conteos y el plan de stock.
 const RESERVE_MIN = 2;           // perfiles libres mínimos por plataforma para ventas nuevas
 const PROVIDER_PERIOD_DAYS = 30;
 const RECENT_MOVE_DAYS = 25;     // no mover dos veces en el mes a la misma persona si se puede evitar
@@ -56,10 +59,12 @@ export type BrainRenew = {
 export type BrainMove = {
   platform: string; clientPhone: string; wholesalerId: number | null; date: string | null;
   fromEmail: string; toEmail: string; toAccountId: number; profileName: string;
+  gift?: number; // días de regalo para alinear su fecha con el ciclo de la cuenta nueva
 };
 export type BrainStock = {
   platform: string; freeTomorrow: number; reserve: number; missing: number;
   accountsToBuy: number; urgent: boolean; note: string;
+  floorDays?: number; oldFree?: number; pinPending?: number;
 };
 export type BrainPlan = {
   ranAt: string; today: string; origin: string;
@@ -129,7 +134,7 @@ function recentlyMoved(p: Prof, today: string): boolean {
 
 // ── Mover a un cliente (conserva su fecha, plan y avisos ya enviados) ──
 
-function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit): void {
+function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit, newDate: string | null = from.date): void {
   db.transaction(() => {
     db.prepare(`
       UPDATE access_profiles
@@ -140,7 +145,7 @@ function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit): void {
           email_reminder_3d_sent_at = ?, email_reminder_1d_sent_at = ?, updated_at = datetime('now')
       WHERE id = ?
     `).run(from.clientPhone, from.orderRef, from.wholesalerId, from.wholesalerId === null ? 1 : 0,
-      from.date, from.planMonths, fromUnit.email + (fromUnit.hasProfiles && from.name ? " · " + from.name : ""), from.reminders.r, from.reminders.s, from.reminders.e, from.reminders.d3, from.reminders.d1, to.id);
+      newDate, from.planMonths, fromUnit.email + (fromUnit.hasProfiles && from.name ? " · " + from.name : ""), from.reminders.r, from.reminders.s, from.reminders.e, from.reminders.d3, from.reminders.d1, to.id);
     db.prepare(`
       UPDATE access_profiles
       SET client_phone = '', order_ref = '', renewal_status = '', wholesaler_id = NULL, expires_override = NULL,
@@ -151,9 +156,12 @@ function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit): void {
     `).run(fromUnit.pinMode && from.clientPhone ? 1 : 0, from.id);
   })();
   // Estado en memoria para el resto de la corrida.
-  Object.assign(to, { clientPhone: from.clientPhone, wholesalerId: from.wholesalerId, date: from.date, planMonths: from.planMonths, orderRef: from.orderRef, movedAt: new Date().toISOString() });
+  const oldDate = from.date;
+  const gift = from.date && newDate && newDate > from.date ? Math.round((Date.parse(newDate) - Date.parse(from.date)) / 86400e3) : 0;
+  Object.assign(to, { clientPhone: from.clientPhone, wholesalerId: from.wholesalerId, date: newDate, planMonths: from.planMonths, orderRef: from.orderRef, movedAt: new Date().toISOString() });
   Object.assign(from, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: fromUnit.pinMode });
-  notifyMoved(to, toUnit);
+  if (gift > 0 && oldDate && newDate) recordGift("mudanza", toUnit.platform, toUnit.id, to.id, oldDate, newDate);
+  notifyMoved(to, toUnit, gift);
 }
 
 function overviewReason(accountId: number, stayers: number, capacity: number, providerDate: string | null): string {
@@ -175,17 +183,17 @@ function ddmmyyyy(d: string | null): string {
   return `${dd}/${m}/${y}`;
 }
 
-function movedDetail(p: Prof, u: Unit): string {
+function movedDetail(p: Prof, u: Unit, gift = 0): string {
   return `📧 Correo: ${u.email}\n🔑 Contraseña: ${u.password}` +
     (u.hasProfiles && p.name ? `\n👤 Perfil: ${p.name}` : "") +
     (u.pinMode && p.pin ? `\n🔐 PIN: ${p.pin}` : "") +
-    `\n📅 Tu fecha sigue igual: ${ddmmyyyy(p.date)}` +
+    (gift > 0 ? `\n📅 Tu nueva fecha: ${ddmmyyyy(p.date)} (+${gift} día(s) de regalo 🎁)` : `\n📅 Tu fecha sigue igual: ${ddmmyyyy(p.date)}`) +
     `\n\nTe pasamos a otra cuenta para darte un mejor servicio. Tus días se mantienen. 😊`;
 }
 
-function notifyMoved(p: Prof, u: Unit): void {
+function notifyMoved(p: Prof, u: Unit, gift = 0): void {
   if (!p.clientPhone && p.wholesalerId === null) return;
-  const detail = movedDetail(p, u);
+  const detail = movedDetail(p, u, gift);
   if (p.wholesalerId !== null) {
     createWholesalerNotification(p.wholesalerId, "account_replaced", u.platform, u.email,
       (p.clientPhone ? `👤 Cliente: ${p.clientPhone}\n` : "") + detail);
@@ -241,6 +249,8 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     ranAt: new Date().toISOString(), today, origin,
     renew: [], drop: [], moves: [], expired: [], stock: [], pending: [], forcedRenew: 0,
   };
+  // Piso de venta automático (28 o 25 días según lo que vende cada plataforma): se recalcula cada noche.
+  try { refreshAutoFloors(); } catch (err: any) { console.error("⚠️ piso de venta:", err?.message); }
 
   for (const platform of [...brainPlatforms()].sort()) {
     const units = loadUnits(platform);
@@ -317,11 +327,16 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     movers.sort((a, b) => (b.p.planMonths ?? 1) - (a.p.planMonths ?? 1) || String(b.p.date).localeCompare(String(a.p.date)));
     const keptUnits = () => units.filter(u => !dropList.has(u) && (renewList.has(u) || !due(u)) && (u.policy !== "renewOnly"));
     for (const { p, u } of movers) {
+      const aligned = u.policy === "normal"; // perfiles: la cuenta destino dura hasta la fecha del cliente y se alinea al ciclo
       const targets = keptUnits()
         .filter(t => t.id !== u.id && !t.paused && (u.policy === "rotate" ? t.policy === "rotate" : t.policy === "normal"))
         .filter(t => !t.providerDate || t.providerDate > tomorrow || renewList.has(t))
-        .flatMap(t => t.profiles.filter(isFree).map(q => ({ q, t })))
+        // Nunca a una cuenta que vence antes que el cliente, salvo que se vaya a renovar.
+        .filter(t => !aligned || !t.providerDate || !p.date || renewList.has(t) || t.providerDate >= p.date)
+        .flatMap(t => t.profiles.filter(isFree).map(q => ({ q, t, fit: aligned ? alignRank(p.date, t.providerDate) : null })))
         .sort((x, y) => {
+          // Perfiles: primero la cuenta a cuyo ciclo mejor le cae la fecha del cliente (regalo máx. 3 días).
+          if (aligned && x.fit && y.fit && x.fit.rank !== y.fit.rank) return x.fit.rank - y.fit.rank;
           // Rotativas: el correo que más dura. Perfiles: la cuenta más llena, luego la que más dura.
           if (u.policy === "rotate") return String(y.t.providerDate ?? "9999").localeCompare(String(x.t.providerDate ?? "9999"));
           const occ = (t: Unit) => t.profiles.filter(occupied).length;
@@ -330,11 +345,13 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         });
       const pick = targets[0];
       if (pick) {
-        const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
-        moveClient(p, u, pick.q, pick.t);
+        const giftDate = pick.fit && pick.fit.gift > 0 ? pick.fit.date : null;
+        const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: giftDate ?? p.date };
+        moveClient(p, u, pick.q, pick.t, snapshot.date);
         plan.moves.push({
           platform, clientPhone: snapshot.phone, wholesalerId: snapshot.wid, date: snapshot.date,
           fromEmail: u.email, toEmail: pick.t.email, toAccountId: pick.t.id, profileName: pick.q.name,
+          ...(pick.fit && pick.fit.gift > 0 ? { gift: pick.fit.gift } : {}),
         });
         continue;
       }
@@ -374,15 +391,22 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     // 4) Stock para mañana: lugares libres (o que se liberan) en cuentas que siguen.
     // Cuentas individuales (Spotify): cada cuenta libre es 1 lugar.
     const single = isSingleBrainPlatform(platform);
-    // Regla del negocio: solo se vende una cuenta con 28 días o más (o que ya
-    // se va a renovar): los lugares de cuentas más cortas no cuentan como
-    // stock (venderlos obligaría al cliente a saltar de cuenta después).
-    // Spotify (individual): se renueva mientras el cliente siga, no salta.
-    const floor28 = addDays(today, MIN_SELL_DAYS);
-    const kept = units.filter(u => !dropList.has(u) && (renewList.has(u) || !due(u))
-      && (single ? u.policy === "renewOnly" : u.policy !== "renewOnly") && !u.paused
-      && (single || renewList.has(u) || (!!u.providerDate && u.providerDate >= floor28)));
-    const freeTomorrow = kept.reduce((s, u) => s + u.profiles.filter(p => !occupied(p) || !p.date || p.date <= tomorrow).length, 0);
+    // Regla del negocio: solo se vende una cuenta con el piso de la plataforma
+    // (28 o 25 días, db/sell-floor.ts) o que ya se va a renovar: los lugares
+    // de cuentas más cortas no cuentan como stock (venderlos obligaría al
+    // cliente a saltar de cuenta después). Spotify (individual): se renueva
+    // mientras el cliente siga, no salta.
+    const floorDays = planFloorDays(platform);
+    const floorDate = addDays(today, floorDays);
+    const sellableUnit = (u: Unit) => !dropList.has(u) && (renewList.has(u) || !due(u))
+      && (single ? u.policy === "renewOnly" : u.policy !== "renewOnly") && !u.paused;
+    const kept = units.filter(u => sellableUnit(u) && (single || renewList.has(u) || (!!u.providerDate && u.providerDate >= floorDate)));
+    // «PIN por cambiar» no se vende hasta que el admin lo resuelva: no cuenta como libre.
+    const freeTomorrow = kept.reduce((s, u) => s + u.profiles.filter(p => (!occupied(p) && !p.pinPending) || (occupied(p) && (!p.date || p.date <= tomorrow))).length, 0);
+    // Libres en cuentas viejas (menos días que el piso, sin renovar): no se venden.
+    const oldFree = !usesSellFloor(platform) ? 0 : units.filter(u => sellableUnit(u) && !kept.includes(u) && !!u.providerDate && u.providerDate >= tomorrow)
+      .reduce((s, u) => s + u.profiles.filter(p => !occupied(p) && !p.pinPending).length, 0);
+    const pinPending = kept.reduce((s, u) => s + u.profiles.filter(p => !occupied(p) && p.pinPending).length, 0);
     // Esperan lugar: los que no se pudieron mover todavía + los que quedaron
     // en «Pendientes de cuenta nueva» en esta corrida.
     const waiting = movers.filter(m => occupied(m.p) && dropList.has(m.u)).length
@@ -394,9 +418,12 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       const accountsToBuy = isRotatePlatform(platform) || single ? missing : Math.ceil(missing / cap);
       plan.stock.push({
         platform, freeTomorrow, reserve, missing, accountsToBuy, urgent: waiting > 0,
-        note: isRotatePlatform(platform)
+        floorDays, oldFree, pinPending,
+        note: (isRotatePlatform(platform)
           ? `Faltan ${missing} acceso(s)${waiting ? ` — ${waiting} cliente(s) esperan cuenta nueva` : ""}`
-          : `Compra ${accountsToBuy} cuenta(s)${waiting ? ` — ${waiting} cliente(s) esperan lugar` : ""}`,
+          : `Compra ${accountsToBuy} cuenta(s)${waiting ? ` — ${waiting} cliente(s) esperan lugar` : ""}`)
+          + (oldFree ? ` · ${oldFree} perfil(es) libre(s) en cuentas viejas (menos de ${floorDays} días: no se venden)` : "")
+          + (pinPending ? ` · ${pinPending} con PIN por cambiar` : ""),
       });
     }
   }
@@ -419,6 +446,14 @@ export type BrainOverview = {
   // Próximos 7 días (aún sin decidir): cuentas con clientes que siguen.
   upcoming: { accountId: number; platform: string; email: string; providerDate: string; stayers: number; capacity: number;
     cost: string; daysLeft: number; decideOn: string; plans: PlanMix }[];
+  // Piso de venta por plataforma (28/25 días) y por qué.
+  floors: FloorInfo[];
+  // Plataformas agotadas porque solo quedan perfiles libres en cuentas viejas.
+  oldStock: { platform: string; oldFree: number; floorDays: number; accountsToBuy: number; note: string }[];
+  // Perfiles libres con «PIN por cambiar»: no se venden hasta resolverlos.
+  pinStock: { platform: string; pinPending: number; sellable: number }[];
+  // Días de regalo para alinear fechas (últimos 30 días).
+  gifts: { count: number; days: number; recent: { at: string; kind: string; platform: string; days: number; toDate: string }[] };
 };
 
 /** Cuántos clientes de cada plan (12 = anual) siguen después de la fecha del proveedor. */
@@ -489,7 +524,21 @@ export function brainOverview(): BrainOverview {
       const daysLeft = Math.round((Date.parse(r.providerDate) - Date.parse(today)) / 86400e3);
       return { ...r, daysLeft, decideOn: daysLeft <= 1 ? today : addDays(r.providerDate, -1), plans: planMixOf(r.accountId, r.providerDate) };
     });
-  return { today, renew, lastRun, pinTasks, passwordTasks, totalCostUSDT: Math.round(totalCostUSDT * 100) / 100, upcoming };
+  const platforms = listPlatforms();
+  const oldStock = platforms.filter(p => usesSellFloor(p.platform) && p.sellableCount === 0 && p.oldFreeCount > 0).map(p => {
+    const buy = lastRun?.stock?.find(x => x.platform === p.platform)?.accountsToBuy ?? 1;
+    return {
+      platform: p.platform, oldFree: p.oldFreeCount, floorDays: p.floorDays ?? 28, accountsToBuy: Math.max(1, buy),
+      note: `${p.platform}: ${p.oldFreeCount} perfil(es) libre(s) en cuentas viejas (menos de ${p.floorDays} días: no se venden); compra ${Math.max(1, buy)} cuenta(s)`,
+    };
+  });
+  const pinStock = platforms.filter(p => p.pinPendingCount > 0).map(p => ({ platform: p.platform, pinPending: p.pinPendingCount, sellable: p.sellableCount }));
+  const g = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(gift_days), 0) AS d FROM brain_gifts WHERE at >= datetime('now', '-30 days')`).get() as { n: number; d: number };
+  const recentGifts = (db.prepare(`SELECT at, kind, platform, gift_days AS days, to_date AS toDate FROM brain_gifts ORDER BY id DESC LIMIT 10`).all() as any[]);
+  return {
+    today, renew, lastRun, pinTasks, passwordTasks, totalCostUSDT: Math.round(totalCostUSDT * 100) / 100, upcoming,
+    floors: listFloorInfos(), oldStock, pinStock, gifts: { count: g.n, days: g.d, recent: recentGifts },
+  };
 }
 
 /** «✅ Ya la renové»: la cuenta suma 30 días con el proveedor (desde su fecha

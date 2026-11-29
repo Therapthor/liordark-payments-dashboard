@@ -20,7 +20,7 @@ import {
   createPendingAssignment, listPendingAssignments, markPendingAssigned, countPendingAssignments,
 } from "../db/pending-assignments.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
-import { isBrainPlatform } from "../db/brain-platforms";
+import { isBrainPlatform, isRotatePlatform, isSingleBrainPlatform, alignRank, recordGift } from "../db/brain-platforms";
 import { markProviderRenewed } from "./brain.service";
 import { db } from "../db/db";
 import { logRenewalHistory } from "../db/renewal-history.repository";
@@ -405,7 +405,7 @@ function ddmm(dateISO: string): string {
 export const assignPendingClients = db.transaction((): AssignPendingResult => {
   const today = limaTodayISO();
   const result: AssignPendingResult = { assigned: 0, stillPending: 0, assignedList: [], notPlaced: [] };
-  const slotsByPlatform = new Map<string, { id: number; email: string; expiresAt: string | null; free: number }[]>();
+  const slotsByPlatform = new Map<string, { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean }[]>();
   const pending = [...listPendingAssignments()].sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.id - y.id);
 
   for (const pend of pending) {
@@ -413,21 +413,40 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
     if (!slots) {
       // Las que vencen antes primero; sin fecha, al final.
       slots = listPlacementSlots(pend.platform, today)
-        .map(a => ({ id: a.id, email: a.email, expiresAt: a.expiresAt, free: a.freeCount }))
+        .map(a => ({ id: a.id, email: a.email, expiresAt: a.expiresAt, free: a.freeCount, renewing: a.renewing }))
         .sort((x, y) => (x.expiresAt ?? "9999-12-31").localeCompare(y.expiresAt ?? "9999-12-31") || x.id - y.id);
       slotsByPlatform.set(pend.platform, slots);
     }
     const need = minTargetExpiry(pend.expiresAt);
     const base = { pendingId: pend.id, platform: pend.platform, clientPhone: pend.clientPhone, wholesalerId: pend.wholesalerId, paidUntil: pend.expiresAt };
+    // Cerebro (cuentas de perfiles que se renuevan): la cuenta destino tiene que durar
+    // hasta la fecha del cliente (o estar marcada para renovar), y se prefiere
+    // la que mejor le cae a su ciclo (regalo de hasta 3 días, nunca se quitan días).
+    const aligned = isBrainPlatform(pend.platform) && !isRotatePlatform(pend.platform) && !isSingleBrainPlatform(pend.platform);
 
-    let placed: { id: number; email: string; expiresAt: string | null; free: number } | null = null;
+    let placed: { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean } | null = null;
+    let placedDate = pend.expiresAt;
     for (;;) {
-      const target = slots.find(t => t.free > 0 && (!t.expiresAt || t.expiresAt >= need));
+      let target: (typeof slots)[number] | undefined;
+      if (aligned) {
+        const fits = slots.filter(t => t.free > 0 && (!t.expiresAt || t.renewing || t.expiresAt >= pend.expiresAt));
+        // sort estable: el orden de antes (la que vence antes) queda como desempate
+        target = fits.map((t, i) => ({ t, i, fit: alignRank(pend.expiresAt, t.expiresAt) }))
+          .sort((x, y) => x.fit.rank - y.fit.rank || x.i - y.i)[0]?.t;
+      } else {
+        target = slots.find(t => t.free > 0 && (!t.expiresAt || t.expiresAt >= need));
+      }
       if (!target) break;
+      const fit = aligned ? alignRank(pend.expiresAt, target.expiresAt) : null;
+      const date = fit && fit.gift > 0 && fit.date ? fit.date : pend.expiresAt;
       const profileId = assignClientToFreeProfile({
-        accountId: target.id, clientPhone: pend.clientPhone, wholesalerId: pend.wholesalerId, expiresAt: pend.expiresAt,
+        accountId: target.id, clientPhone: pend.clientPhone, wholesalerId: pend.wholesalerId, expiresAt: date,
       });
-      if (profileId) { target.free--; placed = target; break; }
+      if (profileId) {
+        target.free--; placed = target; placedDate = date;
+        if (date !== pend.expiresAt) recordGift("mudanza", pend.platform, target.id, profileId, pend.expiresAt, date);
+        break;
+      }
       target.free = 0; // ya no le quedaba cupo de verdad
     }
 
@@ -438,13 +457,13 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
         ...base,
         reason: withRoom.length === 0
           ? `No hay cupos libres de ${pend.platform}`
-          : `Las cuentas con cupo de ${pend.platform} vencen el ${ddmm(latest)}; necesita una que dure hasta el ${ddmm(need)} (pagó hasta el ${ddmm(pend.expiresAt)})`,
+          : `Las cuentas con cupo de ${pend.platform} vencen el ${ddmm(latest)}; necesita una que dure hasta el ${ddmm(aligned ? pend.expiresAt : need)} (pagó hasta el ${ddmm(pend.expiresAt)})`,
       });
       continue;
     }
 
     markPendingAssigned(pend.id, placed.id);
-    notifyNewAccount(pend.clientPhone, pend.wholesalerId, pend.platform, placed.id, pend.expiresAt);
+    notifyNewAccount(pend.clientPhone, pend.wholesalerId, pend.platform, placed.id, placedDate);
     result.assignedList.push({ ...base, accountId: placed.id, accountEmail: placed.email, accountExpiresAt: placed.expiresAt });
   }
 

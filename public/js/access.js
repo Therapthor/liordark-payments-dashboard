@@ -267,6 +267,8 @@
         <span class="access-platform-card-stats">
           <span class="access-platform-card-stat">${p.accountCount} cuenta(s)</span>
           <span class="access-platform-card-stat">${p.occupiedCount} cliente(s)</span>
+          ${p.pinPendingCount ? `<span class="access-platform-card-stat" title="Libres, pero no se venden hasta cambiar o dejar igual su PIN (Pagos › Renovaciones › Tareas)">🔐 ${p.pinPendingCount} PIN por cambiar</span>` : ""}
+          ${p.oldFreeCount ? `<span class="access-platform-card-stat" title="Libres en cuentas con menos de ${p.floorDays} días: no se venden">⏳ ${p.oldFreeCount} en cuentas viejas${p.sellableCount ? "" : " (agotado)"}</span>` : ""}
         </span>
       </button>
     `;

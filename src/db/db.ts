@@ -567,6 +567,20 @@ db.exec(`
     at       TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_brain_sales_platform ON brain_sales(platform, at);
+  -- Días de regalo para alinear la fecha de un cliente con el ciclo de su cuenta
+  -- (renovación o mudanza; máximo 3 días, nunca se quitan días).
+  CREATE TABLE IF NOT EXISTS brain_gifts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         TEXT NOT NULL DEFAULT (datetime('now')),
+    kind       TEXT NOT NULL DEFAULT 'renovacion',
+    platform   TEXT NOT NULL DEFAULT '',
+    account_id INTEGER,
+    profile_id INTEGER,
+    from_date  TEXT NOT NULL DEFAULT '',
+    to_date    TEXT NOT NULL DEFAULT '',
+    gift_days  INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_brain_gifts_at ON brain_gifts(at);
   CREATE TABLE IF NOT EXISTS app_migrations (
     name TEXT PRIMARY KEY,
     at   TEXT NOT NULL DEFAULT (datetime('now'))

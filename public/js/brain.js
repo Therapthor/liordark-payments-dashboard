@@ -101,16 +101,56 @@
         ${dropBlock}
       </div>`;
 
+    // ── ⚠️ Stock en cuentas viejas (agotado: solo quedan perfiles libres que no se venden) ──
+    const oldStock = o.oldStock || [];
+    const oldCard = oldStock.length ? `
+      <div class="brain-card">
+        <div class="brain-card-head"><h3 class="brain-card-title">⚠️ Agotado: solo quedan cuentas viejas</h3></div>
+        <p class="brain-note">Estos perfiles libres están en cuentas con pocos días con el proveedor: no se venden (la tienda y el bot dicen «agotado»). Compra una cuenta nueva.</p>
+        <ul class="brain-list">${oldStock.map(s => `
+          <li class="brain-row is-overdue"><div class="brain-row-main"><b>${esc(s.platform)}</b>
+            <div class="brain-row-sub">${esc(s.note)}</div></div></li>`).join("")}</ul>
+      </div>` : "";
+
+    // ── 📏 Piso de venta por plataforma ──
+    const floors = o.floors || [];
+    const floorCard = floors.length ? `
+      <div class="brain-card">
+        <div class="brain-card-head"><h3 class="brain-card-title">📏 Piso de venta</h3></div>
+        <p class="brain-note">Días que le deben quedar a una cuenta con el proveedor para venderle un perfil a un cliente nuevo. Automático: 28 días si la plataforma vende 1 o más por día, 25 si vende menos (se recalcula cada noche). Escribe un número para fijarlo a mano; vacío = automático.</p>
+        <ul class="brain-list">${floors.map(f => `
+          <li class="brain-row"><div class="brain-row-main"><b>${esc(f.platform)}</b> · en uso: <b>${f.days} días</b> ${f.source === "manual" ? "(a mano)" : "(automático)"}
+            <div class="brain-row-sub">${esc(f.reason)}</div></div>
+            <div class="brain-row-actions">
+              <input type="number" class="brain-floor-input" data-platform="${esc(f.platform)}" min="3" max="30" step="1" placeholder="auto" value="${f.override == null ? "" : f.override}" aria-label="Piso de venta de ${esc(f.platform)} en días" style="width:5.5rem" />
+              <button type="button" class="btn-secondary btn-sm brain-floor-save" data-platform="${esc(f.platform)}">Guardar</button>
+            </div></li>`).join("")}</ul>
+      </div>` : "";
+
+    // ── 🎁 Días de regalo (alineación) ──
+    const gifts = o.gifts || { count: 0, days: 0, recent: [] };
+    const giftCard = gifts.count ? `
+      <div class="brain-card">
+        <div class="brain-card-head"><h3 class="brain-card-title">🎁 Días de regalo</h3></div>
+        <p class="brain-note">Para que las fechas de los clientes caigan junto al pago al proveedor, se sube hasta 3 días la fecha de quien renueva o se mueve (nunca se quitan días). Últimos 30 días: <b>${gifts.count}</b> cliente(s), <b>${gifts.days}</b> día(s) en total.</p>
+        <details class="brain-more"><summary>Ver los últimos</summary><ul>${(gifts.recent || []).map(g =>
+          `<li>${esc(g.platform)} · ${g.kind === "mudanza" ? "mudanza" : "renovación"} · +${g.days} día(s) → ${ddmm(g.toDate)}</li>`).join("")}</ul></details>
+      </div>` : "";
+
     // ── 📦 Stock por comprar ──
+    const pinStock = o.pinStock || [];
+    const pinNote = pinStock.length
+      ? `<p class="brain-note">🔐 Perfiles libres con PIN por cambiar (no se venden hasta resolverlos): ${pinStock.map(x => `${esc(x.platform)} ${x.pinPending}`).join(" · ")}.</p>` : "";
     const stockCard = `
       <div class="brain-card">
         <div class="brain-card-head"><h3 class="brain-card-title">📦 Stock por comprar</h3></div>
         ${stock.length
-          ? `<p class="brain-note">Lo que vendes en 2 días (según la última semana) menos los lugares libres en cuentas con 28 días o más. Una cuenta nueva solo se vende sus primeros 2 días: compra justo eso.</p>
+          ? `<p class="brain-note">Lo que vendes en 2 días (según la última semana) menos los lugares libres en cuentas que cumplen el piso de venta (28 o 25 días, ver «Piso de venta»). Compra justo eso.</p>
              <ul class="brain-list">${stock.map(s => `
               <li class="brain-row${s.urgent ? " is-overdue" : ""}"><div class="brain-row-main"><b>${esc(s.platform)}</b>
-                <div class="brain-row-sub">${esc(s.note)} · libres con 28+ días: ${s.freeTomorrow} · ventas de 2 días: ${s.reserve}</div></div></li>`).join("")}</ul>`
+                <div class="brain-row-sub">${esc(s.note)} · libres vendibles: ${s.freeTomorrow} · ventas de 2 días: ${s.reserve}</div></div></li>`).join("")}</ul>`
           : `<p class="brain-note brain-empty">Hay stock suficiente para las ventas de los próximos 2 días.</p>`}
+        ${pinNote}
       </div>`;
 
     // ── 🕘 Última corrida ──
@@ -129,7 +169,7 @@
           : `<p class="brain-note brain-empty">Todavía no corrió. Corre solo a las 10 pm, o toca «Correr ahora».</p>`}
       </div>`;
 
-    el.innerHTML = payCard + stockCard + lastCard;
+    el.innerHTML = payCard + oldCard + stockCard + floorCard + giftCard + lastCard;
 
     // ── ✅ Tareas › 🔐 ¿Cambiar PIN? (la contraseña la pinta access.js) ──
     const pinBox = $("brain-pin-box");
@@ -139,7 +179,7 @@
       pinBox.innerHTML = pins.length ? `
         <div class="brain-task-group">
           <h3 class="brain-card-title">🔐 ¿Cambiar PIN? <span class="badge">${pins.length}</span></h3>
-          <p class="brain-note">Se liberó y ya se puede vender. Si quieres, cierra sus dispositivos y cámbiale el PIN; tú decides.</p>
+          <p class="brain-note">Se liberó, pero NO se vende hasta que lo resuelvas: cámbiale el PIN (y cierra sus dispositivos) o toca «Dejar igual».</p>
           <ul class="brain-list">${pins.map(t => `
             <li class="brain-row brain-task"><div class="brain-row-main"><b>${esc(t.platform)}</b> · ${esc(t.profileName || "Perfil " + t.slot)}
               <div class="brain-login">Correo: <b>${esc(t.email)}</b> · Contraseña: <b>${esc(t.password)}</b>
@@ -155,13 +195,20 @@
     const setKpi = (id, n) => { const k = $(id); if (k) k.textContent = String(n); };
     setKpi("brain-kpi-now", renew.length);
     setKpi("brain-kpi-soon", upcoming.length);
-    setKpi("brain-kpi-stock", stock.length);
+    setKpi("brain-kpi-stock", stock.length + oldStock.filter(x => !stock.some(y => y.platform === x.platform)).length);
     updateTasks();
 
     el.querySelectorAll(".brain-renewed").forEach(btn => btn.addEventListener("click", async () => {
       if (!confirm("¿Ya le pagaste al proveedor? La cuenta suma 30 días.")) return;
       btn.disabled = true;
       try { await api("/accounts/" + btn.dataset.id + "/provider-renewed", { method: "POST" }); await load(); }
+      catch (err) { btn.disabled = false; alert(err.message); }
+    }));
+    el.querySelectorAll(".brain-floor-save").forEach(btn => btn.addEventListener("click", async () => {
+      const input = el.querySelector(`.brain-floor-input[data-platform="${CSS.escape(btn.dataset.platform)}"]`);
+      const v = input ? input.value.trim() : "";
+      btn.disabled = true;
+      try { await api("/brain/floor/" + encodeURIComponent(btn.dataset.platform), { method: "PUT", body: JSON.stringify({ days: v === "" ? null : Number(v) }) }); await load(); }
       catch (err) { btn.disabled = false; alert(err.message); }
     }));
     if (pinBox) {

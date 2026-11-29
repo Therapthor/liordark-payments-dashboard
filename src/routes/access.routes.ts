@@ -7,6 +7,7 @@ import { replaceOptionsFor, replaceClientTo, type ReplaceSubject } from "../serv
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
 import { runBrain, brainOverview, markProviderRenewed } from "../services/brain.service";
+import { setFloorOverride, listFloorInfos } from "../db/sell-floor";
 import { planFor } from "../services/plans.service";
 import {
   createAccountsBulk,
@@ -872,6 +873,17 @@ router.post("/brain/run", (_req, res) => {
   let cutover: ReturnType<typeof runRenewalCutover> | null = null;
   try { cutover = runRenewalCutover(); } catch (err: any) { console.error("⚠️ Corte de renovación:", err?.message); }
   res.json({ plan, cutover, overview: brainOverview() });
+});
+
+// Piso de venta por plataforma (días que debe tener la cuenta para venderla).
+// { days: 26 } lo fija a mano; { days: null } o vacío vuelve al automático.
+router.put("/brain/floor/:platform", (req, res) => {
+  const raw = req.body?.days;
+  const days = raw === null || raw === undefined || String(raw).trim() === "" ? null : Number(raw);
+  if (days !== null && !Number.isFinite(days)) { res.status(400).json({ message: "Escribe un número de días o déjalo vacío." }); return; }
+  const r = setFloorOverride(String(req.params.platform), days);
+  if (!r.ok) { res.status(400).json({ message: r.message }); return; }
+  res.json({ ok: true, floors: listFloorInfos() });
 });
 
 // «✅ Ya la renové» con el proveedor: la cuenta suma 30 días (los clientes no cambian).
