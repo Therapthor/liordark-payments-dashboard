@@ -2466,3 +2466,8 @@ button.mp-kpi:active { transform: scale(0.98); }
 .masivo-bar i { display: block; height: 100%; width: 0; background: #1F6B44; transition: width .4s; }
 .masivo-iframe { width: 100%; height: 520px; border: 1px solid #F1E4D3; border-radius: 14px; background: #fff; }
 .masivo-preview summary { cursor: pointer; font-weight: 700; margin: 6px 0; }
+
+/* Configuración › Proveedores: aviso de número nuevo */
+.prov-notice { display: grid; gap: 6px; margin: 0 0 14px; padding: 14px 16px; border-radius: 16px; background: var(--mp-soft, #fff4e5); }
+.prov-notice textarea { width: 100%; resize: vertical; font: inherit; }
+.provider-notice-btn { white-space: nowrap; }
