@@ -350,6 +350,35 @@ ensureColumn("support_tickets", "kind", "kind TEXT NOT NULL DEFAULT ''");
 // no se le manda nada y liordark.com le sigue mostrando el banner para pedirlo.
 ensureColumn("customers", "email", "email TEXT NOT NULL DEFAULT ''");
 
+// Acceso por correo con código de 4 dígitos (ver email-login.service.ts):
+// email_verified_at = el cliente demostró que el correo es suyo; con eso el
+// celular + PIN deja de servir para entrar (phone_login_off queda fijo aunque
+// después el admin cambie el correo).
+ensureColumn("customers", "email_verified_at", "email_verified_at TEXT");
+ensureColumn("customers", "phone_login_off", "phone_login_off INTEGER NOT NULL DEFAULT 0");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS email_codes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    purpose     TEXT    NOT NULL,            -- 'register' | 'login' | 'verify'
+    email       TEXT    NOT NULL,
+    customer_id INTEGER,                      -- login / verify
+    phone       TEXT    NOT NULL DEFAULT '',  -- register: celular que se guardará al activar
+    ticket      TEXT    NOT NULL DEFAULT '',  -- register: identifica el registro pendiente en el navegador
+    code_hash   TEXT    NOT NULL,             -- HMAC del código: nunca el código en claro
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    expires_at  INTEGER NOT NULL,             -- ms
+    created_at  INTEGER NOT NULL,             -- ms
+    used_at     INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_email_codes_email  ON email_codes(email, purpose);
+  CREATE INDEX IF NOT EXISTS idx_email_codes_ticket ON email_codes(ticket);
+  CREATE TABLE IF NOT EXISTS auth_throttle (
+    bucket TEXT    NOT NULL,                  -- p. ej. 'send-email:<hash>' (nunca correos ni IP en claro)
+    ts     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_auth_throttle ON auth_throttle(bucket, ts);
+`);
+
 // Recordatorio de vencimiento por CORREO — separado del de la campanita
 // (expiry_notified_at) y del SMS/WhatsApp: una cuenta puede avisar por
 // varios canales a la vez. Se manda a los 3 días y al 1 día antes de

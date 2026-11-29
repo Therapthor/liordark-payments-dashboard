@@ -147,7 +147,7 @@ router.get("/renewals", requireCustomerSession, (req, res) => {
 
 // La tienda actual pide el correo ANTES de pagar (withEmail); esto solo lo
 // ve una página que quedó abierta desde antes, que no tiene dónde escribirlo.
-const NEED_EMAIL_MESSAGE = "Agrega tu correo para continuar: ahí te llegan tus datos de acceso y los avisos. Si no ves dónde escribirlo, recarga la página (↻).";
+const NEED_EMAIL_MESSAGE = "Confirma tu correo con el código de 4 dígitos para continuar: ahí te llegan tus datos de acceso y los avisos. Si no ves dónde escribirlo, recarga la página (↻).";
 
 router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
   // Normalizado ACÁ (con el "51" si hace falta) antes de mandarlo al bot —
@@ -166,7 +166,7 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
     return res.status(400).json({ message: "Falta 'phone' o 'platform'." });
   }
   const renewer = findCustomerById((req as RequestWithCustomer).customerId);
-  if (renewer && !renewer.email) {
+  if (renewer && !renewer.emailVerified) {
     return res.status(409).json({ message: NEED_EMAIL_MESSAGE, needEmail: true });
   }
 
@@ -792,27 +792,13 @@ router.get("/account/email", (req, res) => {
   if (!customer) {
     return res.status(401).json({ message: "Sesión inválida." });
   }
-  res.json({ email: customer.email });
+  res.json({ email: customer.email, verified: customer.emailVerified });
 });
 
-router.post("/account/email", (req, res) => {
-  const customerId = (req as RequestWithCustomer).customerId;
-  const customer   = findCustomerById(customerId);
-  if (!customer) {
-    return res.status(401).json({ message: "Sesión inválida." });
-  }
-
-  const email = String(req.body?.email ?? "").trim();
-  if (!isSafeEmail(email)) {
-    return res.status(400).json({ message: "Ingresa un correo válido." });
-  }
-
-  const owner = findCustomerByEmail(email);
-  if (owner && owner.id !== customer.id) {
-    return res.status(409).json({ message: "Ese correo ya está en otra cuenta. Usa otro correo." });
-  }
-  const updated = setCustomerEmail(customer.id, email);
-  res.json({ email: updated?.email || email });
+// El correo ya no se guarda directo: se confirma con un código de 4 dígitos
+// (POST /api/store/auth/email/send y /email/verify).
+router.post("/account/email", (_req, res) => {
+  res.status(410).json({ message: "Para guardar o cambiar tu correo te enviamos un código de 4 dígitos: recarga la página (↻) e inténtalo de nuevo." });
 });
 
 // Igual que generateExpiryNotifications en wholesaler.routes.ts — "cuenta por
@@ -890,7 +876,7 @@ router.post("/checkout", async (req, res) => {
     return res.status(401).json({ message: "Sesión inválida." });
   }
   // Desde ahora el correo es obligatorio para comprar.
-  if (!customer.email) {
+  if (!customer.emailVerified) {
     return res.status(409).json({ message: NEED_EMAIL_MESSAGE, needEmail: true });
   }
 

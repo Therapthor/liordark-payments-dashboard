@@ -1202,3 +1202,24 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 @keyframes mg-tour-ring { 0% { opacity: .9; transform: scale(.96); } 100% { opacity: 0; transform: scale(1.12); } }
 @keyframes mg-tour-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .mg-tour, .mg-tour-pulse::after { animation: none; } }
+
+/* Entrar / crear cuenta con correo + código de 4 dígitos */
+.auth-tabs {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 14px 0 4px;
+  padding: 4px; border-radius: 16px; background: var(--soft);
+}
+.auth-tab {
+  min-height: 44px; border: 0; border-radius: 12px; background: transparent;
+  font: inherit; font-size: 14.5px; font-weight: 800; color: var(--muted-2); cursor: pointer;
+}
+.auth-tab.active { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(43,27,14,.12); }
+.auth-card form[hidden], .code-edit[hidden], .modal-close[hidden], #email-reminder-logout[hidden] { display: none !important; }
+.auth-card input.code-input, #email-code-input.code-input {
+  font-size: 30px; font-weight: 800; letter-spacing: 14px; text-align: center; padding-left: 14px;
+  min-height: 62px; font-variant-numeric: tabular-nums;
+}
+.code-input::placeholder { letter-spacing: 14px; color: #CDBFA9; }
+.code-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-top: 2px; }
+.code-actions .btn-link-small { margin-top: 4px; }
+.code-actions .btn-link-small:disabled { color: var(--muted-2); opacity: .8; cursor: default; }
+.code-edit { margin-top: 6px; }

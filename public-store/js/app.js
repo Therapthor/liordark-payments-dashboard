@@ -51,6 +51,7 @@
     if (!res.ok) {
       const err = new Error(data.message || "Ocurrió un error. Intenta de nuevo.");
       err.isBusinessError = true;
+      err.data = data;
       throw err;
     }
     return data;
@@ -83,100 +84,97 @@
   const LINK_LOGIN_TEXTS = {
     codes: {
       title: "🔑 Tus códigos",
-      subtitle: "Ingresa con tu celular y tu PIN para ver los códigos de tus cuentas. ¿Primera vez? Pon tu correo y crea tu PIN aquí mismo.",
+      subtitle: "Entra con tu correo y un código de 4 dígitos para ver los códigos de tus cuentas.",
       button: "Ver mis códigos",
     },
     support: {
       title: "🛟 Soporte",
-      subtitle: "Ingresa con tu celular y tu PIN para reportar un problema con tu cuenta. ¿Primera vez? Pon tu correo y crea tu PIN aquí mismo.",
+      subtitle: "Entra con tu correo y un código de 4 dígitos para reportar un problema con tu cuenta.",
       button: "Ir a Soporte",
     },
   };
 
+  function hasAccountBefore() {
+    try { return localStorage.getItem("ldp_has_account") === "1"; } catch { return false; }
+  }
+
+  let authSubmitLabel = "Confirmar y continuar";
+
   function openAuthModal(context) {
-    const sub = document.getElementById("quick-subtitle");
     // Links de Códigos/Soporte traen su propio título y botón; la compra usa
     // los de siempre.
-    document.getElementById("start-title").textContent = (context && context.title) || "Para entregarte tu cuenta";
-    document.getElementById("quick-submit").textContent = (context && context.button) || "Continuar al pago";
-    sub.textContent = context && context.subtitle ? context.subtitle
+    document.getElementById("start-title").textContent = (context && context.title) || "Entra a tu cuenta";
+    authSubmitLabel = (context && context.button) || "Confirmar y continuar";
+    document.getElementById("quick-subtitle").textContent = context && context.subtitle ? context.subtitle
       : context && context.label
-      ? `${context.label}${context.price ? " · S/ " + context.price : ""} — déjanos tu celular y un PIN y pasas directo al pago.`
-      : "Déjanos tu celular y tu PIN para continuar.";
-    setFormError("quick-error", "");
+      ? `${context.label}${context.price ? " · S/ " + context.price : ""} — entra o crea tu cuenta con tu correo y pasas directo al pago.`
+      : "Con tu correo y un código de 4 dígitos. Sin contraseñas.";
+    ["login-email-error", "register-error", "code-error", "login-error"].forEach(id => setFormError(id, ""));
+    setAuthTab(hasAccountBefore() ? "login" : "register");
     showAuthCard("start-card");
     document.getElementById("auth-modal").hidden = false;
-    lastQuickDigits = "";
-    checkQuickPhone();
-    setTimeout(() => document.getElementById("quick-phone").focus(), 50);
   }
 
-  // ── «Entrar»: celular y correo unidos ──
-  // Apenas escribe su celular se sabe qué pedirle:
-  //  · has_email  → ya tiene correo: solo su PIN.
-  //  · need_email → cliente sin correo: lo agrega aquí y queda unido a su número.
-  //  · new        → número nuevo: correo + crea su PIN.
-  //  · activate   → compró por WhatsApp sin acceso web: se activa por WhatsApp.
-  // Sin respuesta (red, número incompleto) se muestra todo como antes y el
-  // servidor decide al enviar.
-  let quickState = "";
-  let lastQuickDigits = "";
-  let quickCheckSeq = 0;
-  let quickCheckTimer = null;
+  // ── Entrar con correo + código de 4 dígitos ──
+  // Pestañas «Entrar» / «Crear cuenta» → pantalla del código (con «Reenviar»
+  // cada 60 s y «Editar correo») → sesión. Los clientes antiguos entran con
+  // celular + PIN por «Ya compré antes» y luego confirman su correo.
+  let authTab = "login";
+  let codeFlow = null; // { kind: "login" | "register", email, ticket }
+  let codeCooldownTimer = null;
 
-  function quickDigits() {
-    return document.getElementById("quick-phone").value.replace(/\D/g, "");
+  function setAuthTab(tab) {
+    authTab = tab === "register" ? "register" : "login";
+    document.getElementById("tab-login").classList.toggle("active", authTab === "login");
+    document.getElementById("tab-register").classList.toggle("active", authTab === "register");
+    document.getElementById("tab-login").setAttribute("aria-selected", String(authTab === "login"));
+    document.getElementById("tab-register").setAttribute("aria-selected", String(authTab === "register"));
+    document.getElementById("login-email-form").hidden = authTab !== "login";
+    document.getElementById("register-form").hidden = authTab !== "register";
+    const first = document.getElementById(authTab === "login" ? "login-email" : "register-email");
+    if (!document.getElementById("auth-modal").hidden) setTimeout(() => first.focus(), 50);
   }
 
-  function setQuickState(state) {
-    quickState = state || "";
-    const status = document.getElementById("quick-status");
-    const emailWrap = document.getElementById("quick-email-wrap");
-    const email = document.getElementById("quick-email");
-    const pinWrap = document.getElementById("quick-pin-wrap");
-    const pin = document.getElementById("quick-pin");
-    const activate = document.getElementById("quick-activate");
-    const submit = document.getElementById("quick-submit");
-    const texts = {
-      has_email: "✅ Ya eres cliente y tu correo está registrado. Solo pon tu PIN.",
-      need_email: "👋 Ya eres cliente, pero tu cuenta aún no tiene correo. Agrégalo aquí: queda unido a tu número y ahí te llegan tus cuentas y tu PIN si lo olvidas.",
-      new: "✨ ¡Bienvenido! Pon tu correo y crea tu PIN de 4 dígitos.",
+  /** Cuenta regresiva en un botón («Reenviar código (45 s)»). */
+  function startCooldown(btn, seconds, label, timerKey) {
+    clearInterval(cooldownTimers[timerKey]);
+    let left = Math.max(0, Math.ceil(seconds));
+    const tick = () => {
+      btn.disabled = left > 0;
+      btn.textContent = left > 0 ? `${label} (${left} s)` : label;
+      if (left <= 0) { clearInterval(cooldownTimers[timerKey]); return; }
+      left--;
     };
-    status.textContent = texts[quickState] || "";
-    status.hidden = !texts[quickState];
-    status.className = "quick-status" + (quickState === "need_email" ? " quick-status--need" : "");
-    const isActivate = quickState === "activate";
-    emailWrap.hidden = quickState === "has_email" || isActivate;
-    email.required = quickState === "need_email" || quickState === "new";
-    pinWrap.hidden = isActivate;
-    pin.required = !isActivate;
-    submit.hidden = isActivate;
-    activate.hidden = !isActivate;
-    document.getElementById("quick-hint").hidden = !!quickState;
-    document.getElementById("quick-pin-label").textContent =
-      quickState === "new" ? "Crea tu PIN de 4 dígitos"
-      : quickState === "has_email" || quickState === "need_email" ? "Tu PIN (el de siempre)"
-      : "Tu PIN de 4 dígitos";
-    if (isActivate) {
-      const digits = quickDigits().slice(-9);
-      document.getElementById("quick-activate-wa").href = "https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent(
-        "Hola 👋, quiero activar mi acceso a la tienda web. Mi número: " + digits);
-    }
+    tick();
+    cooldownTimers[timerKey] = setInterval(tick, 1000);
+  }
+  const cooldownTimers = {};
+
+  function onlyDigits4(input) {
+    input.value = input.value.replace(/\D/g, "").slice(0, 4);
+    return input.value;
   }
 
-  async function checkQuickPhone() {
-    const digits = quickDigits();
-    if (digits === lastQuickDigits) return;
-    lastQuickDigits = digits;
-    const seq = ++quickCheckSeq;
-    const valid = digits.length === 9 || (digits.length === 11 && digits.startsWith("51"));
-    if (!valid) { setQuickState(""); return; }
-    try {
-      const { state } = await api("/auth/phone-status", { method: "POST", body: { phone: digits } });
-      if (seq === quickCheckSeq) setQuickState(state);
-    } catch {
-      if (seq === quickCheckSeq) setQuickState("");
-    }
+  function showCodeCard(flow, resendIn) {
+    codeFlow = flow;
+    document.getElementById("code-title").textContent = flow.kind === "register" ? "Activa tu cuenta" : "Revisa tu correo";
+    document.getElementById("code-text").textContent = flow.kind === "register"
+      ? `Te enviamos un código de 4 dígitos a ${flow.maskedEmail}. Escríbelo para activar tu cuenta y entrar.`
+      : `Si ${flow.email} está registrado, te enviamos un código de 4 dígitos. Revisa también la carpeta de spam.`;
+    document.getElementById("code-edit").textContent = flow.kind === "register" ? "Editar correo" : "Usar otro correo";
+    document.getElementById("code-submit").textContent = authSubmitLabel;
+    document.getElementById("code-edit-form").hidden = true;
+    setFormError("code-error", "");
+    setFormError("code-edit-error", "");
+    const input = document.getElementById("code-input");
+    input.value = "";
+    showAuthCard("code-card");
+    startCooldown(document.getElementById("code-resend"), resendIn || 60, "Reenviar código", "auth");
+    setTimeout(() => input.focus(), 50);
+  }
+
+  function cooldownFrom(err) {
+    return err && err.data && err.data.retryAfterSeconds && err.data.retryAfterSeconds <= 600 ? err.data.retryAfterSeconds : 0;
   }
 
   function closeAuthModal() {
@@ -192,7 +190,7 @@
   }
 
   function hideAllAuthCards() {
-    ["start-card", "login-card", "guest-card", "forgot-card"].forEach(id => {
+    ["start-card", "code-card", "login-card", "forgot-card"].forEach(id => {
       document.getElementById(id).hidden = true;
     });
   }
@@ -316,23 +314,25 @@
   }
 
   function initAuthToggle() {
-    document.getElementById("show-login-btn").addEventListener("click", () => showAuthCard("login-card"));
-    document.getElementById("show-guest-btn").addEventListener("click", () => showAuthCard("guest-card"));
+    document.getElementById("tab-login").addEventListener("click", () => setAuthTab("login"));
+    document.getElementById("tab-register").addEventListener("click", () => setAuthTab("register"));
+    document.getElementById("show-legacy-btn").addEventListener("click", () => {
+      setFormError("login-error", "");
+      showAuthCard("login-card");
+      setTimeout(() => document.getElementById("login-phone").focus(), 50);
+    });
     document.getElementById("back-to-start-from-login").addEventListener("click", () => showAuthCard("start-card"));
-    document.getElementById("back-to-start-from-guest").addEventListener("click", () => showAuthCard("start-card"));
+    document.getElementById("code-back").addEventListener("click", () => { showAuthCard("start-card"); setAuthTab(codeFlow && codeFlow.kind === "register" ? "register" : "login"); });
     const openForgot = () => {
       setFormError("forgot-error", "");
       document.getElementById("forgot-ok").hidden = true;
       document.getElementById("forgot-submit").hidden = false;
-      document.getElementById("forgot-wa-box").hidden = true;
-      const typed = document.getElementById("login-phone").value.trim() || document.getElementById("quick-email").value.trim() || document.getElementById("quick-phone").value.trim();
-      document.getElementById("forgot-login").value = typed;
+      document.getElementById("forgot-login").value = document.getElementById("login-phone").value.trim();
       showAuthCard("forgot-card");
       setTimeout(() => document.getElementById("forgot-login").focus(), 50);
     };
-    document.getElementById("show-forgot-btn").addEventListener("click", openForgot);
     document.getElementById("show-forgot-btn-2").addEventListener("click", openForgot);
-    document.getElementById("back-to-start-from-forgot").addEventListener("click", () => showAuthCard("start-card"));
+    document.getElementById("back-to-start-from-forgot").addEventListener("click", () => showAuthCard("login-card"));
     document.getElementById("nav-login-btn").addEventListener("click", () => { pendingAfterAuth = null; openAuthModal(); });
     // Cerrar sin registrarse cancela la compra pendiente.
     document.getElementById("auth-modal-close").addEventListener("click", () => { pendingAfterAuth = null; closeAuthModal(); });
@@ -349,35 +349,124 @@
   }
 
   function initAuthForms() {
-    document.getElementById("quick-phone").addEventListener("input", () => {
-      clearTimeout(quickCheckTimer);
-      quickCheckTimer = setTimeout(checkQuickPhone, 350);
-    });
-
-    document.getElementById("quick-form").addEventListener("submit", async (e) => {
+    // Crear cuenta: correo + celular → código
+    document.getElementById("register-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      setFormError("quick-error", "");
-      if (quickState === "activate") return;
-      const phone = document.getElementById("quick-phone").value.trim();
-      const email = document.getElementById("quick-email").value.trim();
-      const pin   = document.getElementById("quick-pin").value;
-      const btn   = document.getElementById("quick-submit");
+      setFormError("register-error", "");
+      const email = document.getElementById("register-email").value.trim();
+      const phone = document.getElementById("register-phone").value.trim();
+      if (!isValidEmail(email)) { setFormError("register-error", "Escribe un correo válido."); return; }
+      if (phone.replace(/\D/g, "").length < 9) { setFormError("register-error", "Escribe tu celular de 9 dígitos."); return; }
+      const btn = document.getElementById("register-submit");
       btn.disabled = true;
       try {
-        const done = await api("/auth/quick", { method: "POST", body: { phone, email, password: pin } });
-        if (done && done.created) adTrack("CompleteRegistration", {});
-        await onAuthenticated();
+        const r = await api("/auth/register", { method: "POST", body: { email, phone } });
+        showCodeCard({ kind: "register", email, ticket: r.ticket, maskedEmail: r.maskedEmail }, r.resendInSeconds);
       } catch (err) {
-        setFormError("quick-error", err.message);
-        if (/correo/i.test(err.message || "")) {
-          document.getElementById("quick-email-wrap").hidden = false;
-          document.getElementById("quick-email").focus();
-        }
+        setFormError("register-error", err.message);
       } finally {
         btn.disabled = false;
       }
     });
 
+    // Entrar: correo → código
+    document.getElementById("login-email-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("login-email-error", "");
+      const email = document.getElementById("login-email").value.trim();
+      if (!isValidEmail(email)) { setFormError("login-email-error", "Escribe un correo válido."); return; }
+      const btn = document.getElementById("login-email-submit");
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/login-code", { method: "POST", body: { email } });
+        showCodeCard({ kind: "login", email }, r.resendInSeconds);
+      } catch (err) {
+        setFormError("login-email-error", err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Código de 4 dígitos (se envía solo al completar el 4.º)
+    const codeInput = document.getElementById("code-input");
+    codeInput.addEventListener("input", () => {
+      if (onlyDigits4(codeInput).length === 4) document.getElementById("code-form").requestSubmit();
+    });
+    document.getElementById("code-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("code-error", "");
+      const code = onlyDigits4(codeInput);
+      if (code.length !== 4 || !codeFlow) { setFormError("code-error", "Escribe los 4 dígitos del código."); return; }
+      const btn = document.getElementById("code-submit");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const done = codeFlow.kind === "register"
+          ? await api("/auth/register/verify", { method: "POST", body: { ticket: codeFlow.ticket, code } })
+          : await api("/auth/login-verify", { method: "POST", body: { email: codeFlow.email, code } });
+        if (done && done.created) adTrack("CompleteRegistration", {});
+        try { localStorage.setItem("ldp_has_account", "1"); } catch { /* sin storage */ }
+        codeFlow = null;
+        await onAuthenticated();
+      } catch (err) {
+        setFormError("code-error", err.message);
+        codeInput.value = "";
+        if (err.data && err.data.expired) { showAuthCard("start-card"); setAuthTab("register"); setFormError("register-error", err.message); }
+        else codeInput.focus();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("code-resend").addEventListener("click", async () => {
+      if (!codeFlow) return;
+      setFormError("code-error", "");
+      const btn = document.getElementById("code-resend");
+      btn.disabled = true;
+      try {
+        const r = codeFlow.kind === "register"
+          ? await api("/auth/register/resend", { method: "POST", body: { ticket: codeFlow.ticket } })
+          : await api("/auth/login-code", { method: "POST", body: { email: codeFlow.email } });
+        startCooldown(btn, r.resendInSeconds || 60, "Reenviar código", "auth");
+        const ok = document.getElementById("code-error");
+        ok.textContent = "✉️ Te enviamos un código nuevo.";
+        ok.hidden = false;
+      } catch (err) {
+        setFormError("code-error", err.message);
+        startCooldown(btn, cooldownFrom(err), "Reenviar código", "auth");
+      }
+    });
+
+    document.getElementById("code-edit").addEventListener("click", () => {
+      if (!codeFlow) return;
+      if (codeFlow.kind === "login") { // «Usar otro correo»: vuelve al formulario
+        showAuthCard("start-card"); setAuthTab("login");
+        document.getElementById("login-email").select();
+        return;
+      }
+      const form = document.getElementById("code-edit-form");
+      form.hidden = !form.hidden;
+      document.getElementById("code-edit-email").value = codeFlow.email;
+      if (!form.hidden) setTimeout(() => document.getElementById("code-edit-email").focus(), 50);
+    });
+    document.getElementById("code-edit-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("code-edit-error", "");
+      const email = document.getElementById("code-edit-email").value.trim();
+      if (!isValidEmail(email)) { setFormError("code-edit-error", "Escribe un correo válido."); return; }
+      const btn = e.target.querySelector("button[type=submit]");
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/register/edit", { method: "POST", body: { ticket: codeFlow.ticket, email } });
+        showCodeCard({ kind: "register", email, ticket: codeFlow.ticket, maskedEmail: r.maskedEmail }, r.resendInSeconds);
+      } catch (err) {
+        setFormError("code-edit-error", err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Clientes antiguos: celular + PIN
     document.getElementById("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       setFormError("login-error", "");
@@ -385,27 +474,12 @@
       const password = document.getElementById("login-password").value;
       try {
         await api("/auth/login", { method: "POST", body: { phone, password } });
+        try { localStorage.setItem("ldp_has_account", "1"); } catch { /* sin storage */ }
+        document.getElementById("login-password").value = "";
         await onAuthenticated();
       } catch (err) {
         setFormError("login-error", err.message);
-      }
-    });
-
-    document.getElementById("guest-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("guest-error", "");
-      const phone = document.getElementById("guest-phone").value.trim();
-      const email = document.getElementById("guest-email").value.trim();
-      const pin   = document.getElementById("guest-pin").value;
-      if (!/^\d{4}$/.test(pin)) {
-        setFormError("guest-error", "El PIN debe ser de 4 dígitos.");
-        return;
-      }
-      try {
-        await api("/auth/guest", { method: "POST", body: { phone, email, password: pin } });
-        await onAuthenticated();
-      } catch (err) {
-        setFormError("guest-error", err.message);
+        if (err.data && err.data.useEmail) { document.getElementById("login-password").value = ""; }
       }
     });
 
@@ -421,11 +495,6 @@
         ok.textContent = "✉️ " + (r.message || "Revisa tu correo.");
         ok.hidden = false;
         btn.hidden = true;
-        // Sin correo registrado no le llega nada: que pueda pedirlo por WhatsApp.
-        const digits = login.includes("@") ? "" : login.replace(/\D/g, "").slice(-9);
-        document.getElementById("forgot-wa").href = "https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent(
-          "Hola 👋, olvidé mi PIN de la tienda y mi cuenta no tiene correo registrado." + (digits ? " Mi número: " + digits : ""));
-        document.getElementById("forgot-wa-box").hidden = false;
       } catch (err) {
         setFormError("forgot-error", err.message);
       } finally {
@@ -442,20 +511,6 @@
 
   let currentPhone = "";
 
-  // Respaldo local de "ya tiene correo registrado" — una vez confirmado
-  // por el servidor, queda guardado por celular en este navegador. Así,
-  // si algún pedido puntual (reinicio del servidor, red, un proxy
-  // intermedio) devuelve un dato viejo o falla, el banner NUNCA vuelve a
-  // pedir el correo de alguien que ya lo registró — solo un POST real a
-  // /account/email (o el admin borrándolo) puede revertir esta marca.
-  function emailConfirmedKey(phone) { return "ldp_email_ok_" + phone; }
-  function markEmailConfirmedLocally(phone) {
-    try { localStorage.setItem(emailConfirmedKey(phone), "1"); } catch { /* localStorage bloqueado */ }
-  }
-  function isEmailConfirmedLocally(phone) {
-    try { return localStorage.getItem(emailConfirmedKey(phone)) === "1"; } catch { return false; }
-  }
-
   async function onAuthenticated() {
     isAuthenticated = true;
     closeAuthModal();
@@ -463,8 +518,8 @@
     try {
       const me = await api("/auth/me");
       currentPhone = me.phone || "";
-      customerHasEmail = !!me.hasEmail || isEmailConfirmedLocally(currentPhone);
-      if (me.hasEmail) markEmailConfirmedLocally(currentPhone);
+      // hasEmail = correo verificado con código (el único que sirve para entrar y comprar).
+      customerHasEmail = !!me.hasEmail;
       // Códigos: el botón solo aparece si tiene alguna cuenta con códigos.
       await refreshCodesAvailability();
     } catch (err) {
@@ -480,6 +535,21 @@
     initVisibilityResync();
     await loadCatalog();
 
+    // Cliente antiguo (celular + PIN) sin correo verificado: antes de seguir
+    // debe confirmar su correo con un código (ventana que no se puede cerrar).
+    // Lo que venía a hacer (compra o link de venta) se retoma al terminar.
+    if (!customerHasEmail) {
+      const saleCode = pendingSaleCode;
+      const buy = pendingAfterAuth;
+      pendingSaleCode = null;
+      pendingAfterAuth = null;
+      afterEmailSaved = saleCode ? () => openSaleLink(saleCode)
+        : buy ? () => { switchPage("catalog"); buy(); }
+        : null;
+      openEmailReminderModal("legacy");
+      return;
+    }
+
     if (pendingSaleCode) {
       const code = pendingSaleCode;
       pendingSaleCode = null;
@@ -494,9 +564,6 @@
       action();
       return;
     }
-
-    // Sin correo todavía: se le pide al entrar (una vez por visita).
-    if (!customerHasEmail) askEmailOnEntry();
 
     // Se queda en la página donde estaba (Catálogo/Mis cuentas) al
     // actualizar, en vez de volver siempre al catálogo — los datos se
@@ -648,16 +715,8 @@
   // solo si algún punto del código se queda con el estado viejo.
   async function refreshEmailStatus() {
     try {
-      const { email } = await api("/account/email");
-      if (email) {
-        markEmailConfirmedLocally(currentPhone);
-        customerHasEmail = true;
-      } else {
-        // Un "no tiene correo" del servidor NUNCA pisa una confirmación
-        // local previa — evita que un dato viejo/puntual haga reaparecer
-        // el banner de alguien que ya lo había registrado.
-        customerHasEmail = isEmailConfirmedLocally(currentPhone);
-      }
+      const { verified } = await api("/account/email");
+      customerHasEmail = !!verified;
       updateDashboardNotifyBtn();
       updateEmailBanner();
     } catch { /* no crítico */ }
@@ -1542,34 +1601,32 @@
   }
 
   function closeEmailReminderModal(saved) {
+    // El cliente antiguo no puede cerrarla sin confirmar su correo.
+    if (emailModalMode === "legacy" && saved !== true) return;
     document.getElementById("email-reminder-modal").hidden = true;
+    clearInterval(cooldownTimers.email);
     if (saved !== true) afterEmailSaved = null; // cerró sin guardar: no se sigue con la compra
   }
 
-  // El mismo cuadro sirve para 3 cosas: recordatorios (desde Mis cuentas),
-  // «antes de pagar» (el correo es obligatorio para comprar o renovar) y el
-  // aviso al entrar a quien todavía no lo puso.
+  // El mismo cuadro sirve para: confirmar el correo de un cliente antiguo
+  // (legacy, sin cerrar), «antes de pagar», recordatorios y cambiar el correo.
+  // El correo solo queda guardado cuando se escribe el código de 4 dígitos.
   const EMAIL_MODAL_TEXT = {
-    reminder: { icon: "🔔", title: "Recordatorio de vencimiento", text: "Te avisamos a tu correo cuando tus cuentas estén por vencer." },
-    required: { icon: "✉️", title: "Antes de pagar: tu correo", text: "Es obligatorio. Ahí te llegan tus datos de acceso, los cambios de tu cuenta y los recordatorios de vencimiento." },
-    welcome:  { icon: "✉️", title: "Agrega tu correo", text: "Desde ahora lo pedimos a todos: ahí te llegan tus datos, los cambios de tu cuenta y los recordatorios. Lo necesitarás para tu próxima compra o renovación." },
+    reminder: { icon: "🔔", title: "Recordatorio de vencimiento", text: "Confirma tu correo con un código de 4 dígitos y te avisamos cuando tus cuentas estén por vencer." },
+    required: { icon: "✉️", title: "Antes de pagar: confirma tu correo", text: "Te enviamos un código de 4 dígitos. Ahí te llegan tus datos de acceso, los cambios de tu cuenta y los recordatorios." },
+    legacy:   { icon: "✉️", title: "Confirma tu correo", text: "Desde ahora entras con tu correo y un código de 4 dígitos, no con celular y PIN. Confirma tu correo para seguir; tu celular sigue uniendo tus cuentas." },
+    change:   { icon: "✉️", title: "Cambiar correo", text: "Escribe tu correo nuevo y te enviamos un código. Tu correo cambia cuando lo confirmes." },
   };
   let afterEmailSaved = null;
+  let emailModalMode = "reminder";
+  let emailTarget = "";
 
-  function askEmailOnEntry() {
-    try {
-      if (sessionStorage.getItem("ldp_email_asked") === "1") return;
-      sessionStorage.setItem("ldp_email_asked", "1");
-    } catch { /* sin sessionStorage: se pide igual */ }
-    setTimeout(() => { if (!customerHasEmail) openEmailReminderModal("welcome"); }, 900);
-  }
-
-  /** Corre la compra solo si el cliente ya tiene correo; si no, lo pide primero. */
+  /** Corre la compra solo si el cliente ya tiene correo verificado; si no, lo pide primero. */
   async function withEmail(action) {
     if (!customerHasEmail) {
       try {
-        const { email } = await api("/account/email");
-        if (email) { customerHasEmail = true; markEmailConfirmedLocally(currentPhone); }
+        const { verified } = await api("/account/email");
+        if (verified) customerHasEmail = true;
       } catch { /* sin red: se le pide igual */ }
     }
     if (customerHasEmail) return action();
@@ -1578,20 +1635,73 @@
   }
 
   async function openEmailReminderModal(mode) {
-    const t = EMAIL_MODAL_TEXT[typeof mode === "string" ? mode : "reminder"] || EMAIL_MODAL_TEXT.reminder;
-    if (typeof mode !== "string" || mode === "reminder") afterEmailSaved = null;
+    mode = typeof mode === "string" && EMAIL_MODAL_TEXT[mode] ? mode : "reminder";
+    emailModalMode = mode;
+    const t = EMAIL_MODAL_TEXT[mode];
+    if (mode === "reminder" || mode === "change") afterEmailSaved = null;
     document.getElementById("email-reminder-icon").textContent = t.icon;
     document.getElementById("email-reminder-title").textContent = t.title;
     document.getElementById("email-reminder-text").textContent = t.text;
-    document.getElementById("email-reminder-save").textContent = mode === "required" ? "Guardar y continuar al pago" : "Guardar";
+    document.getElementById("email-reminder-close").hidden = mode === "legacy";
+    document.getElementById("email-reminder-logout").hidden = mode !== "legacy";
     setFormError("email-reminder-error", "");
+    setFormError("email-code-error", "");
+    document.getElementById("email-step-input").hidden = false;
+    document.getElementById("email-step-code").hidden = true;
     const input = document.getElementById("email-reminder-input");
     input.value = "";
-    try {
-      const { email } = await api("/account/email");
-      input.value = email || "";
-    } catch { /* no crítico — queda vacío */ }
     document.getElementById("email-reminder-modal").hidden = false;
+    if (mode !== "change") {
+      try {
+        const { email } = await api("/account/email");
+        if (!input.value) input.value = email || "";
+      } catch { /* no crítico — queda vacío */ }
+    }
+  }
+
+  function showEmailCodeStep(maskedEmail, resendIn) {
+    document.getElementById("email-step-input").hidden = true;
+    document.getElementById("email-step-code").hidden = false;
+    document.getElementById("email-code-sent").textContent = `Te enviamos un código de 4 dígitos a ${maskedEmail}. Escríbelo para confirmar que es tuyo.`;
+    setFormError("email-code-error", "");
+    const code = document.getElementById("email-code-input");
+    code.value = "";
+    startCooldown(document.getElementById("email-code-resend"), resendIn || 60, "Reenviar código", "email");
+    setTimeout(() => code.focus(), 50);
+  }
+
+  async function sendEmailCode(email) {
+    const r = await api("/auth/email/send", { method: "POST", body: { email } });
+    emailTarget = email;
+    showEmailCodeStep(r.maskedEmail, r.resendInSeconds);
+  }
+
+  async function verifyEmailCode() {
+    const codeInput = document.getElementById("email-code-input");
+    const code = onlyDigits4(codeInput);
+    if (code.length !== 4) { setFormError("email-code-error", "Escribe los 4 dígitos del código."); return; }
+    const btn = document.getElementById("email-code-verify");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const r = await api("/auth/email/verify", { method: "POST", body: { code } });
+      customerHasEmail = true;
+      updateDashboardNotifyBtn();
+      closeEmailReminderModal(true);
+      updateEmailBanner();
+      showEmailToast(r.firstVerification
+        ? "Tu correo quedó confirmado. Ahora entras con tu correo: te enviamos un código cada vez."
+        : "Tu correo quedó cambiado. Los códigos llegarán a " + r.email + ".");
+      const next = afterEmailSaved;
+      afterEmailSaved = null;
+      if (next) next();
+    } catch (err) {
+      setFormError("email-code-error", err.message);
+      codeInput.value = "";
+      codeInput.focus();
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   // Botón grande (sin correo) vs. fila chica "✓ Recordatorios activados"
@@ -1602,11 +1712,19 @@
   }
 
   function initEmailReminderModal() {
-    document.getElementById("dashboard-notify-btn").addEventListener("click", openEmailReminderModal);
-    document.getElementById("dashboard-notify-change-btn").addEventListener("click", openEmailReminderModal);
-    document.getElementById("email-reminder-close").addEventListener("click", closeEmailReminderModal);
+    document.getElementById("dashboard-notify-btn").addEventListener("click", () => openEmailReminderModal("reminder"));
+    document.getElementById("dashboard-notify-change-btn").addEventListener("click", () => openEmailReminderModal("change"));
+    document.getElementById("email-reminder-close").addEventListener("click", () => closeEmailReminderModal());
     document.getElementById("email-reminder-modal").addEventListener("click", (e) => {
       if (e.target.id === "email-reminder-modal") closeEmailReminderModal();
+    });
+    document.getElementById("email-reminder-logout").addEventListener("click", async () => {
+      emailModalMode = "reminder";
+      afterEmailSaved = null;
+      document.getElementById("email-reminder-modal").hidden = true;
+      try { await api("/auth/logout", { method: "POST" }); } catch { /* no crítico */ }
+      stopNotifPolling();
+      await enterGuestMode();
     });
 
     document.getElementById("email-reminder-save").addEventListener("click", async () => {
@@ -1615,20 +1733,38 @@
         setFormError("email-reminder-error", "Escribe un correo válido.");
         return;
       }
+      const btn = document.getElementById("email-reminder-save");
+      btn.disabled = true;
       try {
-        await api("/account/email", { method: "POST", body: { email } });
-        markEmailConfirmedLocally(currentPhone);
-        customerHasEmail = true;
-        updateDashboardNotifyBtn();
-        closeEmailReminderModal(true);
-        updateEmailBanner();
-        showEmailToast("Listo: tus datos y avisos llegarán a " + email + ".");
-        const next = afterEmailSaved;
-        afterEmailSaved = null;
-        if (next) next();
+        await sendEmailCode(email);
       } catch (err) {
         setFormError("email-reminder-error", err.message);
+      } finally {
+        btn.disabled = false;
       }
+    });
+
+    const codeInput = document.getElementById("email-code-input");
+    codeInput.addEventListener("input", () => { if (onlyDigits4(codeInput).length === 4) verifyEmailCode(); });
+    document.getElementById("email-code-verify").addEventListener("click", verifyEmailCode);
+    document.getElementById("email-code-resend").addEventListener("click", async () => {
+      const btn = document.getElementById("email-code-resend");
+      btn.disabled = true;
+      try {
+        await sendEmailCode(emailTarget);
+        const ok = document.getElementById("email-code-error");
+        ok.textContent = "✉️ Te enviamos un código nuevo.";
+        ok.hidden = false;
+      } catch (err) {
+        setFormError("email-code-error", err.message);
+        startCooldown(btn, cooldownFrom(err), "Reenviar código", "email");
+      }
+    });
+    document.getElementById("email-code-edit").addEventListener("click", () => {
+      document.getElementById("email-step-code").hidden = true;
+      document.getElementById("email-step-input").hidden = false;
+      document.getElementById("email-reminder-input").value = emailTarget;
+      setTimeout(() => document.getElementById("email-reminder-input").focus(), 50);
     });
   }
 
@@ -1636,7 +1772,7 @@
   // todo el rato): hasta 3 apariciones por día, con al menos 4h entre una
   // y la siguiente. El contador vive en este navegador y se reinicia solo
   // al cambiar de día. Una vez que tiene correo, no se vuelve a mostrar
-  // nunca (ver customerHasEmail, con respaldo local en isEmailConfirmedLocally).
+  // nunca (customerHasEmail = correo verificado con código, lo dice el servidor).
   const EMAIL_BANNER_MAX_SHOWS_PER_DAY = 3;
   const EMAIL_BANNER_COOLDOWN_MS = 4 * 60 * 60 * 1000;
   const EMAIL_BANNER_STATE_KEY = "ldp_email_banner_state";
@@ -1673,7 +1809,7 @@
 
   function initEmailBanner() {
     document.getElementById("email-banner-close").addEventListener("click", closeEmailBanner);
-    document.getElementById("email-banner-add").addEventListener("click", openEmailReminderModal);
+    document.getElementById("email-banner-add").addEventListener("click", () => openEmailReminderModal("reminder"));
   }
 
   function expiredAccountCardHtml(a) {

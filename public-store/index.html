@@ -28,43 +28,69 @@
     <div class="modal-card">
       <button class="modal-close" id="auth-modal-close" type="button" aria-label="Cerrar">✕</button>
 
+      <!-- Entrar / crear cuenta: correo + código de 4 dígitos (ver /api/store/auth) -->
       <div class="auth-card" id="start-card">
-        <h1 id="start-title">Para entregarte tu cuenta</h1>
-        <p class="muted" id="quick-subtitle">Déjanos tu celular, tu correo y tu PIN para continuar.</p>
-        <form id="quick-form">
-          <label for="quick-phone">Tu celular</label>
-          <input type="tel" id="quick-phone" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel">
-          <!-- Al escribir el celular la tienda ya sabe qué pedirle (ver /auth/phone-status). -->
-          <p class="quick-status" id="quick-status" hidden></p>
-          <div id="quick-email-wrap">
-            <label for="quick-email">Tu correo</label>
-            <input type="email" id="quick-email" placeholder="tu@correo.com" autocomplete="email" inputmode="email">
-          </div>
-          <div id="quick-pin-wrap">
-            <label for="quick-pin" id="quick-pin-label">Tu PIN de 4 dígitos</label>
-            <input type="password" id="quick-pin" required inputmode="numeric" maxlength="20" placeholder="••••" autocomplete="current-password">
-          </div>
-          <p class="quick-hint" id="quick-hint">¿Primera compra? Crea tu PIN aquí: a tu correo te llegan tus cuentas, los cambios y los recordatorios. ¿Ya compraste antes? Usa el mismo PIN de siempre.</p>
-          <div class="quick-activate" id="quick-activate" hidden>
-            <p>Tu número ya tiene cuentas con nosotros, pero todavía no tiene acceso a la web. Escríbenos y te lo activamos al toque.</p>
-            <a class="btn-primary btn-block" id="quick-activate-wa" href="#" target="_blank" rel="noopener">💬 Activar mi acceso por WhatsApp</a>
-          </div>
-          <p class="form-error" id="quick-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="quick-submit">Continuar al pago</button>
+        <h1 id="start-title">Entra a tu cuenta</h1>
+        <p class="muted" id="quick-subtitle">Con tu correo y un código de 4 dígitos. Sin contraseñas.</p>
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab active" id="tab-login" type="button" role="tab" aria-selected="true">Entrar</button>
+          <button class="auth-tab" id="tab-register" type="button" role="tab" aria-selected="false">Crear cuenta</button>
+        </div>
+
+        <form id="login-email-form" novalidate>
+          <label for="login-email">Tu correo</label>
+          <input type="email" id="login-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email">
+          <p class="quick-hint">Te enviamos un código de 4 dígitos a tu correo. ¿No recuerdas qué correo usaste? Crea una cuenta nueva con otro correo.</p>
+          <p class="form-error" id="login-email-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="login-email-submit">Enviarme el código</button>
         </form>
-        <button class="btn-link-small" id="show-login-btn" type="button">¿Tu clave tiene letras? Ingresa aquí</button>
-        <button class="btn-link-small" id="show-forgot-btn" type="button">¿Olvidaste tu PIN?</button>
-        <button id="show-guest-btn" type="button" hidden></button>
+
+        <form id="register-form" novalidate hidden>
+          <label for="register-email">Tu correo</label>
+          <input type="email" id="register-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email">
+          <label for="register-phone">Tu celular (para identificar tus cuentas)</label>
+          <input type="tel" id="register-phone" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel" maxlength="14">
+          <p class="quick-hint">Te enviamos un código de 4 dígitos para activar tu cuenta. Tu celular une tus cuentas de streaming con tu perfil; con el correo entras.</p>
+          <p class="form-error" id="register-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="register-submit">Crear mi cuenta</button>
+        </form>
+
+        <button class="btn-link-small" id="show-legacy-btn" type="button">Ya compré antes (celular y PIN)</button>
       </div>
 
+      <!-- Código de 4 dígitos (registro o entrada) -->
+      <div class="auth-card" id="code-card" hidden>
+        <h1 id="code-title">Revisa tu correo</h1>
+        <p class="muted" id="code-text"></p>
+        <form id="code-form" novalidate>
+          <label for="code-input">Código de 4 dígitos</label>
+          <input type="text" id="code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code" required>
+          <p class="form-error" id="code-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="code-submit">Confirmar</button>
+        </form>
+        <div class="code-actions">
+          <button class="btn-link-small" id="code-resend" type="button">Reenviar código</button>
+          <button class="btn-link-small" id="code-edit" type="button">Editar correo</button>
+        </div>
+        <form id="code-edit-form" class="code-edit" novalidate hidden>
+          <label for="code-edit-email">Tu correo</label>
+          <input type="email" id="code-edit-email" placeholder="tu@correo.com" autocomplete="email" inputmode="email">
+          <p class="form-error" id="code-edit-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block">Enviar código a este correo</button>
+        </form>
+        <div class="divider"><span>o</span></div>
+        <button class="btn-ghost btn-block" id="code-back" type="button">← Volver</button>
+      </div>
+
+      <!-- Clientes antiguos: celular + PIN, hasta que confirmen su correo -->
       <div class="auth-card" id="login-card" hidden>
-        <h1>Bienvenido de nuevo</h1>
-        <p class="muted">Ingresa con tu celular o tu correo, y tu PIN</p>
+        <h1>Ya compré antes</h1>
+        <p class="muted">Entra con tu celular y tu PIN de siempre. Después te pediremos confirmar tu correo: desde ahí entras solo con tu correo y un código.</p>
         <form id="login-form">
-          <label for="login-phone">Celular o correo</label>
-          <input type="text" id="login-phone" required placeholder="9XXXXXXXX o tu@correo.com" autocomplete="username">
-          <label for="login-password">Contraseña o PIN</label>
-          <input type="password" id="login-password" required placeholder="••••" autocomplete="current-password">
+          <label for="login-phone">Tu celular</label>
+          <input type="tel" id="login-phone" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel">
+          <label for="login-password">Tu PIN</label>
+          <input type="password" id="login-password" required placeholder="••••" autocomplete="current-password" inputmode="numeric" maxlength="20">
           <p class="form-error" id="login-error" hidden></p>
           <button type="submit" class="btn-primary btn-block">Ingresar</button>
         </form>
@@ -73,40 +99,19 @@
         <button class="btn-ghost btn-block" id="back-to-start-from-login" type="button">← Volver</button>
       </div>
 
-      <!-- ¿Olvidaste tu PIN? → enlace a su correo registrado (un solo uso) -->
+      <!-- ¿Olvidaste tu PIN? → enlace a su correo guardado (un solo uso) -->
       <div class="auth-card" id="forgot-card" hidden>
         <h1>¿Olvidaste tu PIN?</h1>
-        <p class="muted">Escribe tu correo o tu celular y te enviamos a tu correo un enlace para crear un PIN nuevo.</p>
+        <p class="muted">Escribe tu celular y, si tu cuenta tiene un correo guardado, te enviamos un enlace para crear un PIN nuevo. Si no tiene correo, escríbenos desde Soporte.</p>
         <form id="forgot-form">
-          <label for="forgot-login">Correo o celular</label>
-          <input type="text" id="forgot-login" required placeholder="tu@correo.com o 9XXXXXXXX" autocomplete="username">
+          <label for="forgot-login">Tu celular</label>
+          <input type="tel" id="forgot-login" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel">
           <p class="form-error" id="forgot-error" hidden></p>
           <p class="forgot-ok" id="forgot-ok" hidden></p>
           <button type="submit" class="btn-primary btn-block" id="forgot-submit">Enviarme el enlace</button>
         </form>
-        <div class="forgot-wa" id="forgot-wa-box" hidden>
-          <p class="muted small">¿Tu cuenta no tiene correo registrado? Escríbenos y te mandamos el enlace a tu WhatsApp.</p>
-          <a class="btn-ghost btn-block" id="forgot-wa" href="#" target="_blank" rel="noopener">💬 Escribir por WhatsApp</a>
-        </div>
         <div class="divider"><span>o</span></div>
         <button class="btn-ghost btn-block" id="back-to-start-from-forgot" type="button">← Volver</button>
-      </div>
-
-      <div class="auth-card" id="guest-card" hidden>
-        <h1>Comprar sin cuenta</h1>
-        <p class="muted">Escribe tu celular y crea un PIN de 4 dígitos para poder volver a entrar</p>
-        <form id="guest-form">
-          <label for="guest-phone">Celular</label>
-          <input type="tel" id="guest-phone" required placeholder="9XXXXXXXX" autocomplete="tel">
-          <label for="guest-email">Correo</label>
-          <input type="email" id="guest-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email">
-          <label for="guest-pin">Crea tu PIN (4 dígitos)</label>
-          <input type="password" id="guest-pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" autocomplete="new-password">
-          <p class="form-error" id="guest-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block">Crear y continuar</button>
-        </form>
-        <div class="divider"><span>o</span></div>
-        <button class="btn-ghost btn-block" id="back-to-start-from-guest" type="button">← Volver</button>
       </div>
     </div>
   </div>
@@ -203,9 +208,9 @@
         <span class="email-banner-icon" aria-hidden="true">🥭</span>
         <div class="email-banner-text">
           <span class="email-banner-title">No te quedes sin aviso</span>
-          <span class="email-banner-desc">Agrega tu correo y avisamos antes del vencimiento.</span>
+          <span class="email-banner-desc">Confirma tu correo y avisamos antes del vencimiento.</span>
         </div>
-        <button class="email-banner-add" id="email-banner-add" type="button">Agregar</button>
+        <button class="email-banner-add" id="email-banner-add" type="button">Confirmar</button>
         <button class="email-banner-close" id="email-banner-close" type="button" aria-label="Cerrar">✕</button>
       </div>
 
@@ -240,7 +245,7 @@
         <section class="faq-section" id="faq-section" hidden aria-labelledby="faq-title">
           <h2 class="section-chip" id="faq-title">Preguntas frecuentes</h2>
           <div class="faq-list">
-            <div class="faq-item"><button type="button" aria-expanded="false"><span>¿El servicio es seguro?</span><i aria-hidden="true"></i></button><div class="faq-a"><div><p>Sí. Pagas con Yape y el pago se confirma solo: nunca te pedimos datos de tarjeta. Tus cuentas quedan guardadas en «Mis cuentas», protegidas con tu celular y tu PIN, y si algo falla te atendemos por soporte.</p></div></div></div>
+            <div class="faq-item"><button type="button" aria-expanded="false"><span>¿El servicio es seguro?</span><i aria-hidden="true"></i></button><div class="faq-a"><div><p>Sí. Pagas con Yape y el pago se confirma solo: nunca te pedimos datos de tarjeta. Tus cuentas quedan guardadas en «Mis cuentas», protegidas con tu correo y un código de 4 dígitos, y si algo falla te atendemos por soporte.</p></div></div></div>
             <div class="faq-item"><button type="button" aria-expanded="false"><span>¿Qué métodos de pago aceptan?</span><i aria-hidden="true"></i></button><div class="faq-a"><div><p id="faq-payments">Yape. Te damos un monto exacto y el pago se confirma solo, en segundos.</p></div></div></div>
             <div class="faq-item"><button type="button" aria-expanded="false"><span>¿Qué es el panel mayorista?</span><i aria-hidden="true"></i></button><div class="faq-a"><div><p>Es el panel para revendedores (mayorista.liordark.com). Compras cuentas y perfiles a precio mayorista con tu saldo, se las entregas al instante a tus clientes y ves sus vencimientos y códigos de acceso las 24 horas.</p></div></div></div>
             <div class="faq-item"><button type="button" aria-expanded="false"><span>¿Cómo ser mayorista?</span><i aria-hidden="true"></i></button><div class="faq-a"><div><p>Crea tu cuenta en mayorista.liordark.com y activa tu membresía: S/ 10 al mes, S/ 20 por 3 meses o S/ 60 al año. Luego recargas tu saldo (desde S/ 20) y empiezas a vender.</p><a class="faq-link" id="faq-wholesale-link" href="https://mayorista.liordark.com">Quiero ser mayorista →</a></div></div></div>
@@ -506,16 +511,32 @@
     </div>
   </div>
 
+  <!-- Confirmar / cambiar el correo con un código de 4 dígitos (con sesión). En modo
+       "legacy" no se puede cerrar: el cliente antiguo debe confirmar su correo. -->
   <div id="email-reminder-modal" class="modal-backdrop" hidden>
     <div class="modal-card">
       <button class="modal-close" id="email-reminder-close" type="button" aria-label="Cerrar">✕</button>
       <div class="email-reminder-icon" id="email-reminder-icon">🔔</div>
       <h2 id="email-reminder-title">Recordatorio de vencimiento</h2>
       <p class="muted small" id="email-reminder-text">Te avisamos a tu correo cuando tus cuentas estén por vencer.</p>
-      <label for="email-reminder-input" class="email-reminder-label">Tu correo</label>
-      <input type="email" id="email-reminder-input" placeholder="tu@correo.com" autocomplete="email">
-      <p class="form-error" id="email-reminder-error" hidden></p>
-      <button class="btn-primary btn-block" id="email-reminder-save" type="button">Guardar</button>
+      <div id="email-step-input">
+        <label for="email-reminder-input" class="email-reminder-label">Tu correo</label>
+        <input type="email" id="email-reminder-input" placeholder="tu@correo.com" autocomplete="email">
+        <p class="form-error" id="email-reminder-error" hidden></p>
+        <button class="btn-primary btn-block" id="email-reminder-save" type="button">Enviarme el código</button>
+      </div>
+      <div id="email-step-code" hidden>
+        <p class="muted small" id="email-code-sent"></p>
+        <label for="email-code-input" class="email-reminder-label">Código de 4 dígitos</label>
+        <input type="text" id="email-code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code">
+        <p class="form-error" id="email-code-error" hidden></p>
+        <button class="btn-primary btn-block" id="email-code-verify" type="button">Confirmar correo</button>
+        <div class="code-actions">
+          <button class="btn-link-small" id="email-code-resend" type="button">Reenviar código</button>
+          <button class="btn-link-small" id="email-code-edit" type="button">Editar correo</button>
+        </div>
+      </div>
+      <button class="btn-link-small" id="email-reminder-logout" type="button" hidden>Salir de mi cuenta</button>
     </div>
   </div>
 

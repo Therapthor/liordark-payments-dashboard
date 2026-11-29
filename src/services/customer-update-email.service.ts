@@ -2,7 +2,7 @@ import { db } from "../db/db";
 import { findCustomerByPhone, welcomePending, markWelcomeSent, type Customer } from "../db/customer.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { sendEmail } from "./email.service";
-import { mangoEmail, infoBox, infoRows, para, note, esc, STORE_URL } from "./mango-email";
+import { MANGO, mangoEmail, infoBox, infoRows, para, note, esc, STORE_URL } from "./mango-email";
 
 // ─────────────────────────────────────────────────────────────
 // CORREOS AL CLIENTE (diseño Mango Pro, ver mango-email.ts) — solo a quien
@@ -142,10 +142,10 @@ export function purchaseEmail(accounts: DeliveredAccount[], welcome?: { phone: s
       (accounts.some(a => a.pin) ? note("🔐 El <b>PIN del perfil</b> es para entrar a tu perfil. No lo compartas con nadie.") : "") +
       note("💡 Usa solo tu perfil y no cambies la contraseña de la cuenta. Si algo no funciona, repórtalo en <b>Soporte</b> dentro de la tienda y lo resolvemos.") +
       (welcome ? infoBox(infoRows([
-        { label: "Entras con", value: `Tu celular ${maskPhone(welcome.phone)} o este correo` },
-        { label: "Y tu PIN", value: "El de tu cuenta en la tienda" },
+        { label: "Entras con", value: "Tu correo y un código de 4 dígitos" },
+        { label: "Tus cuentas", value: `Unidas a tu celular ${maskPhone(welcome.phone)}` },
       ]), { title: "Tu acceso a la tienda" }) +
-        note("¿Olvidaste tu PIN? En la tienda toca <b>«¿Olvidaste tu PIN?»</b> y te llega aquí un enlace para crear uno nuevo.") : ""),
+        note("Cada vez que entres te mandamos un código a este correo. Si cambias de correo, avísanos desde la tienda.") : ""),
     cta: { label: "Ver mis cuentas", url: STORE_URL },
   });
   return { subject, html };
@@ -203,10 +203,10 @@ export function welcomeEmail(customer: Pick<Customer, "phone" | "email">): { sub
       title: "¡Tu cuenta en Manguitope está lista!",
       intro: "Desde la tienda compras, renuevas y ves tus cuentas cuando quieras, y a este correo te llegan tus datos de acceso y los avisos.",
       body: infoBox(infoRows([
-        { label: "Entras con", value: `Tu celular ${maskPhone(customer.phone)} o este correo` },
-        { label: "Y tu PIN", value: "El que creaste (no lo compartas)" },
+        { label: "Entras con", value: "Tu correo y un código de 4 dígitos" },
+        { label: "Tus cuentas", value: `Unidas a tu celular ${maskPhone(customer.phone)}` },
       ])) +
-        note("¿Olvidaste tu PIN? En la tienda toca <b>«¿Olvidaste tu PIN?»</b> y te llega aquí un enlace para crear uno nuevo."),
+        note("Cada vez que entres a la tienda te mandamos un código a este correo. No lo compartas con nadie."),
       cta: { label: "Ir a la tienda", url: STORE_URL },
     }),
   };
@@ -233,6 +233,43 @@ export function pinResetEmail(url: string, minutes: number): { subject: string; 
       body: note(`⏱️ El enlace vale <b>${minutes} minutos</b> y sirve <b>una sola vez</b>.`),
       cta: { label: "Crear mi PIN nuevo", url },
       footnote: "¿No lo pediste? Ignora este correo: tu PIN actual sigue igual y nadie puede cambiarlo sin este enlace.",
+    }),
+  };
+}
+
+// ── Código de acceso (entrar / activar cuenta / confirmar correo) ──
+
+export function loginCodeEmail(code: string, purpose: "register" | "login" | "verify"): { subject: string; html: string } {
+  const texts = {
+    register: { kicker: "Activa tu cuenta", title: "Tu código para activar tu cuenta", intro: "Escríbelo en la tienda para terminar de crear tu cuenta." },
+    login:    { kicker: "Entrar a la tienda", title: "Tu código para entrar", intro: "Escríbelo en la tienda para entrar a tu cuenta." },
+    verify:   { kicker: "Confirmar correo", title: "Confirma tu correo", intro: "Escribe este código en la tienda para confirmar que este correo es tuyo." },
+  }[purpose];
+  const box = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 4px 0 14px;"><tr>
+    <td align="center" style="background: ${MANGO.soft}; border-radius: 18px; padding: 20px 10px; font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 38px; font-weight: bold; letter-spacing: 12px; color: ${MANGO.ink};">${esc(code)}</td>
+  </tr></table>`;
+  return {
+    subject: `Tu código de Liordark: ${code}`,
+    html: mangoEmail({
+      preheader: `Tu código es ${code} (vale 10 minutos).`,
+      kicker: texts.kicker,
+      title: texts.title,
+      intro: texts.intro,
+      body: box + note("⏱️ Vale <b>10 minutos</b> y sirve <b>una sola vez</b>. No lo compartas con nadie: nosotros nunca te lo pedimos."),
+      footnote: "¿No lo pediste? Ignora este correo: sin el código nadie puede entrar a tu cuenta.",
+    }),
+  };
+}
+
+export function emailChangedNotice(newEmailMasked: string): { subject: string; html: string } {
+  return {
+    subject: "Cambiaste el correo de tu cuenta de Liordark",
+    html: mangoEmail({
+      preheader: "Tu cuenta ahora usa otro correo para entrar.",
+      kicker: "Aviso de seguridad",
+      title: "Cambiaste tu correo",
+      intro: `Tu cuenta ahora entra con ${newEmailMasked}. Desde ahora los códigos llegarán allí.`,
+      body: note("Si no fuiste tú, escríbenos desde Soporte en la tienda cuanto antes.", "warn"),
     }),
   };
 }

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Router } from "express";
 import { env } from "../config/env";
 import { emitDashboardEvent } from "../utils/live-events.util";
@@ -6,7 +7,7 @@ import {
   findCustomerByPhone,
   findCustomerById,
   findCustomerByEmail,
-  setCustomerEmail,
+  markCustomerEmailVerified,
   isCustomerSuspended,
   normalizeCustomerPhone,
   customerLockoutStatus,
@@ -20,15 +21,19 @@ import {
   CUSTOMER_SESSION_COOKIE,
   hashPassword,
   verifyCustomerSessionToken,
+  requireCustomerSession,
+  type RequestWithCustomer,
 } from "../services/customer-auth.service";
+import { db } from "../db/db";
+import { allowSend, allowVerify, issueCode, verifyCode, newTicket, pendingRegistration, RESEND_COOLDOWN_SEC, type Gate } from "../services/email-login.service";
+import { sendEmail, maskEmail } from "../services/email.service";
 import { isPhoneBlocked, isIpBlocked, countRegistrationsFromIp, logRegistration, ipLoginFailures, setIpLoginFailures, phoneHasAccounts, hasLoginPass, rememberLoginFailureIp } from "../db/security.repository";
 import { checkLockout, nextCustomerLockoutState, lockoutDurationText } from "../services/login-lockout.service";
 import { clientIp, isPublicIp } from "../services/security.service";
 import { oneAtATime, phoneKey } from "../utils/one-at-a-time.util";
 import { isSafeEmail } from "../utils/email.util";
 import { createPinLink, PIN_EMAIL_LINK_MINUTES } from "../db/pin-links.repository";
-import { sendEmail } from "../services/email.service";
-import { sendWelcomeEmail, pinResetEmail } from "../services/customer-update-email.service";
+import { sendWelcomeEmail, pinResetEmail, emailChangedNotice } from "../services/customer-update-email.service";
 
 const router = Router();
 const pinLock = oneAtATime(phoneKey);
@@ -43,21 +48,34 @@ function setSessionCookie(res: import("express").Response, customerId: number): 
   });
 }
 
+// ─────────────────────────────────────────────────────────────
+// ENTRAR A LA TIENDA
+//  · Cliente nuevo: se registra con CORREO (+ celular, que une sus cuentas)
+//    y activa con un código de 4 dígitos que le llega al correo.
+//  · Con correo verificado: correo → código → sesión larga (30 días).
+//  · Cliente antiguo (celular + PIN): sigue entrando con su PIN hasta que
+//    verifique un correo; ahí el celular + PIN se desactiva.
+// ─────────────────────────────────────────────────────────────
+
 // Número bloqueado (baneo del admin) — no entra ni se vuelve a registrar.
-const BLOCKED_MESSAGE = "Este número fue bloqueado por seguridad. Escríbenos por WhatsApp al +51 963 081 436.";
+const HELP = "Si necesitas ayuda, escríbenos desde Soporte en la tienda.";
+const BLOCKED_MESSAGE = `Este número fue bloqueado por seguridad. ${HELP}`;
 // Cuentas nuevas por IP en 24 h (evita crear números en serie).
 const MAX_REGISTRATIONS_PER_IP = 3;
-const WA_HELP = "Si necesitas ayuda escríbenos por WhatsApp al +51 963 081 436.";
+const USE_EMAIL_MESSAGE = "Ahora entras con tu correo: te enviamos un código de 4 dígitos cada vez que entras.";
+const SUSPENDED_MESSAGE = "Tu cuenta está suspendida temporalmente. Contáctanos si es un error.";
+const LOGIN_GENERIC = "Si el correo está registrado, te enviamos un código. Revisa también la carpeta de spam.";
+const BAD_CODE = "Código incorrecto o vencido. Si ya lo intentaste varias veces, pide uno nuevo.";
 
 function lockedMessage(retryAfterSeconds: number): string {
-  return `Por seguridad tu acceso quedó bloqueado por ${lockoutDurationText(retryAfterSeconds)}. ${WA_HELP}`;
+  return `Por seguridad tu acceso quedó bloqueado por ${lockoutDurationText(retryAfterSeconds)}. ${HELP}`;
 }
 
 /** IP bloqueada por un ataque o por demasiados intentos fallidos. */
 function ipLockedResponse(req: import("express").Request): { status: number; message: string } | null {
   const ip = clientIp(req);
   if (!isPublicIp(ip)) return null;
-  if (isIpBlocked(ip)) return { status: 403, message: `Por seguridad, el acceso desde esta conexión está bloqueado. ${WA_HELP}` };
+  if (isIpBlocked(ip)) return { status: 403, message: `Por seguridad, el acceso desde esta conexión está bloqueado. ${HELP}` };
   const lock = checkLockout(ipLoginFailures(ip).lockedUntil);
   if (lock.locked) return { status: 429, message: lockedMessage(lock.retryAfterSeconds) };
   return null;
@@ -84,52 +102,192 @@ function lockAfterFailure(req: import("express").Request, phone: string, pass: b
   return null;
 }
 
-// Desde ahora toda cuenta nueva se crea con correo: ahí le llegan sus
-// datos, los cambios de su cuenta y los recordatorios, y el admin lo puede
-// encontrar por su correo. Un correo, una cuenta.
-/** La tienda actual siempre manda «email» (aunque vaya vacío); una página
- *  vieja o la del curso no lo mandan porque no tienen dónde escribirlo. */
-function formHasEmailField(body: unknown): boolean {
-  return !!body && typeof body === "object" && Object.prototype.hasOwnProperty.call(body, "email");
+function cleanNewEmail(raw: unknown): string | null {
+  const email = String(raw ?? "").trim().toLowerCase();
+  return email && isSafeEmail(email) ? email : null;
 }
-const STALE_FORM_MESSAGE = "Para crear tu cuenta necesitamos tu correo: recarga la página (↻) y aparecerá dónde escribirlo.";
 
-function newAccountEmailError(raw: unknown): string | null {
-  const email = String(raw ?? "").trim();
-  if (!email) return "Pon tu correo: ahí te llegan tus cuentas, los cambios y los recordatorios.";
-  if (!isSafeEmail(email)) return "Ese correo no es válido. Revísalo.";
-  if (findCustomerByEmail(email)) return "Ese correo ya tiene una cuenta. Ingresa con tu celular o con ese correo.";
-  return null;
+/** Celular de Perú: 9 dígitos que empiezan con 9 (con o sin 51). */
+function cleanPhone(raw: unknown): string | null {
+  const d = normalizeCustomerPhone(String(raw ?? ""));
+  const last9 = d.slice(-9);
+  if (!(d.length === 9 || (d.length === 11 && d.startsWith("51"))) || !/^9\d{8}$/.test(last9)) return null;
+  return d;
+}
+
+function gateResponse(res: import("express").Response, gate: Extract<Gate, { ok: false }>): void {
+  if (gate.reason === "cooldown") {
+    res.status(429).json({ message: `Espera ${gate.retryAfterSec} s para pedir otro código.`, retryAfterSeconds: gate.retryAfterSec });
+  } else {
+    res.status(429).json({ message: "Pediste demasiados códigos. Prueba de nuevo en una hora.", retryAfterSeconds: gate.retryAfterSec });
+  }
 }
 
 function registrationDenied(req: import("express").Request, phone: string): string | null {
   // Un número que ya tiene cuentas con nosotros (compró por WhatsApp) no se
   // puede "reclamar" registrándolo en la web: cualquiera podría poner el
-  // número de otro cliente y ver sus cuentas. Se activa por WhatsApp.
+  // número de otro cliente y ver sus cuentas. Lo activa el equipo de soporte.
   if (phoneHasAccounts(phone)) {
-    return "Este número ya tiene cuentas con nosotros. Para activar tu acceso escríbenos por WhatsApp al +51 963 081 436 y te enviamos tu link.";
+    return "Este celular ya tiene cuentas con nosotros. Para activar tu acceso escríbenos desde Soporte en la tienda y te ayudamos.";
   }
   const ip = clientIp(req);
   if (!isPublicIp(ip)) return null; // sin IP real del cliente no se aplica regla por IP
-  if (isIpBlocked(ip)) return `No se pueden crear cuentas nuevas desde esta conexión. ${WA_HELP}`;
-  if (countRegistrationsFromIp(ip) >= MAX_REGISTRATIONS_PER_IP) return `Se crearon demasiadas cuentas desde esta conexión hoy. ${WA_HELP}`;
+  if (isIpBlocked(ip)) return `No se pueden crear cuentas nuevas desde esta conexión. ${HELP}`;
+  if (countRegistrationsFromIp(ip) >= MAX_REGISTRATIONS_PER_IP) return `Se crearon demasiadas cuentas desde esta conexión hoy. ${HELP}`;
   return null;
 }
 
+/** ¿Se puede registrar este correo + celular? Devuelve el motivo si no. */
+function registrationConflict(email: string, phone: string): { status: number; message: string } | null {
+  if (findCustomerByEmail(email)) {
+    return { status: 409, message: "Ese correo ya tiene una cuenta. Toca «Entrar» y pide tu código con ese correo." };
+  }
+  const byPhone = findCustomerByPhone(phone);
+  if (byPhone) {
+    return byPhone.phoneLoginOff
+      ? { status: 409, message: "Ese celular ya tiene una cuenta. Entra con el correo que usaste al crearla." }
+      : { status: 409, message: "Ese celular ya tiene cuenta. Toca «Entrar» y elige «Ya compré antes (celular y PIN)»." };
+  }
+  return null;
+}
+
+// ═════════ Registro con correo ═════════
+
+// POST /register — correo + celular → se manda el código; la cuenta se crea
+// recién al activar (así nadie "ocupa" un celular ajeno sin tener su correo).
+router.post("/register", async (req, res) => {
+  const email = cleanNewEmail(req.body?.email);
+  const phone = cleanPhone(req.body?.phone);
+  if (!email) return res.status(400).json({ message: "Ese correo no es válido. Revísalo." });
+  if (!phone) return res.status(400).json({ message: "Escribe tu celular de 9 dígitos (empieza con 9)." });
+  if (isPhoneBlocked(phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
+  const conflict = registrationConflict(email, phone);
+  if (conflict) return res.status(conflict.status).json({ message: conflict.message });
+  const denied = registrationDenied(req, phone);
+  if (denied) return res.status(403).json({ message: denied });
+
+  const gate = allowSend(email, clientIp(req));
+  if (!gate.ok) return gateResponse(res, gate);
+  const ticket = newTicket();
+  const sent = await issueCode({ purpose: "register", email, phone, ticket });
+  if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
+  res.json({ ok: true, ticket, maskedEmail: maskEmail(email), resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+// POST /register/resend — mismo correo, código nuevo (espera de 60 s).
+router.post("/register/resend", async (req, res) => {
+  const ticket = String(req.body?.ticket ?? "");
+  const pending = pendingRegistration(ticket);
+  if (!pending) return res.status(410).json({ message: "Tu registro venció. Empieza de nuevo.", expired: true });
+  const conflict = registrationConflict(pending.email, pending.phone);
+  if (conflict) return res.status(conflict.status).json({ message: conflict.message });
+  const gate = allowSend(pending.email, clientIp(req));
+  if (!gate.ok) return gateResponse(res, gate);
+  const sent = await issueCode({ purpose: "register", email: pending.email, phone: pending.phone, ticket });
+  if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
+  res.json({ ok: true, maskedEmail: maskEmail(pending.email), resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+// POST /register/edit — se equivocó al escribir el correo: lo corrige y se manda un código nuevo.
+router.post("/register/edit", async (req, res) => {
+  const ticket = String(req.body?.ticket ?? "");
+  const pending = pendingRegistration(ticket);
+  if (!pending) return res.status(410).json({ message: "Tu registro venció. Empieza de nuevo.", expired: true });
+  const email = cleanNewEmail(req.body?.email);
+  if (!email) return res.status(400).json({ message: "Ese correo no es válido. Revísalo." });
+  const conflict = registrationConflict(email, pending.phone);
+  if (conflict) return res.status(conflict.status).json({ message: conflict.message });
+  const gate = allowSend(email, clientIp(req));
+  if (!gate.ok) return gateResponse(res, gate);
+  const sent = await issueCode({ purpose: "register", email, phone: pending.phone, ticket });
+  if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
+  res.json({ ok: true, maskedEmail: maskEmail(email), resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+// POST /register/verify — el código correcto crea la cuenta y abre la sesión.
+router.post("/register/verify", async (req, res) => {
+  const ticket = String(req.body?.ticket ?? "");
+  const pending = pendingRegistration(ticket);
+  if (!pending) return res.status(410).json({ message: "Tu registro venció. Empieza de nuevo.", expired: true });
+  if (!allowVerify("ticket:" + ticket, clientIp(req))) {
+    return res.status(429).json({ message: "Demasiados intentos. Espera un rato y vuelve a probar." });
+  }
+  const result = verifyCode({ purpose: "register", ticket }, String(req.body?.code ?? ""));
+  if (!result.ok) {
+    return res.status(400).json({
+      message: result.reason === "locked" ? "Demasiados intentos con ese código. Toca «Reenviar código» para recibir uno nuevo." : BAD_CODE,
+      locked: result.reason === "locked",
+    });
+  }
+  const { email, phone } = result.row;
+  if (isPhoneBlocked(phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
+  const conflict = registrationConflict(email, phone);
+  if (conflict) return res.status(conflict.status).json({ message: conflict.message });
+  const denied = registrationDenied(req, phone);
+  if (denied) return res.status(403).json({ message: denied });
+
+  // Sin PIN: la contraseña guardada es una al azar que nadie conoce.
+  let customer;
+  try {
+    customer = createCustomer(phone, await hashPassword(crypto.randomBytes(18).toString("base64url")), "", true);
+  } catch {
+    return res.status(409).json({ message: "Ese celular ya tiene una cuenta." });
+  }
+  db.prepare(`UPDATE customers SET pin_recovery = 'not_found' WHERE id = ?`).run(customer.id); // no hay PIN que buscar
+  const verified = markCustomerEmailVerified(customer.id, email) ?? customer;
+  sendWelcomeEmail(verified);
+  logRegistration(clientIp(req));
+  emitDashboardEvent({ type: "customer_registered", phone: customer.phone, isGuest: true });
+  setSessionCookie(res, customer.id);
+  res.json({ ok: true, phone: customer.phone, created: true });
+});
+
+// ═════════ Entrar con correo + código ═════════
+
+// POST /login-code — «Entrar»: si el correo está registrado y verificado, le
+// llega un código. Responde siempre lo mismo (no delata quién es cliente).
+router.post("/login-code", async (req, res) => {
+  const email = cleanNewEmail(req.body?.email);
+  if (!email) return res.status(400).json({ message: "Escribe un correo válido." });
+  const ipLock = ipLockedResponse(req);
+  if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message });
+  const gate = allowSend(email, clientIp(req));
+  if (!gate.ok) return gateResponse(res, gate);
+
+  const customer = findCustomerByEmail(email);
+  if (customer && customer.emailVerified && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
+    // Sin esperar el envío: la respuesta tarda igual exista la cuenta o no.
+    issueCode({ purpose: "login", email, customerId: customer.id }).catch(() => { /* ya se registra el error */ });
+  }
+  res.json({ ok: true, message: LOGIN_GENERIC, resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+// POST /login-verify — correo + código → sesión.
+router.post("/login-verify", async (req, res) => {
+  const email = cleanNewEmail(req.body?.email);
+  if (!email) return res.status(400).json({ message: BAD_CODE });
+  if (!allowVerify("login:" + email, clientIp(req))) {
+    return res.status(429).json({ message: "Demasiados intentos. Espera un rato y vuelve a probar." });
+  }
+  const result = verifyCode({ purpose: "login", email }, String(req.body?.code ?? ""));
+  const customer = result.ok ? findCustomerByEmail(email) : null;
+  if (!result.ok || !customer) return res.status(401).json({ message: BAD_CODE });
+  if (isCustomerSuspended(customer)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
+  if (isPhoneBlocked(customer.phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
+  // El código llegó a ese correo: queda confirmado (caso: Soporte lo mandó a un correo sin verificar).
+  if (!customer.emailVerified) markCustomerEmailVerified(customer.id, email);
+  recordCustomerLoginSuccess(customer.phone);
+  setSessionCookie(res, customer.id);
+  res.json({ ok: true, phone: customer.phone });
+}) ;
+
+// ═════════ Clientes antiguos: celular + PIN (hasta verificar un correo) ═════════
+
 router.post("/login", pinLock(async (req, res) => {
-  // Se entra con el celular o con el correo.
-  const input    = String(req.body?.phone ?? "").trim();
+  const phone    = String(req.body?.phone ?? "").trim();
   const password = String(req.body?.password ?? "");
-  let phone = input;
-  if (input.includes("@")) {
-    const byEmail = findCustomerByEmail(input);
-    if (!byEmail) {
-      const ipLockEmail = ipLockedResponse(req);
-      if (ipLockEmail) return res.status(ipLockEmail.status).json({ message: ipLockEmail.message });
-      recordIpFailure(req, input);
-      return res.status(401).json({ message: "Correo o contraseña incorrectos." });
-    }
-    phone = byEmail.phone;
+  if (phone.includes("@")) {
+    return res.status(400).json({ message: "Con tu correo entras con un código: ve a «Entrar» y escribe tu correo.", useEmail: true });
   }
   if (isPhoneBlocked(phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
   // Pase del admin («Quitar bloqueo»): entra aunque su conexión esté bloqueada.
@@ -148,58 +306,27 @@ router.post("/login", pinLock(async (req, res) => {
     recordIpFailure(req, phone);
     const lockedNow = lockAfterFailure(req, phone, pass);
     if (lockedNow) return res.status(429).json({ message: lockedNow });
-    return res.status(401).json({ message: (input.includes("@") ? "Correo" : "Celular") + " o contraseña incorrectos. Te queda 1 intento antes de un bloqueo temporal." });
+    return res.status(401).json({ message: "Celular o PIN incorrectos. Te queda 1 intento antes de un bloqueo temporal." });
   }
-  if (isCustomerSuspended(customer)) {
-    return res.status(403).json({ message: "Tu cuenta está suspendida temporalmente. Contáctanos si es un error." });
+  // Ya verificó su correo: el PIN deja de servir para entrar.
+  if (customer.emailVerified || customer.phoneLoginOff) {
+    return res.status(403).json({ message: USE_EMAIL_MESSAGE, useEmail: true });
   }
+  if (isCustomerSuspended(customer)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
 
   recordCustomerLoginSuccess(phone);
   rememberCustomerPlain(customer.id, password);
   setSessionCookie(res, customer.id);
-  res.json({ ok: true, phone: customer.phone });
+  res.json({ ok: true, phone: customer.phone, mustVerifyEmail: true });
 }));
 
-// POST /guest — "Comprar sin cuenta": única forma de crear cuenta ahora
-// (ya no hay registro aparte) — el cliente pone su celular y crea su
-// propio PIN de 4 dígitos para poder volver a entrar. Se guarda igual
-// que antes (hash + texto plano) para que el panel admin lo pueda
-// reenviar por WhatsApp si el cliente lo pierde.
-router.post("/guest", async (req, res) => {
-  const phone = String(req.body?.phone ?? "");
-  const pin   = String(req.body?.password ?? "");
-
-  if (normalizeCustomerPhone(phone).length < 9) {
-    return res.status(400).json({ message: "Número de celular inválido." });
-  }
-  if (isPhoneBlocked(phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
-  if (!/^\d{4}$/.test(pin)) {
-    return res.status(400).json({ message: "El PIN debe ser de 4 dígitos." });
-  }
-  if (findCustomerByPhone(phone)) {
-    return res.status(409).json({ message: "Ya existe una cuenta con ese celular. Iniciá sesión." });
-  }
-  const emailError = newAccountEmailError(req.body?.email);
-  if (emailError) return res.status(400).json({ message: emailError, needEmail: true });
-  const denied = registrationDenied(req, phone);
-  if (denied) return res.status(403).json({ message: denied });
-
-  const passwordHash = await hashPassword(pin);
-  const customer      = createCustomer(phone, passwordHash, pin, true);
-  const withEmail = setCustomerEmail(customer.id, String(req.body.email));
-  if (withEmail) sendWelcomeEmail(withEmail);
-  logRegistration(clientIp(req));
-
-  emitDashboardEvent({ type: "customer_registered", phone: customer.phone, isGuest: true });
-  setSessionCookie(res, customer.id);
-  res.json({ ok: true, phone: customer.phone });
+// POST /guest — ya no existe: las cuentas nuevas se crean con correo (/register).
+router.post("/guest", (_req, res) => {
+  res.status(410).json({ message: "Para crear tu cuenta usa tu correo: recarga la página (↻) y toca «Crear cuenta»." });
 });
 
-// POST /quick — registro rápido al tocar "Comprar" (la tienda ya muestra
-// precios sin sesión). Un solo paso con celular + PIN:
-//   - si el celular ya tiene cuenta → inicia sesión con su PIN/contraseña
-//     (mismo bloqueo por intentos fallidos que /login);
-//   - si es nuevo → crea la cuenta con ese PIN de 4 dígitos (igual que /guest).
+// POST /quick — lo usa la página del curso (celular + PIN). Solo entra un
+// cliente antiguo que aún no verificó su correo; los nuevos se registran en la tienda.
 router.post("/quick", pinLock(async (req, res) => {
   const phone = String(req.body?.phone ?? "");
   const pin   = String(req.body?.password ?? "");
@@ -208,118 +335,50 @@ router.post("/quick", pinLock(async (req, res) => {
     return res.status(400).json({ message: "Número de celular inválido." });
   }
   if (isPhoneBlocked(phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
-  // Pase del admin («Quitar bloqueo»): entra aunque su conexión esté bloqueada.
   const pass = hasLoginPass("cliente", phone);
   const ipLock = pass ? null : ipLockedResponse(req);
   if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message });
 
   const existing = findCustomerByPhone(phone);
-  if (existing) {
-    const lock = customerLockoutStatus(phone);
-    if (lock.locked) {
-      return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds });
-    }
-    if (!(await checkPassword(pin, existing.passwordHash))) {
-      recordCustomerLoginFailure(phone);
-      recordIpFailure(req, phone);
-      const lockedNow = lockAfterFailure(req, phone, pass);
-      if (lockedNow) return res.status(429).json({ message: lockedNow });
-      return res.status(401).json({
-        message: "Ese celular ya tiene cuenta y el PIN no coincide. Usa el PIN que creaste en tu primera compra.",
-        existing: true,
-      });
-    }
-    if (isCustomerSuspended(existing)) {
-      return res.status(403).json({ message: "Tu cuenta está suspendida temporalmente. Contáctanos si es un error." });
-    }
-    recordCustomerLoginSuccess(phone);
-    rememberCustomerPlain(existing.id, pin);
-    // Cliente sin correo: sí o sí lo agrega aquí mismo, y queda unido a su
-    // número (con él entra y recupera su PIN). El que ya tiene correo no
-    // necesita escribirlo.
-    // Formularios SIN campo de correo (la página del curso, o una tienda que
-    // quedó abierta desde antes de este cambio): entra igual — la tienda le
-    // pide el correo antes de pagar (withEmail) y, si su página es vieja, el
-    // pago le dice que la recargue. Nunca se queda trabado sin dónde escribirlo.
-    if (!existing.email && formHasEmailField(req.body)) {
-      const typed = String(req.body?.email ?? "").trim();
-      const emailError = newAccountEmailError(typed);
-      if (emailError) {
-        return res.status(400).json({
-          message: typed ? emailError : "Agrega tu correo para continuar: queda unido a tu número y ahí te llegan tus cuentas y tu PIN si lo olvidas.",
-          needEmail: true,
-        });
-      }
-      setCustomerEmail(existing.id, typed);
-    }
-    setSessionCookie(res, existing.id);
-    return res.json({ ok: true, phone: existing.phone, created: false });
+  if (!existing) {
+    return res.status(400).json({ message: "Primero crea tu cuenta en liordark.com con tu correo; luego entras aquí con la misma cuenta." });
   }
-
-  if (!/^\d{4}$/.test(pin)) {
-    return res.status(400).json({ message: "Crea un PIN de 4 dígitos (solo números)." });
+  const lock = customerLockoutStatus(phone);
+  if (lock.locked) {
+    return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds });
   }
-  if (!formHasEmailField(req.body)) {
-    return res.status(400).json({ message: STALE_FORM_MESSAGE, needEmail: true });
+  if (!(await checkPassword(pin, existing.passwordHash))) {
+    recordCustomerLoginFailure(phone);
+    recordIpFailure(req, phone);
+    const lockedNow = lockAfterFailure(req, phone, pass);
+    if (lockedNow) return res.status(429).json({ message: lockedNow });
+    return res.status(401).json({ message: "Celular o PIN incorrectos.", existing: true });
   }
-  const emailError = newAccountEmailError(req.body?.email);
-  if (emailError) return res.status(400).json({ message: emailError, needEmail: true });
-  const denied = registrationDenied(req, phone);
-  if (denied) return res.status(403).json({ message: denied });
-  const passwordHash = await hashPassword(pin);
-  const customer      = createCustomer(phone, passwordHash, pin, true);
-  const withEmail = setCustomerEmail(customer.id, String(req.body.email));
-  if (withEmail) sendWelcomeEmail(withEmail);
-  logRegistration(clientIp(req));
-  emitDashboardEvent({ type: "customer_registered", phone: customer.phone, isGuest: true });
-  setSessionCookie(res, customer.id);
-  res.json({ ok: true, phone: customer.phone, created: true });
+  if (existing.emailVerified || existing.phoneLoginOff) {
+    return res.status(403).json({ message: USE_EMAIL_MESSAGE + " Entra desde liordark.com.", useEmail: true });
+  }
+  if (isCustomerSuspended(existing)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
+  recordCustomerLoginSuccess(phone);
+  rememberCustomerPlain(existing.id, pin);
+  setSessionCookie(res, existing.id);
+  res.json({ ok: true, phone: existing.phone, created: false, mustVerifyEmail: true });
 }));
 
-// POST /phone-status — apenas el cliente escribe su celular en «Entrar»,
-// la tienda sabe qué pedirle: solo el PIN (ya tiene correo), correo + PIN
-// (cliente sin correo o número nuevo) o activar por WhatsApp (compró por
-// WhatsApp y todavía no tiene acceso web). No devuelve el correo ni ningún
-// dato; es lo mismo que ya responde /quick al enviar. Con límite por conexión.
-const PHONE_STATUS_MAX = 40;               // consultas por conexión…
-const PHONE_STATUS_WINDOW_MS = 10 * 60_000; // …cada 10 minutos
-const phoneStatusHits = new Map<string, number[]>();
-
-router.post("/phone-status", (req, res) => {
-  const ip = clientIp(req);
-  const now = Date.now();
-  const hits = (phoneStatusHits.get(ip) ?? []).filter(t => now - t < PHONE_STATUS_WINDOW_MS);
-  if (hits.length >= PHONE_STATUS_MAX) return res.status(429).json({ message: "Espera unos minutos." });
-  hits.push(now);
-  phoneStatusHits.set(ip, hits);
-  if (phoneStatusHits.size > 5000) {
-    for (const [k, v] of phoneStatusHits) if (!v.some(t => now - t < PHONE_STATUS_WINDOW_MS)) phoneStatusHits.delete(k);
-  }
-
-  const phone = String(req.body?.phone ?? "");
-  if (normalizeCustomerPhone(phone).length < 9) return res.status(400).json({ message: "Número de celular inválido." });
-  const customer = findCustomerByPhone(phone);
-  if (customer) return res.json({ state: customer.email ? "has_email" : "need_email" });
-  res.json({ state: phoneHasAccounts(phone) ? "activate" : "new" });
-});
-
-// POST /forgot — «¿Olvidaste tu PIN?»: con su correo (o celular) se le
-// manda a SU correo registrado un enlace de un solo uso para crear un PIN
-// nuevo (liordark.com/cambiar-pin/<token>, 30 min). Siempre responde lo
-// mismo, exista o no la cuenta, para no revelar quién es cliente.
+// POST /forgot — «¿Olvidaste tu PIN?» (solo clientes antiguos sin correo verificado):
+// enlace de un solo uso al correo que tenían guardado. Responde siempre lo mismo.
 const resetRequests = new Map<number, number[]>(); // por cliente: máx. 3 por hora
 const RESET_GENERIC = "Si tu cuenta tiene un correo registrado, te enviamos un enlace para crear tu PIN nuevo. Revisa también la carpeta de spam.";
 
 router.post("/forgot", async (req, res) => {
   const input = String(req.body?.login ?? "").trim().slice(0, 200);
-  if (!input) return res.status(400).json({ message: "Escribe tu correo o tu celular." });
+  if (!input) return res.status(400).json({ message: "Escribe tu celular." });
   const ipLock = ipLockedResponse(req);
   if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message });
 
   const customer = input.includes("@")
     ? findCustomerByEmail(input)
     : (normalizeCustomerPhone(input).length >= 9 ? findCustomerByPhone(input) : null);
-  if (!customer || !customer.email || isCustomerSuspended(customer) || isPhoneBlocked(customer.phone)) {
+  if (!customer || !customer.email || customer.emailVerified || customer.phoneLoginOff || isCustomerSuspended(customer) || isPhoneBlocked(customer.phone)) {
     return res.json({ ok: true, message: RESET_GENERIC });
   }
   const now = Date.now();
@@ -334,6 +393,55 @@ router.post("/forgot", async (req, res) => {
   res.json({ ok: true, message: RESET_GENERIC });
 });
 
+// ═════════ Con sesión: verificar o cambiar el correo ═════════
+
+// POST /email/send {email} — manda el código al correo NUEVO (o al que ya tenía,
+// si nunca lo verificó). El correo solo cambia cuando se confirma el código.
+router.post("/email/send", requireCustomerSession, async (req, res) => {
+  const customer = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!customer) return res.status(401).json({ message: "Necesitas iniciar sesión." });
+  const email = cleanNewEmail(req.body?.email);
+  if (!email) return res.status(400).json({ message: "Ese correo no es válido. Revísalo." });
+  if (customer.emailVerified && customer.email === email) {
+    return res.status(400).json({ message: "Ese ya es tu correo actual." });
+  }
+  const owner = findCustomerByEmail(email);
+  if (owner && owner.id !== customer.id) {
+    return res.status(409).json({ message: "Ese correo ya está en otra cuenta. Usa otro correo." });
+  }
+  const gate = allowSend(email, clientIp(req));
+  if (!gate.ok) return gateResponse(res, gate);
+  const sent = await issueCode({ purpose: "verify", email, customerId: customer.id });
+  if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
+  res.json({ ok: true, maskedEmail: maskEmail(email), resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+router.post("/email/verify", requireCustomerSession, (req, res) => {
+  const customerId = (req as RequestWithCustomer).customerId;
+  const customer = findCustomerById(customerId);
+  if (!customer) return res.status(401).json({ message: "Necesitas iniciar sesión." });
+  if (!allowVerify("verify:" + customerId, clientIp(req))) {
+    return res.status(429).json({ message: "Demasiados intentos. Espera un rato y vuelve a probar." });
+  }
+  const result = verifyCode({ purpose: "verify", customerId }, String(req.body?.code ?? ""));
+  if (!result.ok) {
+    return res.status(400).json({
+      message: result.reason === "locked" ? "Demasiados intentos con ese código. Toca «Reenviar código» para recibir uno nuevo." : BAD_CODE,
+      locked: result.reason === "locked",
+    });
+  }
+  const email = result.row.email;
+  const owner = findCustomerByEmail(email);
+  if (owner && owner.id !== customerId) return res.status(409).json({ message: "Ese correo ya está en otra cuenta. Usa otro correo." });
+  const previous = customer.emailVerified ? customer.email : "";
+  const updated = markCustomerEmailVerified(customerId, email);
+  if (previous && previous !== email) {
+    const { subject, html } = emailChangedNotice(maskEmail(email));
+    sendEmail(previous, subject, html).catch(() => { /* ya se registra */ });
+  }
+  res.json({ ok: true, email: updated?.email ?? email, firstVerification: !customer.emailVerified });
+});
+
 router.post("/logout", (_req, res) => {
   res.clearCookie(CUSTOMER_SESSION_COOKIE);
   res.json({ ok: true });
@@ -346,7 +454,14 @@ router.get("/me", (req, res) => {
   if (!customer) {
     return res.json({ authenticated: false });
   }
-  res.json({ authenticated: true, phone: customer.phone, hasEmail: !!customer.email });
+  // hasEmail = correo VERIFICADO (el que sirve para entrar y para comprar).
+  res.json({
+    authenticated: true,
+    phone: customer.phone,
+    hasEmail: customer.emailVerified,
+    emailVerified: customer.emailVerified,
+    storedEmail: customer.email && !customer.emailVerified ? customer.email : "",
+  });
 });
 
 export default router;

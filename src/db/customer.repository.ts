@@ -24,6 +24,10 @@ export type Customer = {
   pinRecovery:     string;
   welcomeSentAt:   string | null;
   createdAt:       string;
+  /** El cliente demostró con un código que el correo es suyo. */
+  emailVerified:   boolean;
+  /** Ya no entra con celular + PIN (solo con su correo). */
+  phoneLoginOff:   boolean;
 };
 
 function toCustomer(row: any): Customer {
@@ -39,6 +43,8 @@ function toCustomer(row: any): Customer {
     pinRecovery:     row.pin_recovery || "",
     welcomeSentAt:   row.welcome_sent_at ?? null,
     createdAt:       row.created_at,
+    emailVerified:   !!row.email_verified_at && !!row.email,
+    phoneLoginOff:   !!row.phone_login_off,
   };
 }
 
@@ -186,7 +192,15 @@ export function clearCustomerLockout(id: number): void {
  *  el correo rebota y no pasa nada más. */
 export function setCustomerEmail(id: number, email: string): Customer | null {
   const trimmed = email.trim().toLowerCase();
-  db.prepare(`UPDATE customers SET email = ? WHERE id = ?`).run(trimmed, id);
+  // Un correo distinto queda sin verificar (hasta que su dueño ponga un código).
+  db.prepare(`UPDATE customers SET email_verified_at = NULL, email = ? WHERE id = ? AND email != ?`).run(trimmed, id, trimmed);
+  return findCustomerById(id);
+}
+
+/** El código llegó bien: el correo queda verificado y el celular + PIN deja de servir para entrar. */
+export function markCustomerEmailVerified(id: number, email: string): Customer | null {
+  db.prepare(`UPDATE customers SET email = ?, email_verified_at = datetime('now'), phone_login_off = 1, failed_login_count = 0, locked_until = NULL WHERE id = ?`)
+    .run(email.trim().toLowerCase(), id);
   return findCustomerById(id);
 }
 

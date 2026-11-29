@@ -74,6 +74,7 @@ router.get("/", (_req, res) => {
       isGuest:        c.isGuest,
       password:       c.passwordPlain,
       email:          c.email,
+      emailVerified:  c.emailVerified,
       purchaseCount:  stat?.purchaseCount ?? 0,
       suspended:      isCustomerSuspended(c),
       suspendedUntil: c.suspendedUntil,
