@@ -118,11 +118,23 @@ export function findCustomerByPhone(phone: string): Customer | null {
 
 /** Cliente por su correo (en minúsculas). Para entrar con correo y para que
  *  el admin encuentre a alguien que le escribe por WhatsApp con su correo. */
+/** Gmail ignora los puntos y lo que va después de «+»: «ana.perez+x@gmail.com» = «anaperez@gmail.com». */
+function gmailKey(email: string): string | null {
+  const m = /^([^@]+)@(gmail\.com|googlemail\.com)$/.exec(email);
+  return m ? m[1]!.split("+")[0]!.replace(/\./g, "") + "@gmail.com" : null;
+}
+
 export function findCustomerByEmail(email: string): Customer | null {
   const e = String(email || "").trim().toLowerCase();
   if (!e) return null;
   const row = db.prepare(`SELECT * FROM customers WHERE email = ? ORDER BY id LIMIT 1`).get(e);
-  return row ? toCustomer(row) : null;
+  if (row) return toCustomer(row);
+  // Mismo buzón de Gmail escrito distinto (con o sin puntos): se encuentra igual.
+  const key = gmailKey(e);
+  if (!key) return null;
+  const rows = db.prepare(`SELECT * FROM customers WHERE email LIKE '%@gmail.com' OR email LIKE '%@googlemail.com' ORDER BY id`).all() as any[];
+  const hit = rows.find(r => gmailKey(String(r.email || "").trim().toLowerCase()) === key);
+  return hit ? toCustomer(hit) : null;
 }
 
 export function findCustomerById(id: number): Customer | null {

@@ -1338,3 +1338,7 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .mp-verify > .btn-link-small, .mp-verify > form + .btn-link-small { display: block; margin: 10px auto 0; text-align: center; }
 .mp-verify > .btn-link-small[hidden] { display: none; }
 .mp-verify .quick-hint { text-align: center; }
+
+/* Ayuda bajo el código: qué hacer si no llega */
+.code-help { margin: 14px auto 0; max-width: 360px; font-size: 12.5px; line-height: 1.5; color: #7A6F63; text-align: center; }
+.btn-link-inline { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: #1D1A17; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

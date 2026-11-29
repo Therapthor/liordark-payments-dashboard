@@ -52,6 +52,10 @@ export function alertEmailFailure(kindLabel: string, reason: string): void {
     return systemAlert("CORREOS", "Correos: no se pudo conectar con Resend",
       `Resend no respondió después de 3 intentos (puede ser una caída de Resend o de la red del servidor).\nÚltimo que falló: ${kindLabel}. Si se repite mucho, revisa https://resend-status.com.`);
   }
+  if (/validation_error/i.test(name)) {
+    return systemAlert("CORREOS", "Correos: direcciones mal escritas",
+      `Motivo exacto: ${name}. Resend no acepta la dirección (el cliente la escribió mal, ej. «gmail.con»). No es una falla del sistema: ese cliente debe corregir su correo en «Mis cuentas».\nÚltimo que falló: ${kindLabel}.`);
+  }
   systemAlert("CORREOS", `Correos: Resend rechazó correos (${scrub(name)})`,
     `Motivo exacto: ${scrub(name)}.\nÚltimo que falló: ${kindLabel}.\nRevisa tu cuenta de Resend (dominio verificado, plan y clave): ${RESEND_BILLING}.`);
 }

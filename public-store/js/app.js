@@ -406,12 +406,29 @@
     document.querySelectorAll("[data-unlock]").forEach(b => { b.hidden = !show; });
   }
 
+  // «gmial.com», «gmail.con», «hotmal.com»…: ofrece corregir antes de enviar.
+  const EMAIL_DOMAIN_FIXES = {
+    "gmial.com": "gmail.com", "gamil.com": "gmail.com", "gmai.com": "gmail.com", "gmal.com": "gmail.com", "gnail.com": "gmail.com",
+    "gmail.co": "gmail.com", "gmail.con": "gmail.com", "gmail.cm": "gmail.com", "gmail.om": "gmail.com", "gmail.es": "gmail.com", "gmail.com.pe": "gmail.com",
+    "hotmial.com": "hotmail.com", "hotmal.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.con": "hotmail.com", "hotmail.co": "hotmail.com",
+    "outlok.com": "outlook.com", "outlook.con": "outlook.com", "yahoo.con": "yahoo.com", "yaho.com": "yahoo.com", "icloud.con": "icloud.com",
+  };
+  function confirmEmailTypo(inputId) {
+    const input = document.getElementById(inputId);
+    const v = input.value.trim().toLowerCase().replace(/\s+/g, "");
+    const at = v.lastIndexOf("@");
+    const fixed = at > 0 ? EMAIL_DOMAIN_FIXES[v.slice(at + 1)] : null;
+    if (fixed && confirm(`¿Quisiste decir ${v.slice(0, at)}@${fixed}?`)) input.value = v.slice(0, at + 1) + fixed;
+    else input.value = v;
+    return input.value;
+  }
+
   function initAuthForms() {
     // Crear cuenta: correo + celular → código
     document.getElementById("register-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       setFormError("register-error", "");
-      const email = document.getElementById("register-email").value.trim();
+      const email = confirmEmailTypo("register-email");
       const phone = document.getElementById("register-phone").value.trim();
       if (!isValidEmail(email)) { setFormError("register-error", "Escribe un correo válido."); return; }
       if (phone.replace(/\D/g, "").length < 9) { setFormError("register-error", "Escribe tu celular de 9 dígitos."); return; }
@@ -431,7 +448,7 @@
     document.getElementById("login-email-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       setFormError("login-email-error", "");
-      const email = document.getElementById("login-email").value.trim();
+      const email = confirmEmailTypo("login-email");
       if (!isValidEmail(email)) { setFormError("login-email-error", "Escribe un correo válido."); return; }
       const btn = document.getElementById("login-email-submit");
       btn.disabled = true;
@@ -510,7 +527,7 @@
     document.getElementById("code-edit-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       setFormError("code-edit-error", "");
-      const email = document.getElementById("code-edit-email").value.trim();
+      const email = confirmEmailTypo("code-edit-email");
       if (!isValidEmail(email)) { setFormError("code-edit-error", "Escribe un correo válido."); return; }
       const btn = e.target.querySelector("button[type=submit]");
       btn.disabled = true;

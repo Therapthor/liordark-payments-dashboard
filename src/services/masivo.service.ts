@@ -224,6 +224,11 @@ function lastFailWasQuota(): boolean {
   return /quota/i.test(r?.reason || "");
 }
 
+function lastFailWasInvalidAddress(): boolean {
+  const r = db.prepare(`SELECT reason FROM email_log WHERE ok = 0 ORDER BY id DESC LIMIT 1`).get() as { reason: string } | undefined;
+  return /validation_error|invalid/i.test(r?.reason || "");
+}
+
 function pauseForQuota(): void {
   saveState({ status: "paused", pauseReason: QUOTA_PAUSE, pauseKind: "quota" });
   console.warn("📣 Primer masivo en pausa: Resend sin cupo (se reintenta cada 30 min)");
@@ -256,6 +261,11 @@ async function loop(): Promise<void> {
         consecutiveFails = 0;
       } else {
         db.prepare(`UPDATE masivo_recipients SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END WHERE email = ?`).run(MAX_ATTEMPTS, next.email);
+        if (lastFailWasInvalidAddress()) {
+          // Dirección mal escrita (Resend: validation_error): no se puede enviar; no cuenta para la pausa.
+          db.prepare(`UPDATE masivo_recipients SET status = 'failed', attempts = 99 WHERE email = ?`).run(next.email);
+          continue;
+        }
         if (lastFailWasQuota()) {
           db.prepare(`UPDATE masivo_recipients SET status = 'pending', attempts = MAX(0, attempts - 1) WHERE email = ?`).run(next.email);
           pauseForQuota();
