@@ -1683,6 +1683,16 @@ export function onAiPurchasePaid(orderName: string, amount?: string): { ok: bool
   if (!findAiPurchase(orderName)) return null;
   const r = markAiPurchasePaid(orderName, amount);
   const p = r.purchase;
+  // Campanita + correo (si registró uno) al confirmarse el pago. Solo clientes de la tienda (las keys de mayoristas no tienen celular).
+  if (r.ok && !r.alreadyPaid && p && p.customerId > 0) {
+    try {
+      const c = findCustomerById(p.customerId);
+      if (c?.phone) {
+        const what = p.kind === "plan" ? "tu plan mensual de Manguito Pro" : `tus créditos de Manguito Pro (US$ ${p.usd})`;
+        createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Pago recibido! Ya está activo ${what}. Entra a Manguito Pro y empieza a conversar 🥭`);
+      }
+    } catch (err: any) { console.error("⚠️ aviso de compra de Manguito Pro:", safeErr(err)); }
+  }
   return { ok: r.ok, alreadyPaid: !!r.alreadyPaid, label: p ? (p.kind === "plan" ? "Plan mensual" : `Créditos US$ ${p.usd}`) : "" };
 }
 

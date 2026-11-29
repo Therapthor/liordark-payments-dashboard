@@ -162,6 +162,7 @@
         <div class="catalog-desc">${p.whatsapp ? "📱 " + escapeHtml(p.whatsapp) : "<em>Sin WhatsApp</em>"}${p.notes ? " · " + escapeHtml(p.notes) : ""}</div>
       </div>
       <div class="catalog-actions">
+        ${p.whatsapp ? `<button class="btn-secondary btn-sm provider-notice-btn" title="Avisar del número nuevo por WhatsApp">${noticeSent().includes(p.id) ? "✓ Avisado" : "📣 Avisar"}</button>` : ""}
         <button class="icon-btn-sm provider-toggle-btn" title="${p.active ? "Apagar" : "Encender"}">${p.active ? "🟢" : "⚫"}</button>
         <button class="icon-btn-sm provider-edit-btn" title="Editar">✏️</button>
         <button class="icon-btn-sm provider-delete-btn" title="Eliminar">🗑️</button>
@@ -170,7 +171,20 @@
     return li;
   }
 
+  // Aviso de número nuevo a proveedores: el mensaje y quién ya fue avisado
+  // se guardan solo en este navegador (comodidad, no es un registro).
+  const NOTICE_DEFAULT = "Hola 👋, te escribe Liordark. Mi número anterior ya no funciona: desde ahora toda la gestión (pedidos, renovaciones y soporte) la hacemos por este número. ¡Gracias!";
+  function noticeText() { try { return localStorage.getItem("prov_notice_text") || NOTICE_DEFAULT; } catch { return NOTICE_DEFAULT; } }
+  function noticeSent() { try { return JSON.parse(localStorage.getItem("prov_notice_sent") || "[]"); } catch { return []; } }
+  function markNoticeSent(id) { try { const s = noticeSent(); if (!s.includes(id)) s.push(id); localStorage.setItem("prov_notice_sent", JSON.stringify(s)); } catch { /* sin almacenamiento */ } }
+
   function renderProviderList() {
+    const ta = document.getElementById("prov-notice-text");
+    if (ta && !ta.dataset.ready) {
+      ta.dataset.ready = "1";
+      ta.value = noticeText();
+      ta.addEventListener("input", () => { try { localStorage.setItem("prov_notice_text", ta.value); } catch { /* sin almacenamiento */ } });
+    }
     const list  = document.getElementById("provider-list");
     const empty = document.getElementById("provider-empty");
     list.innerHTML = "";
@@ -197,7 +211,23 @@
     document.getElementById("provider-modal").hidden = false;
   }
 
+  function initProviderNotice() {
+    document.getElementById("provider-list").addEventListener("click", (e) => {
+      const btn = e.target.closest(".provider-notice-btn");
+      if (!btn) return;
+      const p = cachedProviders.find(x => String(x.id) === btn.closest("li").dataset.id);
+      if (!p || !p.whatsapp) return;
+      let digits = String(p.whatsapp).replace(/\D/g, "");
+      if (digits.length === 9) digits = "51" + digits;
+      const text = (document.getElementById("prov-notice-text").value || NOTICE_DEFAULT).trim();
+      window.open("https://wa.me/" + digits + "?text=" + encodeURIComponent(text), "_blank", "noopener");
+      markNoticeSent(p.id);
+      btn.textContent = "✓ Avisado";
+    });
+  }
+
   function initProviderModal() {
+    initProviderNotice();
     document.getElementById("provider-new-btn").addEventListener("click", () => openProviderModal(null));
     document.getElementById("provider-cancel").addEventListener("click", () => {
       document.getElementById("provider-modal").hidden = true;

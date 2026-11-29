@@ -67,7 +67,24 @@
       : `<p class="panel-hint">Todavía no conectaste ningún correo.</p>`;
   }
 
+  // Diagnóstico: correos de los últimos 7 días por tipo (solo totales).
+  async function loadStats() {
+    const box = $("mail-stats");
+    if (!box) return;
+    try {
+      const r = await api("/stats");
+      const head = r.configured ? "" : `<p class="form-error">Falta configurar el servicio de correo (Resend): ningún correo sale.</p>`;
+      const rows = r.rows.length
+        ? `<table class="mail-stats-table"><thead><tr><th>Tipo</th><th>Enviados</th><th>Fallidos</th></tr></thead><tbody>` +
+          r.rows.map(x => `<tr><td>${esc(x.label)}</td><td>${x.sent}</td><td${x.failed ? ' class="bad"' : ""}>${x.failed}</td></tr>`).join("") +
+          `<tr class="total"><td>Total</td><td>${r.sent}</td><td${r.failed ? ' class="bad"' : ""}>${r.failed}</td></tr></tbody></table>`
+        : `<p class="panel-hint">Todavía no salió ningún correo en estos 7 días.</p>`;
+      box.innerHTML = head + rows;
+    } catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
+  }
+
   async function load() {
+    loadStats();
     try { state = await api(""); render(); }
     catch (err) { $("mlc-list").innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
   }

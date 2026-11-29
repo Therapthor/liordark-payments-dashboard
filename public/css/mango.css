@@ -2485,3 +2485,24 @@ button.mp-kpi:active { transform: scale(0.98); }
   .sca-grid.detail-open .sca-list { display: none; }
   .sca-m { max-width: 92%; }
 }
+
+/* 📣 Primer masivo (Pagos › Renovaciones) */
+#masivo-card input[type=text], #masivo-card input:not([type]), #masivo-card textarea { width: 100%; font: inherit; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--mp-line, #F3E2C4); background: #fff; box-sizing: border-box; }
+#masivo-form { display: flex; flex-direction: column; gap: 8px; }
+.masivo-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; }
+.masivo-check input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
+.masivo-counts { display: flex; flex-wrap: wrap; gap: 8px; }
+.masivo-counts span, .masivo-progress span { background: #FFF3D1; color: #6B4A10; border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
+.masivo-progress { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.masivo-progress span.bad { background: #FFE4D6; color: #7A3518; }
+.masivo-progress span.ok { background: #E3F3E9; color: #1F6B44; }
+.masivo-lock { font-weight: 700; margin: 0 0 8px; }
+.masivo-bar { height: 10px; border-radius: 999px; background: #F6EFE4; overflow: hidden; margin: 6px 0; }
+.masivo-bar i { display: block; height: 100%; width: 0; background: #1F6B44; transition: width .4s; }
+.masivo-iframe { width: 100%; height: 520px; border: 1px solid #F1E4D3; border-radius: 14px; background: #fff; }
+.masivo-preview summary { cursor: pointer; font-weight: 700; margin: 6px 0; }
+
+/* Configuración › Proveedores: aviso de número nuevo */
+.prov-notice { display: grid; gap: 6px; margin: 0 0 14px; padding: 14px 16px; border-radius: 16px; background: var(--mp-soft, #fff4e5); }
+.prov-notice textarea { width: 100%; resize: vertical; font: inherit; }
+.provider-notice-btn { white-space: nowrap; }

@@ -5,7 +5,7 @@ import { emailCustomerUpdate, queuePurchaseEmail, type UpdateEmailType } from ".
 
 // Estos avisos también le llegan por correo (si registró uno): ver
 // services/customer-update-email.service.ts.
-const EMAIL_TYPES = new Set<string>(["new_account", "account_replaced", "password_changed", "support_update", "support_resolved"]);
+const EMAIL_TYPES = new Set<string>(["new_account", "account_replaced", "password_changed", "support_update", "support_resolved", "renewed", "manguito"]);
 
 // ─────────────────────────────────────────────────────────────
 // NOTIFICACIONES DEL CLIENTE (campanita en liordark.com) — cuenta nueva

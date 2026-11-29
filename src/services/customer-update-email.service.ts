@@ -1,7 +1,7 @@
 import { db } from "../db/db";
 import { findCustomerByPhone, welcomePending, markWelcomeSent, type Customer } from "../db/customer.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
-import { sendEmail } from "./email.service";
+import { sendEmail, type EmailKind } from "./email.service";
 import { MANGO, mangoEmail, infoBox, infoRows, para, note, esc, STORE_URL } from "./mango-email";
 
 // ─────────────────────────────────────────────────────────────
@@ -13,9 +13,10 @@ import { MANGO, mangoEmail, infoBox, infoRows, para, note, esc, STORE_URL } from
 //   · bienvenida al crear la cuenta y enlace para restablecer el PIN.
 // ─────────────────────────────────────────────────────────────
 
-export type UpdateEmailType = "account_replaced" | "password_changed" | "support_update" | "support_resolved";
+export type UpdateEmailType = "account_replaced" | "password_changed" | "support_update" | "support_resolved" | "renewed" | "manguito";
 
 function platformTitle(platform: string): string {
+  if (/^manguito pro$/i.test(platform.trim())) return "Manguito Pro";
   return getCatalogProductByPlatform(platform)?.title || platform.trim();
 }
 
@@ -40,6 +41,8 @@ export function updateEmailSubject(type: UpdateEmailType, platform: string, mess
   if (type === "account_replaced") return `🔁 Tu nueva cuenta de ${name} ya está lista`;
   if (type === "password_changed") return `🔑 Nueva contraseña para tu cuenta de ${name}`;
   if (type === "support_resolved") return `✅ Tu soporte de ${name} está listo`;
+  if (type === "renewed") return `✅ Tu renovación de ${name} está activa`;
+  if (type === "manguito") return `🥭 Novedades de tu Manguito Pro`;
   return isPinMessage(message) ? `🔐 PIN nuevo en tu perfil de ${name}` : `🛠️ Novedades de tu soporte de ${name}`;
 }
 
@@ -47,6 +50,8 @@ function heading(type: UpdateEmailType, message: string): { kicker: string; titl
   if (type === "account_replaced") return { kicker: "Cambio de cuenta", title: "Te dimos una cuenta nueva", intro: "Estos son tus nuevos datos de acceso. Tu fecha de vencimiento no cambia." };
   if (type === "password_changed") return { kicker: "Contraseña nueva", title: "Tu cuenta tiene contraseña nueva", intro: "Usa estos datos la próxima vez que ingreses." };
   if (type === "support_resolved") return { kicker: "Soporte", title: "Tu reporte quedó atendido", intro: "Esto es lo que hicimos con tu cuenta:" };
+  if (type === "renewed") return { kicker: "Renovación", title: "¡Tu renovación está activa!", intro: "Ya puedes seguir usando tu cuenta con normalidad." };
+  if (type === "manguito") return { kicker: "Manguito Pro", title: "Un aviso de tu Manguito Pro", intro: "" };
   return isPinMessage(message)
     ? { kicker: "PIN nuevo", title: "Tu perfil tiene PIN nuevo", intro: "Lo necesitarás para entrar a tu perfil." }
     : { kicker: "Soporte", title: "Novedades de tu reporte", intro: "Así va tu soporte:" };
@@ -77,8 +82,13 @@ export function updateEmailHtml(type: UpdateEmailType, platform: string, message
     title: h.title,
     intro: h.intro,
     body: messageBody(message),
-    cta: { label: "Ver mis cuentas", url: STORE_URL },
+    cta: type === "manguito" ? { label: "Abrir Manguito Pro", url: STORE_URL + "manguito/" } : { label: "Ver mis cuentas", url: STORE_URL },
   });
+}
+
+function updateEmailKind(type: UpdateEmailType, message: string): EmailKind {
+  if (type === "support_update") return isPinMessage(message) ? "pin_changed" : "support_update";
+  return type;
 }
 
 /** Manda el correo si el cliente tiene uno guardado. Nunca lanza error. */
@@ -87,7 +97,7 @@ export async function emailCustomerUpdate(clientPhone: string, type: UpdateEmail
     const customer = findCustomerByPhone(clientPhone);
     const to = customer?.email?.trim();
     if (!to || !message.trim()) return;
-    await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message));
+    await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message), { kind: updateEmailKind(type, message) });
   } catch (err: any) {
     console.error("⚠️ correo de novedades al cliente:", err?.message);
   }
@@ -185,7 +195,7 @@ async function flushPurchase(key: string): Promise<void> {
     // Primera compra sin bienvenida todavía: va dentro de este correo.
     const welcome = customer && welcomePending(customer.id) ? { phone: customer.phone } : undefined;
     const { subject, html } = purchaseEmail(accounts, welcome);
-    const sent = await sendEmail(to, subject, html);
+    const sent = await sendEmail(to, subject, html, { kind: "purchase" });
     if (sent && welcome && customer) markWelcomeSent(customer.id);
   } catch (err: any) {
     console.error("⚠️ correo de compra:", err?.message);
@@ -216,7 +226,7 @@ export async function sendWelcomeEmail(customer: Pick<Customer, "id" | "phone" |
   try {
     if (!customer.email || !welcomePending(customer.id)) return;
     const { subject, html } = welcomeEmail(customer);
-    if (await sendEmail(customer.email, subject, html)) markWelcomeSent(customer.id);
+    if (await sendEmail(customer.email, subject, html, { kind: "welcome" })) markWelcomeSent(customer.id);
   } catch (err: any) {
     console.error("⚠️ correo de bienvenida:", err?.message);
   }

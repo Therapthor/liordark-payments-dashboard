@@ -7,6 +7,7 @@ import { supportAiPublicRoutes } from "./support-ai.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
 import { env } from "../config/env";
 import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listCombos } from "../db/combo.repository";

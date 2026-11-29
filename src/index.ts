@@ -28,6 +28,8 @@ import botFlowRoutes from "./routes/bot-flow.routes";
 import avisosRoutes, { storeAvisoHandler, wholesaleAvisoHandler, avisoImageHandler } from "./routes/avisos.routes";
 import reviewsRoutes from "./routes/reviews.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
+import masivoRoutes from "./routes/masivo.routes";
+import { resumeMasivoOnBoot } from "./services/masivo.service";
 import backupRoutes from "./routes/backup.routes";
 import { runBackup } from "./services/backup.service";
 import customerAuthRoutes from "./routes/customer-auth.routes";
@@ -133,6 +135,7 @@ apiRouter.use("/auth", authRoutes);
 apiRouter.use("/avisos", requireAuth, avisosRoutes);
 apiRouter.use("/reviews", requireAuth, reviewsRoutes);
 apiRouter.use("/mail", requireAuth, mailConnectionsRoutes);
+apiRouter.use("/masivo", requireAuth, masivoRoutes);
 apiRouter.use("/backup", requireAuth, backupRoutes);
 apiRouter.use("/marketing", requireAuth, marketingRoutes);
 apiRouter.use("/manguito-admin", requireAuth, manguitoAdminRoutes);
@@ -461,6 +464,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   scheduleRenewalCutoverDaily();
   scheduleBackupDaily();
   ensureWelcomeColumn(); // correo de bienvenida: quién ya la recibió
+  try { resumeMasivoOnBoot(); } catch (err: any) { console.error("⚠️ primer masivo:", err?.message); } // sigue el envío si se reinició a medias
   runOneTimeRepairs(); // arreglos puntuales de datos (una sola vez)
   startSupportAiMaintenance(); // Soporte IA: imágenes a los 30 días, chats olvidados
   startManguitoMaintenance(); // Manguito Pro: compactar, límite de conversaciones e imágenes viejas

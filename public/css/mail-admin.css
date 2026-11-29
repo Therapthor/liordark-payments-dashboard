@@ -59,3 +59,11 @@
   .mlc-item { flex-wrap: wrap; }
   .mlc-item-acts { width: 100%; justify-content: flex-end; }
 }
+
+/* Diagnóstico de correos (últimos 7 días) */
+.mail-stats-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mail-stats-table th, .mail-stats-table td { text-align: right; padding: 8px 6px; border-top: 1px solid #F1E4D3; }
+.mail-stats-table th:first-child, .mail-stats-table td:first-child { text-align: left; }
+.mail-stats-table th { border-top: 0; color: #8A6E4B; font-size: 12.5px; }
+.mail-stats-table td.bad { color: #C0391B; font-weight: 700; }
+.mail-stats-table tr.total td { font-weight: 700; }
