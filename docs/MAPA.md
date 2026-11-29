@@ -19,6 +19,8 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 | Avisos / SMS de vencimiento | `public/js/app.js` (Renovaciones › Avisos) | `routes/renewals.routes.ts`, `services/sms*.ts`, `jobs/expiry-reminder-email.job.ts` | `reminder_runs`, `sms_reminder_*` |
 | Códigos (bandeja, pedidos, actividad) | `public/js/codes.js`, `codes-inbox.js`, `code-viewer.js` | `access.routes.ts` (`/codes/*`), `services/codes-lookup.service.ts`, `codes-brain.service.ts`, `code-requests.service.ts`, `codes-lanes.ts` | `account_codes`, `code_requests`, `code_links` |
 | Buzones de correo (Gmail/Outlook) | `public/js/mail-admin.js` (Configuración › Correos) | `routes/mail-connections.routes.ts` → `services/mail-connections.service.ts`, `services/codes/gmail-codes.service.ts` | — |
+| Soporte con IA: chat de la tienda (con o sin sesión), «Hablar con una persona», anti-abuso | `public-store/js/soporte-chat.js` + `css/soporte-chat.css` (`window.LiordarkSupport.open(tema)`; cualquier `data-support="tema"` lo abre) | `routes/support-ai.routes.ts` (`/api/store/support-ai`) → `services/support-ai.service.ts` («Guardia anti-abuso», herramientas del modelo `runTool`, `runModel`), `services/access-recovery.service.ts` (`sendAccessCode`) | `ai_support_chats`, `ai_support_messages`, `ai_support_uploads` (disco `data/ai-support-uploads`, 30 días), `ai_support_usage` |
+| Soporte con IA: claves propias, modelo, instrucciones extra, gasto (Configuración › 🎧 Soporte IA) y Soportes › 💬 Chats (responder, cerrar) | `public/js/soporte-ia-admin.js` | `routes/support-ai.routes.ts` (`/api/support-ai`, admin) | `admin_settings` (`sai_*`), `ai_support_*` |
 | Soportes (tickets de clientes/mayoristas) | `public/js/soportes.js` | `routes/support-reports.routes.ts` → `services/support-reports.service.ts` | `support_tickets` |
 | Bot de soporte en el chat (sin IA) | — | `services/support-bot.service.ts` (`runSupportBotSweep` cada 10 s) | `support_chats`, `support_chat_messages` |
 | Mayoristas (admin) | `public/js/wholesalers.js` | `routes/wholesalers-admin.routes.ts` | `wholesalers`, `wholesaler_credit_ledger`, `wholesale_full_account_orders` |
@@ -48,6 +50,7 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 |---|---|
 | 10 s | `runSupportBotSweep` |
 | 15 min | `runExpireChatMedia` |
+| 1 h | `supportMaintenance` (imágenes del chat IA a 30 días, chats olvidados) |
 | 30 min | campanita de vencimientos (clientes y mayoristas), membresías por vencer |
 | 1 h | acceso web, archivar vencidas, limpiezas, `runPinRecovery` |
 | 3 h | `manguitoMaintenance` (compactar, avisos de plan/créditos) |
@@ -66,7 +69,7 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 - `manguito.service.ts` — secciones: Configuración · Claves de API · Prueba de conexión · Selector de modelo · Historial · Chat (streaming) · Pausa de 1 hora · Compactación · Memoria · Mantenimiento cada 3 horas · Estado del plan · `pickSource` (plan → créditos → gratis) · Medidor · Compra · Panel · **Incidencias automáticas a Soportes** · Avisos al cliente · Mayoristas S/ 5 menos.
 - `access.service.ts` (renovar/reemplazar, avisos a suscriptores, corte de ciclo) · `brain.service.ts` (cerebro de renovaciones).
 - Códigos: `codes-lookup.service.ts` (el más grande: un bloque por proveedor, reglas de entrega, reintentos), `codes-brain.service.ts` (salud, bandeja, vigilante cada 2 min), `code-requests.service.ts`, `codes-lanes.ts`.
-- Soporte: `support-reports.service.ts` (tickets + mensajes WhatsApp), `support-bot.service.ts` (asistente por reglas).
+- Soporte: `support-reports.service.ts` (tickets + mensajes WhatsApp), `support-bot.service.ts` (asistente por reglas), `support-ai.service.ts` (chat de la tienda con IA: claves propias, herramientas del servidor, guardia anti-abuso, gasto).
 - Correo/SMS: `email.service.ts` (`sendEmail`), `mango-email.ts` (plantilla), `customer-update-email.service.ts`, `sms.service.ts`, `sms-reminder-message.service.ts`, `expiry-reminder-email-message.service.ts`.
 - Auth/seguridad: `auth.service.ts` (panel), `customer-auth.service.ts`, `wholesaler-auth.service.ts`, `passkey.service.ts`, `login-lockout.service.ts`, `login-unlock.service.ts`, `security.service.ts`.
 - Otros: `sync.service.ts` (pagos del bot, SSE), `backup.service.ts`, `course.service.ts`, `plans.service.ts`, `catalog*.ts`, `product-media.service.ts`, `stats.service.ts`, `one-time-repairs.service.ts`.
@@ -84,6 +87,7 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 |---|---|
 | `manguito.repository.ts` | `ai_conversations`, `ai_messages`, `ai_uploads`, `ai_usage`, `ai_customer_state`, `ai_wallets`, `ai_purchases`, `ai_shares` |
 | `manguito-keys.repository.ts` | `ai_keys` |
+| `support-ai.repository.ts` | `ai_support_chats`, `ai_support_messages`, `ai_support_uploads`, `ai_support_usage` |
 | `security.repository.ts` | `admin_settings`, `admin_sessions`, `admin_passkeys`, `blocked_phones`, `blocked_ips`, `panel_blocked_ips`, `security_events`, `login_*`, `registration_log` |
 | `reviews.repository.ts` | `store_reviews`, `store_sections` |
 | `sale-links.repository.ts` | `sale_links`, `sale_link_orders` |
@@ -97,7 +101,7 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 
 **Panel — `public/`** (una página, `index.html`; cada pestaña es `<section id="view-X">`, cambio con `switchView` en `app.js`, marco visual en `mango.js`)
 - Resumen `#view-live` · Pagos › Historial `#view-history` · Pagos › Renovaciones `#view-renewals` · Accesos `#view-access` · Códigos `#view-codes` · Mayoristas `#view-wholesalers` · Clientes `#view-web-customers` · Curso `#view-course` · Soportes `#view-soportes` · Configuración `#view-config`.
-- Configuración (`#config-section-*`): `catalog`, `payment-methods`, `providers`, `avisos`, `reviews`, `mail`, `marketing`, `manguito`, `security`, `backup`.
+- Configuración (`#config-section-*`): `catalog`, `payment-methods`, `providers`, `avisos`, `reviews`, `mail`, `marketing`, `manguito`, `soporte-ia`, `security`, `backup`.
 - Cada `js/*.js` es un IIFE sin compilación con su propio `api()`. Estilos: `css/mango.css` (tema actual) y `css/style.css` (base).
 
 **Tienda — `public-store/`**

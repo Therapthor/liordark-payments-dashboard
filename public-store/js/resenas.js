@@ -9,7 +9,6 @@
 (() => {
   "use strict";
 
-  const SUPPORT_PHONE = "51963081436";
   const $ = (id) => document.getElementById(id);
   const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

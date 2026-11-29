@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/css/cat.css">
 <link rel="stylesheet" href="/css/mango-link.css">
 </head>
-<body>
+<body data-no-support-launcher>
 <main class="phone">
   <div class="top"><span class="brand"><span class="brand-logo-wrap"><img src="/assets/logo.webp" alt=""></span>Manguitope</span><span class="pill" id="timer">…</span></div>
 
@@ -63,9 +63,9 @@
     <div class="center">
       <span class="page-cat" data-cat="idle"></span>
       <h1>Este código lo entrega un asesor</h1>
-      <p class="muted">Por seguridad, este tipo de código no se muestra aquí. Escríbenos y te ayudamos al toque.</p>
+      <p class="muted">Por seguridad, este tipo de código no se muestra aquí. Abre el chat de Soporte y te ayudamos al toque.</p>
     </div>
-    <a class="btn green" href="https://wa.me/51963081436?text=Hola%2C%20necesito%20ayuda%20con%20mi%20c%C3%B3digo" target="_blank" rel="noopener">Escribir por WhatsApp</a>
+    <button class="btn green" type="button" data-support="codigos">Abrir el chat de Soporte</button>
   </section>
 
   <!-- 3 · Cerrado o vencido -->
@@ -80,6 +80,8 @@
   </section>
 </main>
 
+<link rel="stylesheet" href="/css/soporte-chat.css">
+<script src="/js/soporte-chat.js"></script>
 <script src="/js/cat.js"></script>
 <script>
 (() => {

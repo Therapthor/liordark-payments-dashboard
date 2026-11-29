@@ -172,7 +172,7 @@
       <div id="pay-expired" hidden style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
         <button class="c-btn orange block" id="pay-new">Generar un nuevo monto</button>
       </div>
-      <p style="text-align:center;font-size:12px;margin:12px 0 0"><a href="${supportLink("Hola, tengo dudas con mi pago del curso (S/ " + order.amount + ").")}" target="_blank" rel="noopener">¿Problemas con el pago? Escríbenos</a></p>
+      <p style="text-align:center;font-size:12px;margin:12px 0 0"><a href="${supportLink("Hola, tengo dudas con mi pago del curso (S/ " + order.amount + ").")}" data-support="pago">¿Problemas con el pago? Escríbenos</a></p>
     `);
     body.querySelector("#copy-amount").addEventListener("click", () => copy(order.amount));
     body.querySelector("#pay-new").addEventListener("click", startCheckout);

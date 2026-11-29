@@ -3,6 +3,7 @@ import axios from "axios";
 import { tiktokPixelId } from "./marketing.routes";
 import manguitoRoutes from "./manguito.routes";
 import manguitoPublicRoutes from "./manguito-public.routes";
+import { supportAiPublicRoutes } from "./support-ai.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
 import { env } from "../config/env";
 import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
@@ -603,6 +604,8 @@ router.get("/reviews", (_req, res) => {
 
 // Manguito Pro sin sesión: planes a la venta y links compartidos.
 router.use("/ai-public", manguitoPublicRoutes);
+// Chat de Soporte con IA: abierto con o sin sesión (quien no puede entrar también necesita ayuda).
+router.use("/support-ai", supportAiPublicRoutes);
 
 // Manguito Pro (chat con Claude) — ver routes/manguito.routes.ts. Entra
 // quien tiene sesión de la tienda o una key de un mayorista.

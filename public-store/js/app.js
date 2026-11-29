@@ -2,7 +2,6 @@
   "use strict";
 
   const API_BASE      = "/api/store";
-  const SUPPORT_PHONE = "51963081436"; // wa.me — sin +, sin espacios
   const POLL_MS        = 4000;
   const POLL_TIMEOUT_MS = 3 * 60 * 1000;
   const API_TIMEOUT_MS  = 20_000;
@@ -116,7 +115,7 @@
   //  · has_email  → ya tiene correo: solo su PIN.
   //  · need_email → cliente sin correo: lo agrega aquí y queda unido a su número.
   //  · new        → número nuevo: correo + crea su PIN.
-  //  · activate   → compró por WhatsApp sin acceso web: se activa por WhatsApp.
+  //  · activate   → compró antes sin acceso web: se activa desde el chat de Soporte.
   // Sin respuesta (red, número incompleto) se muestra todo como antes y el
   // servidor decide al enviar.
   let quickState = "";
@@ -157,11 +156,6 @@
       quickState === "new" ? "Crea tu PIN de 4 dígitos"
       : quickState === "has_email" || quickState === "need_email" ? "Tu PIN (el de siempre)"
       : "Tu PIN de 4 dígitos";
-    if (isActivate) {
-      const digits = quickDigits().slice(-9);
-      document.getElementById("quick-activate-wa").href = "https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent(
-        "Hola 👋, quiero activar mi acceso a la tienda web. Mi número: " + digits);
-    }
   }
 
   async function checkQuickPhone() {
@@ -421,10 +415,7 @@
         ok.textContent = "✉️ " + (r.message || "Revisa tu correo.");
         ok.hidden = false;
         btn.hidden = true;
-        // Sin correo registrado no le llega nada: que pueda pedirlo por WhatsApp.
-        const digits = login.includes("@") ? "" : login.replace(/\D/g, "").slice(-9);
-        document.getElementById("forgot-wa").href = "https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent(
-          "Hola 👋, olvidé mi PIN de la tienda y mi cuenta no tiene correo registrado." + (digits ? " Mi número: " + digits : ""));
+        // Sin correo registrado no le llega nada: que pueda pedir ayuda en el chat de Soporte.
         document.getElementById("forgot-wa-box").hidden = false;
       } catch (err) {
         setFormError("forgot-error", err.message);
@@ -861,7 +852,7 @@
 
   // Para js/compras-recientes.js (aviso «Alguien compró…»): misma ficha.
   // y para js/avisos.js (botón del aviso: abrir un producto o «Arma tu combo»).
-  window.LiordarkStore = { platformChip, openProductDetail, openComboBuilder };
+  window.LiordarkStore = { platformChip, openProductDetail, openComboBuilder, goto: (page) => switchPage(page) };
 
   // Imágenes guardadas en el servidor (/media/products/…​.webp): las tarjetas
   // y fichas usan la versión chica (-s, 360 px); el detalle, la grande.
@@ -1320,10 +1311,6 @@
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
-      document.getElementById("checkout-support-link").href = "https://wa.me/" + SUPPORT_PHONE
-        + "?text=" + encodeURIComponent(`Hola, tengo dudas con mi pago de S/ ${order.amount} por Yape.`);
-      document.getElementById("checkout-wrong-amount-link").href = "https://wa.me/" + SUPPORT_PHONE
-        + "?text=" + encodeURIComponent(`Hola, envié un monto distinto al indicado (S/ ${order.amount}) por Yape. ¿Me ayudan?`);
       document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
 
       showCheckoutState("ready");
@@ -1503,7 +1490,7 @@
   // ─────────────────────────────────────────────────────────────
   // MIS CUENTAS — activas (con credenciales, para poder entrar) y
   // vencidas (solo correo, sin contraseña — ya no sirven para entrar,
-  // es puro registro). El link de WhatsApp queda como respaldo por si
+  // es puro registro). El chat de Soporte queda como respaldo por si
   // algo no calzó por teléfono (ej. compró con otro número).
   // `cachedDashboard` también lo usa el checkout para detectar la
   // cuenta nueva por polling.
@@ -1716,7 +1703,7 @@
       }
 
       applyPendingHighlight();
-    } catch { /* se deja lo último mostrado — el link de WhatsApp sigue de respaldo */ }
+    } catch { /* se deja lo último mostrado — el chat de Soporte sigue de respaldo */ }
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -1750,16 +1737,12 @@
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
-      document.getElementById("checkout-support-link").href = "https://wa.me/" + SUPPORT_PHONE
-        + "?text=" + encodeURIComponent(`Hola, tengo dudas con mi pago de renovación de S/ ${order.amount} por Yape.`);
-      document.getElementById("checkout-wrong-amount-link").href = "https://wa.me/" + SUPPORT_PHONE
-        + "?text=" + encodeURIComponent(`Hola, envié un monto distinto al indicado (S/ ${order.amount}) por una renovación. ¿Me ayudan?`);
 
       // Las renovaciones SIEMPRE se aprueban a mano (nunca automático,
       // aunque Yape detecte el pago al instante) — no hay nada que
       // "pollear": se le avisa que espere el mensaje de confirmación.
       document.getElementById("checkout-waiting-text").textContent =
-        "En cuanto confirmemos tu pago, tu renovación queda pendiente de aprobación final — te avisamos por WhatsApp.";
+        "En cuanto confirmemos tu pago, tu renovación queda pendiente de aprobación final — te avisamos por la campanita 🔔 y por correo.";
 
       showCheckoutState("ready");
     } catch (err) {
@@ -1833,10 +1816,6 @@
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
-      document.getElementById("checkout-support-link").href = "https://wa.me/" + SUPPORT_PHONE
-        + "?text=" + encodeURIComponent(`Hola, tengo dudas con mi pago de S/ ${order.amount} por Yape.`);
-      document.getElementById("checkout-wrong-amount-link").href = "https://wa.me/" + SUPPORT_PHONE
-        + "?text=" + encodeURIComponent(`Hola, envié un monto distinto al indicado (S/ ${order.amount}) por Yape. ¿Me ayudan?`);
       document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
 
       showCheckoutState("ready");
@@ -2222,11 +2201,10 @@
   // ─────────────────────────────────────────────────────────────
   // SOPORTE — sección propia (ya no es un chat): el cliente elige su
   // cuenta y qué le pasa (sin escribir mensajes), y sigue el estado de sus
-  // reportes. Todo llega al panel › Soportes. WhatsApp queda solo para
+  // reportes. Todo llega al panel › Soportes. El chat de Soporte con IA atiende
   // problemas con la página web.
   // ─────────────────────────────────────────────────────────────
 
-  const SUPPORT_WA_DISPLAY = "+51 963 081 436";
   const SUPPORT_STATUS = {
     pending:  { label: "Enviado",     cls: "pending" },
     seen:     { label: "En revisión", cls: "seen" },
@@ -2234,12 +2212,6 @@
   };
   let spAccounts = [], spReasons = [], spCodes = [], spPick = null, spReason = null;
 
-  function waSupportUrl(text) {
-    return "https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent(text);
-  }
-  function localPhoneNumber() {
-    return String(currentPhone || "").replace(/\D/g, "").slice(-9);
-  }
   function spDate(sql) {
     if (!sql) return "";
     const d = new Date(String(sql).replace(" ", "T") + "Z");
@@ -2253,7 +2225,6 @@
     spPick = null; spReason = null;
     document.getElementById("sp-reason-wrap").hidden = true;
     spMsg("", "");
-    document.getElementById("sp-wa").href = waSupportUrl(`Hola 👋, tengo un problema con la página web. Mi número: ${localPhoneNumber()}`);
     const box = document.getElementById("sp-accounts");
     box.innerHTML = `<p class="muted">Cargando tus cuentas…</p>`;
     try {
@@ -2426,13 +2397,13 @@
     if (state === "paid") {
       showSaleModal({ icon: "✅", title: "Este pedido ya está pagado", text: "Inicia sesión con tu celular y PIN para ver tu cuenta en «Mis cuentas».", button: "Entendido" });
     } else if (state === "pending" || state === "opened") {
-      showSaleModal({ icon: "🔗", title: "Abre tu link otra vez", text: "No pudimos abrir tu sesión. Vuelve a tocar el link que te enviamos por WhatsApp.", button: "Entendido" });
+      showSaleModal({ icon: "🔗", title: "Abre tu link otra vez", text: "No pudimos abrir tu sesión. Vuelve a tocar el link que te enviamos.", button: "Entendido" });
     } else {
       showSaleModal({
         icon: "⌛", title: "Este link ya no sirve",
-        text: state === "cancelled" ? "Este pedido fue anulado. Escríbenos por WhatsApp si necesitas uno nuevo." : "El link venció. Escríbenos por WhatsApp y te mandamos uno nuevo.",
-        button: "Escribir por WhatsApp",
-        onGo: () => { window.open("https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent("Hola, mi link de pedido ya no sirve. ¿Me mandan uno nuevo?"), "_blank", "noopener"); },
+        text: state === "cancelled" ? "Este pedido fue anulado. Escríbenos en el chat de Soporte si necesitas uno nuevo." : "El link venció. Escríbenos en el chat de Soporte y te mandamos uno nuevo.",
+        button: "Abrir el chat de Soporte",
+        onGo: () => { if (window.LiordarkSupport) window.LiordarkSupport.open("general"); },
       });
     }
   }
@@ -2469,7 +2440,7 @@
       ? cachedCombos.some(c => c.id === Number(sale.comboId))
       : sale.platforms.every(p => cachedProducts.some(x => x.platform === p));
     if (!exists) {
-      showSaleModal({ icon: "😕", title: "Ese producto ya no está disponible", text: "Escríbenos por WhatsApp y te ayudamos.", button: "Entendido" });
+      showSaleModal({ icon: "😕", title: "Ese producto ya no está disponible", text: "Escríbenos en el chat de Soporte y te ayudamos.", button: "Entendido" });
       return;
     }
     showSaleModal({

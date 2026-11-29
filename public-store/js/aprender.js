@@ -368,8 +368,8 @@
         if (!r.createdNew && r.disabled) {
           return head + `<div class="ok-box"><b style="font-size:15px;color:var(--green-dark)">✓ Te sumamos S/ 10 a tu panel 🎁</b>
             <span>Ese celular ya tiene su Panel Mayorista, así que no se crea otro.</span>
-            <span>Tu panel está pausado por inactividad. Tu saldo (con los S/ 10) está guardado: escríbenos para reactivarlo.</span></div>
-            <a class="c-btn green block" href="${esc(supportLink("Hola, compré el curso y quiero reactivar mi Panel Mayorista (" + r.user + ")."))}" target="_blank" rel="noopener">Reactivar por WhatsApp</a>`;
+            <span>Tu panel está pausado por inactividad. Tu saldo (con los S/ 10) está guardado: abre el chat de Soporte para reactivarlo.</span></div>
+            <a class="c-btn green block" href="${esc(supportLink("Hola, compré el curso y quiero reactivar mi Panel Mayorista (" + r.user + ")."))}" data-support="general">Reactivar en el chat de Soporte</a>`;
         }
         if (!r.createdNew) {
           return head + `<div class="ok-box"><b style="font-size:15px;color:var(--green-dark)">✓ ¡Listo! Te sumamos S/ 10 🎁</b>
@@ -457,7 +457,7 @@
       } else {
         mayo.state = "confirm";
         mayo.error = err.status >= 500 || !err.status
-          ? "No pudimos crear tu acceso. Escríbenos al WhatsApp 963 081 436 y lo resolvemos."
+          ? "No pudimos crear tu acceso. Escríbenos en el chat de Soporte y lo resolvemos."
           : err.message;
       }
     }

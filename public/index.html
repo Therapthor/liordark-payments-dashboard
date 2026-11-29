@@ -758,6 +758,7 @@
           <button class="config-subnav-item" data-config-section="mail">📧 Correos</button>
           <button class="config-subnav-item" data-config-section="marketing">📈 Publicidad</button>
           <button class="config-subnav-item" data-config-section="manguito">🥭 Manguito Pro</button>
+          <button class="config-subnav-item" data-config-section="soporte-ia">🎧 Soporte IA</button>
           <button class="config-subnav-item" data-config-section="security">🔒 Seguridad</button>
           <button class="config-subnav-item" data-config-section="backup">💾 Copias</button>
         </div>
@@ -1013,6 +1014,56 @@
           </div>
         </div>
 
+        <!-- SOPORTE IA — chat de liordark.com atendido por IA. Ver js/soporte-ia-admin.js y routes/support-ai.routes.ts -->
+        <div id="config-section-soporte-ia" class="config-section" hidden>
+          <div class="panel-header standalone">
+            <h2>🎧 Soporte IA</h2>
+          </div>
+          <div class="mlc-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🎧</span><div><b>Chat de soporte con IA</b><small id="sia-status">Cargando…</small></div></div>
+            <form id="sia-form" autocomplete="off">
+              <label class="mgp-check"><input type="checkbox" id="sia-enabled" /> Soporte con IA encendido (apagado: el chat pasa directo a una persona)</label>
+              <label class="mgp-label" for="sia-model">Modelo</label>
+              <select id="sia-model"></select>
+              <div class="mgp-caps">
+                <label>Tope de gasto al día (US$, 0 = sin tope; al llegar, el chat pasa a una persona)<input id="sia-cap" type="number" min="0" step="0.5" /></label>
+              </div>
+              <label class="mgp-label" for="sia-extra">Instrucciones extra (se suman a las reglas fijas; no pueden quitar las de seguridad)</label>
+              <textarea id="sia-extra" rows="5" maxlength="4000" placeholder="Ej.: Si preguntan por precios, que miren el catálogo de la tienda. Horario de atención de personas: 9 a 21 h."></textarea>
+              <div class="mgp-actions"><button class="btn-primary" type="submit">Guardar</button></div>
+              <p class="text-muted" id="sia-msg2"></p>
+            </form>
+          </div>
+          <div class="mlc-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🔑</span><div><b>Claves de la API de Soporte</b><small>Propias de Soporte, separadas de las de Manguito Pro.</small></div></div>
+            <p class="text-muted mgp-help">Se usan en este orden. Si una se queda sin saldo, la rechazan o llega a su límite, Soporte pasa sola a la siguiente. Las claves nunca vuelven a esta pantalla: solo se ven sus últimos 4 caracteres.</p>
+            <ul class="mgp-keys" id="sia-keys"></ul>
+            <form id="sia-add" autocomplete="off">
+              <label class="mgp-label" for="sia-label">Agregar clave</label>
+              <div class="mgp-add-row">
+                <input id="sia-label" type="text" maxlength="40" placeholder="Nombre (ej. Soporte principal)" />
+                <input id="sia-key" type="password" placeholder="Clave de la API (sk-ant-…)" spellcheck="false" autocomplete="new-password" />
+              </div>
+              <details class="mgp-more">
+                <summary>¿Tu proveedor te dio «base URL» y «auth token»?</summary>
+                <label class="mgp-label" for="sia-token">Auth token (en lugar de la clave)</label>
+                <input id="sia-token" type="password" placeholder="Token" spellcheck="false" autocomplete="new-password" />
+                <label class="mgp-label" for="sia-base">Base URL (vacío = la oficial de Anthropic)</label>
+                <input id="sia-base" type="text" placeholder="https://api.anthropic.com" spellcheck="false" />
+              </details>
+              <div class="mgp-actions">
+                <button class="btn-primary" type="submit">Agregar clave</button>
+                <button class="btn-secondary" type="button" id="sia-test">Probar conexión</button>
+              </div>
+              <p class="text-muted" id="sia-msg"></p>
+            </form>
+          </div>
+          <div class="mlc-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">💵</span><div><b>Gasto de Soporte IA</b><small>Según los precios oficiales por token (los mismos de Manguito Pro).</small></div></div>
+            <div id="sia-usage"></div>
+          </div>
+        </div>
+
         <!-- PUBLICIDAD — ver public/js/marketing.js y routes/marketing.routes.ts -->
         <div id="config-section-marketing" class="config-section" hidden>
           <div class="panel-header standalone">
@@ -1126,6 +1177,11 @@
         <div class="panel-header standalone">
           <h2>🛟 Soportes</h2>
         </div>
+        <div class="config-subnav soportes-tabs" role="tablist">
+          <button class="config-subnav-item active" data-soportes-tab="reports" type="button" role="tab">📋 Reportes</button>
+          <button class="config-subnav-item" data-soportes-tab="chats" type="button" role="tab">💬 Chats <span class="tab-badge-alert" id="chats-badge" hidden>0</span></button>
+        </div>
+        <div id="soportes-reports">
         <p class="panel-hint">Cuentas «sin suscripción» que reportan los clientes desde liordark.com (una vez por cuenta) y los reportes de los mayoristas desde su panel (🏪), incluidos los pedidos de restablecer el límite de códigos. «En revisión», «Tiene suscripción» y «Listo» le avisan al cliente o al mayorista en su campanita 🔔; «Reemplazar cuenta» además te da el mensaje con sus datos nuevos para WhatsApp.</p>
         <div class="config-subnav">
           <button class="config-subnav-item active" data-soportes-filter="open" type="button">Pendientes <span id="soportes-open-count"></span></button>
@@ -1135,6 +1191,33 @@
         <div class="mp-kpis" id="soportes-kpis" aria-label="Resumen de soportes"></div>
         <div id="soportes-list" class="soportes-list"></div>
         <p id="soportes-empty" class="feed-empty" hidden>No hay reportes pendientes 🎉</p>
+        </div>
+
+        <!-- Chats con IA de liordark.com: ver js/soporte-ia-admin.js -->
+        <div id="soportes-chats" hidden>
+          <p class="panel-hint">Chats del soporte con IA de liordark.com. «Esperando persona» = el cliente (o la IA) pidió que alguien le responda: ábrelo y escribe abajo; el cliente te ve en vivo. Las imágenes se borran a los 30 días; el texto se queda.</p>
+          <div class="config-subnav">
+            <button class="config-subnav-item active" data-chats-filter="active" type="button">Activos</button>
+            <button class="config-subnav-item" data-chats-filter="waiting" type="button">Esperando persona <span id="chats-waiting-count"></span></button>
+            <button class="config-subnav-item" data-chats-filter="closed" type="button">Cerrados</button>
+          </div>
+          <div class="sca-grid">
+            <div id="chats-list" class="sca-list"></div>
+            <div id="chat-detail" class="sca-detail" hidden>
+              <div class="sca-dhead">
+                <button class="btn-secondary btn-sm" id="chat-back" type="button">← Volver</button>
+                <div class="sca-dinfo" id="chat-info"></div>
+                <button class="btn-secondary btn-sm" id="chat-close" type="button">Cerrar chat</button>
+              </div>
+              <div class="sca-msgs" id="chat-msgs"></div>
+              <form class="sca-reply" id="chat-reply" autocomplete="off">
+                <textarea id="chat-text" rows="2" maxlength="1500" placeholder="Escribe tu respuesta al cliente…"></textarea>
+                <button class="btn-primary" type="submit" id="chat-send">Enviar</button>
+              </form>
+              <p class="text-muted" id="chat-note"></p>
+            </div>
+          </div>
+        </div>
       </section>
 
 
@@ -2144,6 +2227,7 @@
   <script src="js/rest.js"></script>
   <script src="js/marketing.js"></script>
   <script src="js/manguito-admin.js"></script>
+  <script src="js/soporte-ia-admin.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

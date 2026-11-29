@@ -34,6 +34,8 @@ import customerAuthRoutes from "./routes/customer-auth.routes";
 import { startManguitoMaintenance } from "./services/manguito.service";
 import marketingRoutes from "./routes/marketing.routes";
 import manguitoAdminRoutes from "./routes/manguito-admin.routes";
+import { supportAiAdminRoutes } from "./routes/support-ai.routes";
+import { startSupportAiMaintenance } from "./services/support-ai.service";
 import storeRoutes, { generateExpiryNotificationsForAllCustomers } from "./routes/store.routes";
 import customersRoutes from "./routes/customers.routes";
 import wholesalerAuthRoutes from "./routes/wholesaler-auth.routes";
@@ -133,6 +135,7 @@ apiRouter.use("/mail", requireAuth, mailConnectionsRoutes);
 apiRouter.use("/backup", requireAuth, backupRoutes);
 apiRouter.use("/marketing", requireAuth, marketingRoutes);
 apiRouter.use("/manguito-admin", requireAuth, manguitoAdminRoutes);
+apiRouter.use("/support-ai", requireAuth, supportAiAdminRoutes);
 apiRouter.get("/store/aviso", storeAvisoHandler);
 apiRouter.get("/wholesaler/aviso", requireWholesalerSession, wholesaleAvisoHandler);
 apiRouter.get("/aviso-img/:file", avisoImageHandler);
@@ -458,6 +461,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   scheduleBackupDaily();
   ensureWelcomeColumn(); // correo de bienvenida: quién ya la recibió
   runOneTimeRepairs(); // arreglos puntuales de datos (una sola vez)
+  startSupportAiMaintenance(); // Soporte IA: imágenes a los 30 días, chats olvidados
   startManguitoMaintenance(); // Manguito Pro: compactar, límite de conversaciones e imágenes viejas
   // Imágenes de productos que sigan en Cloudinary → al servidor (en segundo plano).
   // (Cloudinary retirado: productos, combos, QR de pago y avisos.)

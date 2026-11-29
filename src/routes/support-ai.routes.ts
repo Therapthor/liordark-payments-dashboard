@@ -1,0 +1,241 @@
+import fs from "fs";
+import { Router } from "express";
+import multer from "multer";
+import { verifyCustomerSessionToken, CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
+import { findCustomerById, isCustomerSuspended, type Customer } from "../db/customer.repository";
+import { isPhoneBlocked } from "../db/security.repository";
+import { clientIp } from "../services/security.service";
+import { loginRateLimit } from "../utils/rate-limit.util";
+import * as repo from "../db/support-ai.repository";
+import {
+  LIMITS, GREETINGS, TOPICS, hashIp, aiAvailable, guardMessage, handleCustomerMessage, handoffChat, closeChat,
+  customerView, saveChatImage, uploadPath, adminConfigView, saveSupportConfig, addSupportCredential,
+  editSupportCredential, deleteSupportCredential, testSupportConnection, adminListView, adminChatView, adminReply,
+  adminClose, isBusy,
+} from "../services/support-ai.service";
+import { emitDashboardEvent } from "../utils/live-events.util";
+
+// ─────────────────────────────────────────────────────────────
+// SOPORTE CON IA
+//  · Tienda (sin exigir sesión): /api/store/support-ai/…   (supportAiPublicRoutes)
+//  · Panel (requireAuth):        /api/support-ai/…         (supportAiAdminRoutes)
+// Ver services/support-ai.service.ts.
+// ─────────────────────────────────────────────────────────────
+
+const MB = 1024 * 1024;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: Math.floor(0.8 * MB), files: 1, fields: 4 } });
+
+function sessionCustomer(req: any): Customer | null {
+  const id = verifyCustomerSessionToken(req.cookies?.[CUSTOMER_SESSION_COOKIE]);
+  const c = id ? findCustomerById(id) : null;
+  if (!c || isCustomerSuspended(c) || isPhoneBlocked(c.phone)) return null;
+  return c;
+}
+
+/** Chat del que habla la petición: su token, y si tiene dueño, la sesión de ese dueño. */
+function chatOf(req: any, res: any): repo.SupportChat | null {
+  const chat = repo.getChatByToken(String(req.params.token || ""));
+  if (!chat) { res.status(404).json({ message: "Ese chat ya no existe." }); return null; }
+  if (chat.customerId) {
+    const c = sessionCustomer(req);
+    if (!c || c.id !== chat.customerId) { res.status(401).json({ message: "Inicia sesión otra vez para seguir este chat.", login: true }); return null; }
+  }
+  return chat;
+}
+
+/** Chat sin sesión que el navegador dice tener (por su código): solo si de verdad es de ese tipo. */
+function ownAnonChat(token: string, allowClosed: boolean): repo.SupportChat | null {
+  const ch = token ? repo.getChatByToken(token) : null;
+  return ch && !ch.customerId && (allowClosed || ch.status !== "closed") ? ch : null;
+}
+
+const who = (req: any, c: Customer | null) => ({ customerId: c?.id ?? null, ipHash: hashIp(clientIp(req)) });
+const cooldownText = (ms: number) => `Cerramos tu último chat por mal uso. Podrás abrir otro en ${Math.max(1, Math.ceil(ms / 60000))} min. 🙏`;
+
+export const supportAiPublicRoutes = Router();
+
+// Estado general + chat abierto (si hay).
+supportAiPublicRoutes.get("/status", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const c = sessionCustomer(req);
+  const w = who(req, c);
+  // Con sesión: su chat abierto. Sin sesión: SOLO el chat cuyo código guarda ese navegador
+  // (varias personas comparten la misma conexión; nunca se busca por IP).
+  const open = c ? repo.openChatFor(w) : ownAnonChat(String(req.query.chat || ""), true);
+  const cd = repo.cooldownLeftMs(w, LIMITS.cooldownMs);
+  res.json({
+    loggedIn: !!c, humanOnly: !aiAvailable().ok, cooldownMs: cd,
+    chat: open ? { token: open.token, ...customerView(open) } : null,
+  });
+});
+
+supportAiPublicRoutes.post("/start", loginRateLimit("sai-start", 40, 3600e3), (req, res) => {
+  const c = sessionCustomer(req);
+  const w = who(req, c);
+  const open = c ? repo.openChatFor(w) : ownAnonChat(String(req.body?.chat || ""), false);
+  if (open) { res.json({ token: open.token, ...customerView(open) }); return; }
+  const cd = repo.cooldownLeftMs(w, LIMITS.cooldownMs);
+  if (cd > 0) { res.status(429).json({ message: cooldownText(cd), cooldownMs: cd }); return; }
+  if (repo.countChatsSince(w, 24) >= LIMITS.chatsPerDay || repo.countChatsByIp(w.ipHash, 24) >= LIMITS.chatsPerIpDay) {
+    res.status(429).json({ message: "Hoy ya abriste varios chats. Vuelve a intentar mañana o escríbenos desde «Soporte» en la tienda. 🙏" });
+    return;
+  }
+  const topicRaw = String(req.body?.topic ?? "general");
+  const topic = TOPICS.includes(topicRaw) ? topicRaw : "general";
+  const chat = repo.createChat(c?.id ?? null, w.ipHash, topic);
+  repo.addMessage({ chatId: chat.id, role: "assistant", text: GREETINGS[topic] ?? GREETINGS.general!, meta: { greeting: true } });
+  res.status(201).json({ token: chat.token, ...customerView(chat) });
+});
+
+// Mensajes nuevos (la persona del panel responde por aquí; se consulta cada ~3 s).
+supportAiPublicRoutes.get("/chats/:token", (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  repo.touchPoll(chat.id);
+  res.setHeader("Cache-Control", "no-store");
+  res.json(customerView(chat, Math.max(0, Math.floor(Number(req.query.after) || 0))));
+});
+
+supportAiPublicRoutes.post("/chats/:token/upload", loginRateLimit("sai-up", 80, 3600e3), (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  if (chat.status === "closed") { res.status(409).json({ message: "Este chat ya está cerrado." }); return; }
+  upload.single("image")(req, res, (err: unknown) => {
+    if (err) { res.status(413).json({ message: "La imagen pesa demasiado." }); return; }
+    const file = (req as any).file as { buffer: Buffer } | undefined;
+    if (!file) { res.status(400).json({ message: "Falta la imagen." }); return; }
+    const fresh = repo.getChat(chat.id)!;
+    const pending = (repo.listUnusedUploads(fresh.id));
+    if (fresh.imageCount + pending >= LIMITS.maxImages) { res.status(400).json({ message: `Máximo ${LIMITS.maxImages} imágenes por chat.` }); return; }
+    const r = saveChatImage(fresh, file.buffer);
+    if ("error" in r) { res.status(400).json({ message: r.error }); return; }
+    res.status(201).json({ id: r.id, url: `/api/store/support-ai/chats/${chat.token}/image/${r.id}` });
+  });
+});
+
+supportAiPublicRoutes.get("/chats/:token/image/:id", (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  const id = String(req.params.id);
+  const up = /^[a-f0-9]{24}$/.test(id) ? repo.getUpload(id) : null;
+  if (!up || up.chatId !== chat.id || up.deleted) { res.status(404).end(); return; }
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.sendFile(uploadPath(id, up.mediaType), (e: any) => { if (e && !res.headersSent) res.status(404).end(); });
+});
+
+// Mensaje del cliente → respuesta en streaming (una línea JSON por evento).
+supportAiPublicRoutes.post("/chats/:token/message", async (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  const text = typeof req.body?.text === "string" ? req.body.text : "";
+  const rawImages: unknown[] = Array.isArray(req.body?.images) ? req.body.images.slice(0, LIMITS.maxImages + 1) : [];
+  const images = [...new Set(rawImages.map(String))];
+  for (const id of images) {
+    const up = /^[a-f0-9]{24}$/.test(id) ? repo.getUpload(id) : null;
+    if (!up || up.chatId !== chat.id || up.deleted) { res.status(400).json({ message: "Una imagen ya no está disponible. Vuelve a adjuntarla." }); return; }
+  }
+  const g = guardMessage(chat, text, images);
+  if (!g.ok) { res.status(g.status).json({ message: g.message, closed: !!g.closed }); return; }
+
+  res.status(200);
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+  const emit = (e: Record<string, unknown>) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + "\n"); };
+  try {
+    await handleCustomerMessage(chat, text, images, emit);
+  } catch (err) {
+    console.error("⚠️ Soporte IA (mensaje):", (err as any)?.message);
+    emit({ type: "error", message: "No se pudo enviar. Intenta de nuevo." });
+  }
+  emit({ type: "done" });
+  if (!res.writableEnded) res.end();
+});
+
+// «Hablar con una persona».
+supportAiPublicRoutes.post("/chats/:token/handoff", (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  if (chat.status === "closed") { res.status(409).json({ message: "Este chat ya está cerrado." }); return; }
+  if (isBusy(chat.id)) { res.status(429).json({ message: "Espera un momento…" }); return; }
+  if (chat.status === "active") {
+    repo.addMessage({ chatId: chat.id, role: "action", text: "El cliente pidió hablar con una persona", meta: { tool: "handoff_button" } });
+    handoffChat(chat, "El cliente pidió hablar con una persona");
+  }
+  res.json(customerView(repo.getChat(chat.id)!, Math.max(0, Math.floor(Number(req.body?.after) || 0))));
+});
+
+supportAiPublicRoutes.post("/chats/:token/close", (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  if (isBusy(chat.id)) { res.status(429).json({ message: "Espera un momento…" }); return; }
+  closeChat(chat, { reason: "El cliente terminó el chat", by: "customer", abuse: false, say: "Chat terminado. ¡Gracias por escribirnos! 🙌" });
+  res.json(customerView(repo.getChat(chat.id)!, Math.max(0, Math.floor(Number(req.body?.after) || 0))));
+});
+
+// ── Panel ──
+
+export const supportAiAdminRoutes = Router();
+const cfgView = () => adminConfigView();
+
+supportAiAdminRoutes.get("/config", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(cfgView()); });
+supportAiAdminRoutes.post("/config", (req, res) => {
+  const err = saveSupportConfig(req.body);
+  if (err) { res.status(400).json({ message: err }); return; }
+  res.json(cfgView());
+});
+supportAiAdminRoutes.post("/keys", (req, res) => {
+  const err = addSupportCredential(req.body);
+  if (err) { res.status(400).json({ message: err }); return; }
+  res.status(201).json(cfgView());
+});
+supportAiAdminRoutes.patch("/keys/:id", (req, res) => {
+  const err = editSupportCredential(String(req.params.id), req.body);
+  if (err) { res.status(400).json({ message: err }); return; }
+  res.json(cfgView());
+});
+supportAiAdminRoutes.delete("/keys/:id", (req, res) => {
+  if (!deleteSupportCredential(String(req.params.id))) { res.status(404).json({ message: "Esa clave ya no existe." }); return; }
+  res.json(cfgView());
+});
+supportAiAdminRoutes.post("/keys/:id/test", async (req, res) => { const r = await testSupportConnection(String(req.params.id)); res.json({ ...r, view: cfgView() }); });
+supportAiAdminRoutes.post("/test", async (_req, res) => { const r = await testSupportConnection(); res.json({ ...r, view: cfgView() }); });
+
+supportAiAdminRoutes.get("/chats", (req, res) => {
+  const f = String(req.query.filter || "active");
+  const filter = (["active", "waiting", "closed", "all"] as const).find(x => x === f) || "active";
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ chats: adminListView(filter), counts: repo.chatCounts() });
+});
+supportAiAdminRoutes.get("/chats/:id", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  if (chat.adminUnread) repo.updateChat(chat.id, { adminUnread: 0 });
+  res.setHeader("Cache-Control", "no-store");
+  res.json(adminChatView(chat));
+});
+supportAiAdminRoutes.get("/chats/:id/image/:img", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  const id = String(req.params.img);
+  const up = chat && /^[a-f0-9]{24}$/.test(id) ? repo.getUpload(id) : null;
+  if (!chat || !up || up.chatId !== chat.id || up.deleted) { res.status(404).end(); return; }
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.sendFile(uploadPath(id, up.mediaType), (e: any) => { if (e && !res.headersSent) res.status(404).end(); });
+});
+supportAiAdminRoutes.post("/chats/:id/reply", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  const err = adminReply(chat, String(req.body?.text ?? ""));
+  if (err) { res.status(400).json({ message: err }); return; }
+  res.json(adminChatView(repo.getChat(chat.id)!));
+});
+supportAiAdminRoutes.post("/chats/:id/close", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  adminClose(chat);
+  emitDashboardEvent({ type: "support_chat", id: chat.id, kind: "closed" });
+  res.json(adminChatView(repo.getChat(chat.id)!));
+});
+void fs;

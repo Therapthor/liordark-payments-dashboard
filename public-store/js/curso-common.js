@@ -2,7 +2,6 @@
 window.Curso = (() => {
   "use strict";
 
-  const SUPPORT_PHONE = "51963081436";
 
   async function api(path, options = {}) {
     const res = await fetch(path, {
@@ -136,9 +135,8 @@ window.Curso = (() => {
     </form>`;
   }
 
-  function supportLink(text) {
-    return "https://wa.me/" + SUPPORT_PHONE + "?text=" + encodeURIComponent(text);
-  }
+  // Soporte: ya no es WhatsApp, abre el chat de Soporte (js/soporte-chat.js, atributo data-support).
+  function supportLink() { return "#soporte"; }
 
-  return { api, esc, mango, maskPhone, prettyPhone, stepmap, toast, copy, fmtTime, bindLogin, loginFormHtml, supportLink, SUPPORT_PHONE };
+  return { api, esc, mango, maskPhone, prettyPhone, stepmap, toast, copy, fmtTime, bindLogin, loginFormHtml, supportLink };
 })();
