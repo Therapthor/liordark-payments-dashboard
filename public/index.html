@@ -797,8 +797,60 @@
           <button class="config-subnav-item" data-config-section="marketing">📈 Publicidad</button>
           <button class="config-subnav-item" data-config-section="manguito">🥭 Manguito Pro</button>
           <button class="config-subnav-item" data-config-section="soporte-ia">🎧 Soporte IA</button>
+          <button class="config-subnav-item" data-config-section="telegram">📲 Telegram</button>
           <button class="config-subnav-item" data-config-section="security">🔒 Seguridad</button>
           <button class="config-subnav-item" data-config-section="backup">💾 Copias</button>
+        </div>
+
+        <!-- TELEGRAM — Liordark Ops: avisos con botones en Telegram. Ver js/telegram-admin.js y routes/telegram.routes.ts -->
+        <div id="config-section-telegram" class="config-section" hidden>
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>📲 Liordark Ops en Telegram</h2></div>
+            <p class="panel-hint">Recibe en Telegram los reportes, desbloqueos, chats de soporte e incidencias, y resuélvelos con botones sin entrar al panel. Funciona en un chat contigo o en un grupo donde agregues el bot; solo obedecen las personas que vincules aquí.</p>
+            <div id="tg-status"></div>
+          </div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>1. Crea tu bot</h2></div>
+            <p class="bk-text">En Telegram abre <b>@BotFather</b>, escribe <code>/newbot</code>, elige un nombre y copia la clave que te da. Pégala aquí. La clave nunca vuelve a mostrarse: solo sus últimos 4 caracteres.</p>
+            <div class="sec-pw-row">
+              <input type="password" id="tg-token" placeholder="Clave del bot (123456:ABC…)" spellcheck="false" autocomplete="new-password">
+              <button class="btn-primary btn-sm" id="tg-token-save" type="button">Guardar clave</button>
+              <button class="btn-secondary btn-sm" id="tg-token-del" type="button" hidden>Quitar bot</button>
+            </div>
+            <p class="form-error" id="tg-token-msg" hidden></p>
+          </div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>2. Vincula tu chat</h2></div>
+            <p class="bk-text">Toca «Generar código». Luego, en Telegram, escribe al bot <code>/vincular 123456</code> (con tu código). Puede ser en privado o en tu grupo, después de agregar el bot al grupo. El código vale 10 minutos. Con otro código puedes autorizar a otra persona.</p>
+            <div class="sec-pw-row">
+              <button class="btn-primary btn-sm" id="tg-code" type="button" disabled>Generar código</button>
+              <span class="tg-code" id="tg-code-show" hidden></span>
+            </div>
+            <div id="tg-users"></div>
+          </div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>3. Prueba</h2></div>
+            <div class="sec-pw-row">
+              <button class="btn-primary btn-sm" id="tg-test" type="button" disabled>Enviar prueba</button>
+              <button class="btn-secondary btn-sm" id="tg-unlink" type="button" disabled>Desvincular</button>
+            </div>
+            <p class="form-error" id="tg-test-msg" hidden></p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h2>Qué avisos quiero</h2></div>
+            <div class="tg-switches">
+              <label class="mgp-check"><input type="checkbox" data-tg-notify="reports"> 🆘 Reportes de clientes y mayoristas</label>
+              <label class="mgp-check"><input type="checkbox" data-tg-notify="system"> 🚨 Incidencias del sistema (correos, SMS, VPS)</label>
+              <label class="mgp-check"><input type="checkbox" data-tg-notify="unlocks"> 🔓 Pedidos de desbloqueo</label>
+              <label class="mgp-check"><input type="checkbox" data-tg-notify="chats"> 💬 Chats de Soporte que esperan a una persona</label>
+              <label class="mgp-check"><input type="checkbox" data-tg-notify="daily"> ☀️ Resumen diario a las 8:00 a. m.</label>
+            </div>
+            <p class="bk-text">Comandos en Telegram: <code>/pendientes</code>, <code>/cliente 9XXXXXXXX</code>, <code>/ayuda</code>.</p>
+          </div>
         </div>
 
         <!-- COPIAS DE SEGURIDAD — ver public/js/backup.js y services/backup.service.ts -->
@@ -2304,6 +2356,7 @@
   <script src="js/marketing.js"></script>
   <script src="js/manguito-admin.js"></script>
   <script src="js/soporte-ia-admin.js"></script>
+  <script src="js/telegram-admin.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

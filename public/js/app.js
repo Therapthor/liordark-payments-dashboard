@@ -394,7 +394,7 @@
   // "Configuración" tiene su propio sub-menú (Catálogo / Métodos de pago /
   // Proveedores) — se maneja aparte del menú principal de arriba.
   const ADMIN_CONFIG_SECTION_KEY = "ldp_admin_config_section";
-  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "mail", "backup", "soporte-ia"];
+  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "mail", "backup", "soporte-ia", "telegram"];
 
   function switchConfigSection(section) {
     try { localStorage.setItem(ADMIN_CONFIG_SECTION_KEY, section); } catch { /* localStorage bloqueado */ }
@@ -410,6 +410,7 @@
     document.getElementById("config-section-marketing").hidden       = section !== "marketing";
     document.getElementById("config-section-manguito").hidden        = section !== "manguito";
     document.getElementById("config-section-soporte-ia").hidden      = section !== "soporte-ia";
+    document.getElementById("config-section-telegram").hidden        = section !== "telegram";
     document.querySelectorAll(".config-subnav-item[data-config-section]").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.configSection === section);
     });
@@ -425,6 +426,7 @@
     if (section === "marketing" && window.LiordarkMarketing) window.LiordarkMarketing.load();
     if (section === "manguito" && window.LiordarkManguito) window.LiordarkManguito.load();
     if (section === "soporte-ia" && window.LiordarkSoporteIA) window.LiordarkSoporteIA.loadConfig();
+    if (section === "telegram" && window.LiordarkTelegram) window.LiordarkTelegram.load();
   }
 
   function initConfigSubnav() {

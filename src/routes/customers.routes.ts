@@ -26,8 +26,8 @@ import { blockPhone, unblockPhone, unblockIp, listBlockedPhones, isPhoneBlocked 
 import crypto from "crypto";
 import { revokeCustomerSessions, listSecurityEvents, listBlockedIps, setIpLoginFailures, customerIpLocks, listIpFailureLocks } from "../db/security.repository";
 import { banForFraud } from "../services/security.service";
-import { unlockCustomerLogin, unlockWholesalerLogin, unlockAllTemporaryBlocks } from "../services/login-unlock.service";
-import { listUnlockRequests, getUnlockRequest, decideUnlockRequest } from "../db/login-unlock-requests.repository";
+import { unlockCustomerLogin, unlockWholesalerLogin, unlockAllTemporaryBlocks, approveUnlockRequest, rejectUnlockRequest } from "../services/login-unlock.service";
+import { listUnlockRequests } from "../db/login-unlock-requests.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { findWholesalerById, listLockedWholesalers } from "../db/wholesaler.repository";
 
@@ -77,20 +77,14 @@ router.get("/unlock-requests", (req, res) => {
 });
 
 router.post("/unlock-requests/:id/approve", (req, res) => {
-  const r = getUnlockRequest(Number(req.params.id));
-  if (!r) return res.status(404).json({ message: "Pedido no encontrado." });
-  if (!decideUnlockRequest(r.id, "approved")) return res.status(409).json({ message: "Este pedido ya fue atendido." });
-  unlockCustomerLogin(r.phone); // limpia bloqueos y da el pase de 24 h
-  if (findCustomerByPhone(r.phone)) {
-    createCustomerNotification(r.phone, "support_update", "soporte", "", "Tu acceso fue desbloqueado. Ya puedes intentar de nuevo.");
-  }
+  const r = approveUnlockRequest(Number(req.params.id));
+  if (!r.ok) return res.status(r.status).json({ message: r.message });
   res.json({ ok: true });
 });
 
 router.post("/unlock-requests/:id/reject", (req, res) => {
-  const r = getUnlockRequest(Number(req.params.id));
-  if (!r) return res.status(404).json({ message: "Pedido no encontrado." });
-  if (!decideUnlockRequest(r.id, "rejected")) return res.status(409).json({ message: "Este pedido ya fue atendido." });
+  const r = rejectUnlockRequest(Number(req.params.id));
+  if (!r.ok) return res.status(r.status).json({ message: r.message });
   res.json({ ok: true });
 });
 

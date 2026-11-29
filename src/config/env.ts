@@ -65,6 +65,8 @@ export const env = {
   // Renovaciones > SMS. Sin esto configurado, ese botón queda inactivo
   // (no rompe nada, solo no se puede mandar SMS).
   SMS_API_KEY: getEnv("SMS_API_KEY", false),
+  // Telegram Bot API (Liordark Ops). Solo se cambia en pruebas con un servidor simulado.
+  TELEGRAM_API_BASE: (getEnv("TELEGRAM_API_BASE", false) || "https://api.telegram.org").replace(/\/+$/, ""),
   SMS_SENDER:  getEnv("SMS_SENDER", false) || "LIORDARK",
 
   // Recordatorio de vencimiento por correo (Resend) — panel > job diario.

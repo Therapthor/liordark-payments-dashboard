@@ -38,6 +38,8 @@ import { startManguitoMaintenance } from "./services/manguito.service";
 import marketingRoutes from "./routes/marketing.routes";
 import manguitoAdminRoutes from "./routes/manguito-admin.routes";
 import { supportAiAdminRoutes } from "./routes/support-ai.routes";
+import telegramRoutes from "./routes/telegram.routes";
+import { startTelegramOps } from "./services/telegram-ops.service";
 import { startSupportAiMaintenance } from "./services/support-ai.service";
 import storeRoutes, { generateExpiryNotificationsForAllCustomers } from "./routes/store.routes";
 import customersRoutes from "./routes/customers.routes";
@@ -143,6 +145,7 @@ apiRouter.use("/backup", requireAuth, backupRoutes);
 apiRouter.use("/marketing", requireAuth, marketingRoutes);
 apiRouter.use("/manguito-admin", requireAuth, manguitoAdminRoutes);
 apiRouter.use("/support-ai", requireAuth, supportAiAdminRoutes);
+apiRouter.use("/telegram", requireAuth, telegramRoutes);
 apiRouter.get("/store/aviso", storeAvisoHandler);
 apiRouter.get("/wholesaler/aviso", requireWholesalerSession, wholesaleAvisoHandler);
 apiRouter.get("/aviso-img/:file", avisoImageHandler);
@@ -466,6 +469,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   scheduleEmailRemindersDaily();
   scheduleRenewalCutoverDaily();
   scheduleBackupDaily();
+  startTelegramOps();
   ensureWelcomeColumn(); // correo de bienvenida: quién ya la recibió
   try { resumeMasivoOnBoot(); } catch (err: any) { console.error("⚠️ primer masivo:", err?.message); } // sigue el envío si se reinició a medias
   try { startSystemChecks(); } catch (err: any) { console.error("⚠️ chequeos del sistema:", err?.message); } // VPS por pagar y saldo de SMS → Soportes

@@ -2614,3 +2614,9 @@ button.mp-kpi:active { transform: scale(0.98); }
   .sp-account { grid-template-columns: 1fr; }
   .sp-card { padding: 13px 14px; border-radius: 20px; }
 }
+
+/* ── Configuración › 📲 Telegram (Liordark Ops) ── */
+.tg-code { font: 700 20px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px 14px; border-radius: 12px; background: var(--mp-soft, #f6eedd); letter-spacing: .5px; user-select: all; }
+.tg-switches { display: grid; gap: 8px; margin: 4px 0 12px; }
+#config-section-telegram .sec-pw-row input[type="password"] { flex: 1 1 220px; min-width: 0; }
+#config-section-telegram .mgp-check input { width: 18px; height: 18px; flex: none; }
