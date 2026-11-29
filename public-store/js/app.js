@@ -231,7 +231,7 @@
   }
 
   function hideAllAuthCards() {
-    ["start-card", "code-card", "login-card", "forgot-card"].forEach(id => {
+    ["start-card", "code-card", "login-card", "forgot-card", "pin-code-card", "pin-new-card", "unlock-card"].forEach(id => {
       document.getElementById(id).hidden = true;
     });
   }
@@ -359,6 +359,7 @@
     document.getElementById("tab-register").addEventListener("click", () => setAuthTab("register"));
     document.getElementById("show-legacy-btn").addEventListener("click", () => {
       setFormError("login-error", "");
+      showUnlockButtons(false);
       showAuthCard("login-card");
       setTimeout(() => document.getElementById("login-phone").focus(), 50);
     });
@@ -366,14 +367,23 @@
     document.getElementById("code-back").addEventListener("click", () => { showAuthCard("start-card"); setAuthTab(codeFlow && codeFlow.kind === "register" ? "register" : "login"); });
     const openForgot = () => {
       setFormError("forgot-error", "");
-      document.getElementById("forgot-ok").hidden = true;
-      document.getElementById("forgot-submit").hidden = false;
+      showUnlockButtons(false);
       document.getElementById("forgot-login").value = document.getElementById("login-phone").value.trim();
       showAuthCard("forgot-card");
       setTimeout(() => document.getElementById("forgot-login").focus(), 50);
     };
     document.getElementById("show-forgot-btn-2").addEventListener("click", openForgot);
     document.getElementById("back-to-start-from-forgot").addEventListener("click", () => showAuthCard("login-card"));
+    document.getElementById("pin-code-back").addEventListener("click", () => { showAuthCard("forgot-card"); setTimeout(() => document.getElementById("forgot-login").focus(), 50); });
+    document.querySelectorAll("[data-unlock]").forEach(btn => btn.addEventListener("click", () => {
+      setFormError("unlock-error", "");
+      document.getElementById("unlock-ok").hidden = true;
+      document.getElementById("unlock-submit").hidden = false;
+      document.getElementById("unlock-phone").value = unlockPhone || "";
+      showAuthCard("unlock-card");
+      setTimeout(() => document.getElementById("unlock-note").focus(), 50);
+    }));
+    document.getElementById("unlock-back").addEventListener("click", () => showAuthCard("login-card"));
     document.getElementById("nav-login-btn").addEventListener("click", () => { pendingAfterAuth = null; openAuthModal(); });
     // Cerrar sin registrarse cancela la compra pendiente.
     document.getElementById("auth-modal-close").addEventListener("click", () => { pendingAfterAuth = null; closeAuthModal(); });
@@ -387,6 +397,13 @@
     if (!message) { el.hidden = true; el.textContent = ""; return; }
     el.textContent = message;
     el.hidden = false;
+  }
+
+  // Estado del «¿Olvidaste tu PIN?» por SMS y del pedido de desbloqueo.
+  let pinSms = { phone: "", token: "" };
+  let unlockPhone = "";
+  function showUnlockButtons(show) {
+    document.querySelectorAll("[data-unlock]").forEach(b => { b.hidden = !show; });
   }
 
   function initAuthForms() {
@@ -520,26 +537,139 @@
         await onAuthenticated();
       } catch (err) {
         setFormError("login-error", err.message);
+        unlockPhone = phone;
+        showUnlockButtons(!!(err.data && err.data.locked));
         if (err.data && err.data.useEmail) { document.getElementById("login-password").value = ""; }
       }
     });
 
+    // ¿Olvidaste tu PIN? por SMS: celular → código → PIN nuevo
+    const pinCodeInput = document.getElementById("pin-code-input");
+
+    // Un bloqueo temporal (429 con locked) deja pedir que lo desbloqueen a mano.
+    function handleLocked(err, errId) {
+      if (err && err.data && err.data.locked) { unlockPhone = pinSms.phone || unlockPhone; showUnlockButtons(true); }
+    }
+
+    function showPinCodeCard(phone, resendIn) {
+      pinSms = { phone, token: "" };
+      unlockPhone = phone;
+      pinCodeInput.value = "";
+      setFormError("pin-code-error", "");
+      showUnlockButtons(false);
+      sentText("pin-code-text", "Si el número ", "***" + phone.slice(-3), " está registrado, te llegará un SMS con un código de 4 dígitos.");
+      showAuthCard("pin-code-card");
+      startCooldown(document.getElementById("pin-code-resend"), resendIn || 60, "Reenviar código", "pinsms");
+      setTimeout(() => pinCodeInput.focus(), 50);
+    }
+
     document.getElementById("forgot-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       setFormError("forgot-error", "");
-      const login = document.getElementById("forgot-login").value.trim();
+      const phone = document.getElementById("forgot-login").value.trim().replace(/[\s-]/g, "");
+      if (phone.replace(/\D/g, "").length < 9) { setFormError("forgot-error", "Escribe tu celular de 9 dígitos."); return; }
       const btn = document.getElementById("forgot-submit");
       btn.disabled = true;
+      pinSms = { phone, token: "" };
       try {
-        const r = await api("/auth/forgot", { method: "POST", body: { login } });
-        const ok = document.getElementById("forgot-ok");
-        ok.textContent = "✉️ " + (r.message || "Revisa tu correo.");
-        ok.hidden = false;
-        btn.hidden = true;
-        // Sin correo registrado no le llega nada: que pueda pedir ayuda en el chat de Soporte.
-        document.getElementById("forgot-wa-box").hidden = false;
+        const r = await api("/auth/pin-sms/send", { method: "POST", body: { phone } });
+        showPinCodeCard(phone, r.resendInSeconds);
       } catch (err) {
         setFormError("forgot-error", err.message);
+        unlockPhone = phone;
+        handleLocked(err, "forgot-error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    pinCodeInput.addEventListener("input", () => {
+      if (onlyDigits4(pinCodeInput).length === 4) document.getElementById("pin-code-form").requestSubmit();
+    });
+    document.getElementById("pin-code-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("pin-code-error", "");
+      const code = onlyDigits4(pinCodeInput);
+      if (code.length !== 4) { setFormError("pin-code-error", "Escribe los 4 dígitos del código."); return; }
+      const btn = document.getElementById("pin-code-submit");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/pin-sms/verify", { method: "POST", body: { phone: pinSms.phone, code } });
+        pinSms.token = r.resetToken;
+        ["pin-new", "pin-new2", "pin-new-email"].forEach(id => { document.getElementById(id).value = ""; });
+        setFormError("pin-new-error", "");
+        showAuthCard("pin-new-card");
+        setTimeout(() => document.getElementById("pin-new").focus(), 50);
+      } catch (err) {
+        setFormError("pin-code-error", err.message);
+        pinCodeInput.value = "";
+        handleLocked(err, "pin-code-error");
+        pinCodeInput.focus();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("pin-code-resend").addEventListener("click", async () => {
+      if (!pinSms.phone) return;
+      setFormError("pin-code-error", "");
+      const btn = document.getElementById("pin-code-resend");
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/pin-sms/send", { method: "POST", body: { phone: pinSms.phone } });
+        startCooldown(btn, r.resendInSeconds || 60, "Reenviar código", "pinsms");
+        const ok = document.getElementById("pin-code-error");
+        ok.textContent = "💬 Te enviamos un código nuevo.";
+        ok.hidden = false;
+      } catch (err) {
+        setFormError("pin-code-error", err.message);
+        handleLocked(err, "pin-code-error");
+        startCooldown(btn, cooldownFrom(err), "Reenviar código", "pinsms");
+      }
+    });
+
+    document.getElementById("pin-new-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("pin-new-error", "");
+      const pin = document.getElementById("pin-new").value;
+      const pin2 = document.getElementById("pin-new2").value;
+      const email = document.getElementById("pin-new-email").value.trim();
+      if (!/^\d{4}$/.test(pin)) { setFormError("pin-new-error", "El PIN debe ser de 4 números."); return; }
+      if (pin !== pin2) { setFormError("pin-new-error", "Los dos PIN no son iguales."); return; }
+      if (email && !isValidEmail(email)) { setFormError("pin-new-error", "Escribe un correo válido o déjalo en blanco."); return; }
+      const btn = document.getElementById("pin-new-submit");
+      btn.disabled = true;
+      try {
+        await api("/auth/pin-sms/reset", { method: "POST", body: { resetToken: pinSms.token, pin, email } });
+        try { localStorage.setItem("ldp_has_account", "1"); } catch { /* sin storage */ }
+        pinSms = { phone: "", token: "" };
+        ["pin-new", "pin-new2"].forEach(id => { document.getElementById(id).value = ""; });
+        await onAuthenticated();
+      } catch (err) {
+        setFormError("pin-new-error", err.message);
+        if (err.data && err.data.expired) { showAuthCard("forgot-card"); setFormError("forgot-error", err.message); }
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Pedir desbloqueo
+    document.getElementById("unlock-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("unlock-error", "");
+      const phone = document.getElementById("unlock-phone").value.trim().replace(/[\s-]/g, "");
+      const note = document.getElementById("unlock-note").value.trim().slice(0, 200);
+      if (phone.replace(/\D/g, "").length < 9) { setFormError("unlock-error", "Escribe tu celular de 9 dígitos."); return; }
+      const btn = document.getElementById("unlock-submit");
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/unlock-request", { method: "POST", body: { phone, note } });
+        const ok = document.getElementById("unlock-ok");
+        ok.textContent = "✅ " + (r.message || "Listo. Revisaremos tu pedido y te avisaremos.");
+        ok.hidden = false;
+        btn.hidden = true;
+      } catch (err) {
+        setFormError("unlock-error", err.message);
       } finally {
         btn.disabled = false;
       }

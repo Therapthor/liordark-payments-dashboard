@@ -23,6 +23,8 @@ export type DashboardLiveEvent =
   // Cambió el stock vendible de alguna plataforma (ver stock-watch.service.ts).
   | { type: "stock_changed" }
   | { type: "review_pending" }
+  // Un cliente bloqueado pidió que lo desbloqueen (Soportes › pedidos de desbloqueo).
+  | { type: "unlock_request"; id: number }
   | { type: "wholesaler_membership"; wholesalerId: number }
   | { type: "wholesaler_registered"; phone: string; name: string }
   // Un cliente lleva varios minutos esperando su código sin que llegue.;
