@@ -3,6 +3,7 @@
 La memoria completa (dueño, publicación, verificación y reglas de seguridad) está en `CLAUDE.md` del repo `Therapthor/proyecto-cuentas-bot-backend`. Si no está en la sesión, agregarlo con `add_repo` y leerlo. Resumen obligatorio:
 
 - Responder en español, preciso y breve; el dueño no es técnico. Aprobación permanente para publicar.
+- **SIEMPRE en español** con el dueño (no entiende inglés): toda respuesta, resumen o aviso. Si un agente o herramienta responde en inglés, traducirlo antes de contarlo. Pedir a los agentes que informen en español.
 - Nunca en código, commits ni chat: claves, tokens, contraseñas, celulares o correos de clientes, buzones del dueño, enlaces de bandejas de proveedores, URLs de Apps Script, llaves privadas. Revisar `git diff --cached` antes de cada commit.
 - Pruebas solo con mocks; nunca proveedores reales.
 
