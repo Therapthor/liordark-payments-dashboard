@@ -15,13 +15,14 @@
     if (!sql) return "";
     try { return new Date(String(sql).replace(" ", "T") + "Z").toLocaleString("es-PE", { timeZone: "America/Lima", day: "2-digit", month: "2-digit", hour: "numeric", minute: "2-digit" }); } catch { return sql; }
   };
-  async function call(method, path, body) {
+  async function call(method, path, body, quiet) {
     const res = await fetch("/api/support-ai" + path, {
       method, credentials: "include",
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    // En consultas de fondo (contador) no se recarga la página: antes de iniciar sesión daría un bucle.
+    if (res.status === 401) { if (!quiet) location.reload(); throw new Error("No autenticado"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || "No se pudo completar.");
     return data;
@@ -144,7 +145,7 @@
     } catch (err) { $("chats-list").innerHTML = `<p class="feed-empty">${esc(err.message)}</p>`; }
   }
   async function refreshCounts() {
-    try { const d = await call("GET", "/chats?filter=waiting"); setWaiting(d.counts.waiting); } catch { /* sin red */ }
+    try { const d = await call("GET", "/chats?filter=waiting", undefined, true); setWaiting(d.counts.waiting); } catch { /* sin red */ }
   }
 
   function msgHtml(m) {
@@ -230,6 +231,12 @@
     $("chat-reply").addEventListener("submit", sendReply);
     $("chat-text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendReply(e); });
     $("chat-close").addEventListener("click", closeCurrent);
+  }
+  // Se llama desde boot() del panel, solo con la sesión iniciada.
+  let started = false;
+  function start() {
+    if (started || !$("soportes-chats")) return;
+    started = true;
     refreshCounts();
     setInterval(() => { if (!document.hidden) refreshCounts(); }, 60000);
   }
@@ -244,6 +251,6 @@
   }
   function onShow() { refreshCounts(); }
 
-  window.LiordarkSoporteIA = { loadConfig, onLive, onShow, setTab };
+  window.LiordarkSoporteIA = { loadConfig, onLive, onShow, setTab, start };
   document.addEventListener("DOMContentLoaded", () => { initConfig(); initChats(); });
 })();

@@ -1847,6 +1847,7 @@
     if (window.LiordarkSettings) window.LiordarkSettings.init();
     if (window.LiordarkWholesalers) window.LiordarkWholesalers.init();
     if (window.LiordarkSoportes) window.LiordarkSoportes.init();
+    if (window.LiordarkSoporteIA) window.LiordarkSoporteIA.start();
 
     const { payments, stats } = await api("/live/initial");
     cachedLivePayments = payments;
