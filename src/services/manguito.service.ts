@@ -65,7 +65,7 @@ const PRICES: Record<string, { in: number; out: number; cacheRead: number }> = {
   "claude-opus-4-8":   { in: 5,    out: 25,   cacheRead: 0.50 },
 };
 
-type Usage = { inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number };
+export type Usage = { inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number };
 
 export function costUsd(model: string, u: Usage): number {
   const p = PRICES[model] ?? PRICES["claude-opus-4-8"]!;
@@ -75,7 +75,7 @@ export function costUsd(model: string, u: Usage): number {
 // El SDK se carga recién cuando se usa Manguito Pro: si algún día fallara al
 // cargar, solo se cae Manguito Pro, nunca la tienda ni el panel.
 let sdkModule: typeof Anthropic | null = null;
-function sdk(): typeof Anthropic {
+export function sdk(): typeof Anthropic {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   if (!sdkModule) sdkModule = (require("@anthropic-ai/sdk") as { default: typeof Anthropic }).default;
   return sdkModule;
@@ -138,7 +138,7 @@ function saveCredentials(list: AiCredential[]): void {
   setAdminSetting(K.creds, JSON.stringify(list));
 }
 
-function newCredential(label: string, kind: "apiKey" | "authToken", secret: string, baseUrl: string): AiCredential {
+export function newCredential(label: string, kind: "apiKey" | "authToken", secret: string, baseUrl: string): AiCredential {
   return {
     id: crypto.randomBytes(4).toString("hex"), label: label.slice(0, 40) || "Clave", kind, secret, baseUrl,
     enabled: true, reader: false, failedAt: null, failKind: "", lastOkAt: null, addedAt: Date.now(),
@@ -153,7 +153,7 @@ function updateCredential(id: string, patch: Partial<AiCredential>): void {
   saveCredentials(list);
 }
 
-function isCoolingDown(c: AiCredential, now = Date.now()): boolean {
+export function isCoolingDown(c: AiCredential, now = Date.now()): boolean {
   return !!(c.failedAt && c.failKind && now - c.failedAt < COOLDOWN_MS[c.failKind]);
 }
 
@@ -222,7 +222,7 @@ function parsePhoneCaps(raw: string): Record<string, number> | string {
   return out;
 }
 
-function cleanBaseUrl(raw: unknown): { ok: true; value: string } | { ok: false; message: string } {
+export function cleanBaseUrl(raw: unknown): { ok: true; value: string } | { ok: false; message: string } {
   const v = String(raw ?? "").trim().replace(/\/+$/, "");
   if (!v) return { ok: true, value: "" };
   let u: URL;
@@ -309,7 +309,7 @@ export function saveAiConfig(body: any): string | null {
   return null;
 }
 
-function clientFor(c: AiCredential): Anthropic {
+export function clientFor(c: AiCredential): Anthropic {
   const Client = sdk();
   const base = c.baseUrl ? { baseURL: c.baseUrl } : {};
   return c.kind === "apiKey"
@@ -318,7 +318,7 @@ function clientFor(c: AiCredential): Anthropic {
 }
 
 /** ¿Este error es de la clave (saldo, permiso, límite)? → probar con la siguiente. */
-function credentialFailure(err: unknown): FailKind | null {
+export function credentialFailure(err: unknown): FailKind | null {
   let A: typeof Anthropic;
   try { A = sdk(); } catch { return null; }
   if (err instanceof A.AuthenticationError || err instanceof A.PermissionDeniedError) return "auth";
@@ -390,7 +390,7 @@ async function withCredential<T>(
   throw lastErr;
 }
 
-function usageOf(u: any): Usage {
+export function usageOf(u: any): Usage {
   return {
     inputTokens:  Number(u?.input_tokens) || 0,
     outputTokens: Number(u?.output_tokens) || 0,

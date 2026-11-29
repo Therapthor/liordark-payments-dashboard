@@ -15,6 +15,8 @@ export type DashboardLiveEvent =
   | { type: "customer_registered"; phone: string; isGuest: boolean }
   | { type: "order_needs_review"; orderName: string; platform: string }
   | { type: "support_report"; id: number; platform: string }
+  // Chat de soporte con IA: pide persona, llegó un mensaje o se cerró (ver support-ai.service.ts).
+  | { type: "support_chat"; id: number; kind: "waiting" | "message" | "closed" }
   // Bandeja de códigos: llegó un correo nuevo (ver codes-brain.service.ts).
   | { type: "code_inbox"; item: unknown }
   | { type: "code_request"; request: unknown }

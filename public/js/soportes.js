@@ -148,11 +148,15 @@
     $("soportes-empty").textContent = filter === "open" ? "No hay reportes pendientes 🎉" : "Todavía no hay reportes aquí.";
   }
 
+  let reportsCount = 0;
+  // La insignia de «Soportes» suma los reportes pendientes y los chats que esperan a una persona.
   function setBadge(count) {
+    if (typeof count === "number") reportsCount = count;
+    const total = reportsCount + (window.LiordarkChatsWaiting || 0);
     const badge = $("soportes-badge");
-    badge.textContent = String(count);
-    badge.hidden = !count;
-    $("soportes-open-count").textContent = count ? `(${count})` : "";
+    badge.textContent = String(total);
+    badge.hidden = !total;
+    $("soportes-open-count").textContent = reportsCount ? `(${reportsCount})` : "";
   }
 
   async function load() {
@@ -358,7 +362,7 @@
     setInterval(load, 60_000);
   }
 
-  window.LiordarkSoportes = { init, load };
+  window.LiordarkSoportes = { init, load, refreshBadge: () => setBadge() };
   // «Cambiar cuenta» desde Accesos usa esta misma ventana.
   window.LiordarkReplace = { open: openReplaceFor };
 })();

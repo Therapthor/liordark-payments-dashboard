@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/css/combo-banner-variants.css">
 <link rel="stylesheet" href="/css/avisos.css">
 <link rel="stylesheet" href="/css/resenas.css">
+<link rel="stylesheet" href="/css/soporte-chat.css">
 </head>
 <body>
 
@@ -41,6 +42,7 @@
           <label for="login-email">Tu correo</label>
           <input type="email" id="login-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email">
           <p class="quick-hint">Te enviamos un código de 4 dígitos a tu correo. ¿No recuerdas qué correo usaste? Crea una cuenta nueva con otro correo.</p>
+          <button type="button" class="btn-ghost btn-block" data-support="tienda">💬 ¿Problemas para entrar? Escríbenos en Soporte</button>
           <p class="form-error" id="login-email-error" hidden></p>
           <button type="submit" class="btn-primary btn-block" id="login-email-submit">Enviarme el código</button>
         </form>
@@ -110,6 +112,10 @@
           <p class="forgot-ok" id="forgot-ok" hidden></p>
           <button type="submit" class="btn-primary btn-block" id="forgot-submit">Enviarme el enlace</button>
         </form>
+        <div class="forgot-wa" id="forgot-wa-box" hidden>
+          <p class="muted small">¿Tu cuenta no tiene correo registrado? Abre el chat de Soporte y te ayudamos a entrar.</p>
+          <button class="btn-ghost btn-block" id="forgot-wa" type="button" data-support="tienda">💬 Abrir el chat de Soporte</button>
+        </div>
         <div class="divider"><span>o</span></div>
         <button class="btn-ghost btn-block" id="back-to-start-from-forgot" type="button">← Volver</button>
       </div>
@@ -309,9 +315,9 @@
         <div class="sp-card sp-web">
           <div>
             <b>¿Problema con la página web?</b>
-            <span>Pagos, ingresar a tu cuenta o algo que no carga: te atiende un asesor.</span>
+            <span>Pagos, ingresar a tu cuenta o algo que no carga: te atiende nuestro asistente y, si hace falta, una persona.</span>
           </div>
-          <a class="btn-secondary sp-wa" id="sp-wa" href="#" target="_blank" rel="noopener">💬 Hablar con un asesor por WhatsApp</a>
+          <button class="btn-secondary sp-wa" id="sp-wa" type="button" data-support="general">💬 Abrir el chat de Soporte</button>
         </div>
       </section>
 
@@ -404,8 +410,8 @@
             <span id="checkout-waiting-text">Esperando tu pago…</span>
           </div>
           <div class="checkout-support-row">
-            <a class="checkout-wrong-amount" id="checkout-wrong-amount-link" href="#" target="_blank" rel="noopener">¿Enviaste un monto erróneo? Contáctanos</a>
-            <a class="checkout-wa-btn" id="checkout-support-link" href="#" target="_blank" rel="noopener" title="Soporte por WhatsApp" aria-label="Soporte por WhatsApp">WhatsApp soporte</a>
+            <button class="checkout-wrong-amount" id="checkout-wrong-amount-link" type="button" data-support="monto">¿Enviaste un monto erróneo? Contáctanos</button>
+            <button class="checkout-wa-btn" id="checkout-support-link" type="button" data-support="pago" title="Chat de soporte" aria-label="Chat de soporte">💬 Soporte</button>
           </div>
         </div>
       </div>
@@ -491,7 +497,7 @@
   </div>
 
   <!-- ═══════════ MODAL: recordatorio de vencimiento por correo ═══════════ -->
-  <!-- Link de venta (liordark.com/v/…): pedido preparado por WhatsApp -->
+  <!-- Link de venta (liordark.com/v/…): pedido preparado por el equipo -->
   <div id="sale-modal" class="modal-backdrop" hidden>
     <div class="modal-card sale-card">
       <button class="modal-close" id="sale-close" type="button" aria-label="Cerrar">✕</button>
@@ -505,7 +511,7 @@
       <div class="sale-pin" id="sale-pin" hidden>
         <p>Ya tienes tu cuenta en liordark.com. Para volver a entrar usa tu celular y este PIN:</p>
         <div class="sale-pin-code" id="sale-pin-code"></div>
-        <p class="muted small">Guárdalo (toma captura). Puedes cambiarlo cuando quieras pidiéndolo por WhatsApp.</p>
+        <p class="muted small">Guárdalo (toma captura). Puedes cambiarlo cuando quieras pidiéndolo en el chat de Soporte.</p>
       </div>
       <button class="btn-primary btn-block" id="sale-go" type="button">Ver mi pedido</button>
     </div>
@@ -569,5 +575,6 @@
 <script src="/js/compras-recientes.js"></script>
 <script src="/js/avisos.js"></script>
 <script src="/js/resenas.js"></script>
+<script src="/js/soporte-chat.js"></script>
 </body>
 </html>
