@@ -149,6 +149,49 @@
   }
   const cooldownTimers = {};
 
+  // «Te enviamos un código a **correo**»: el correo en negrita, siempre como texto.
+  function sentText(id, before, strong, after) {
+    const el = document.getElementById(id);
+    const b = document.createElement("b");
+    b.textContent = strong || "";
+    el.replaceChildren(before, b, after);
+  }
+
+  // Código de 4 dígitos en 4 casillas (estilo Manguito Pro). El <input> real
+  // sigue siendo el que se escribe y se lee (va transparente encima); las
+  // casillas solo lo dibujan, también cuando el código lo cambia por JS.
+  function enhanceCodeInputs() {
+    const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    document.querySelectorAll("input.code-input").forEach(inp => {
+      if (inp.dataset.otp) return;
+      inp.dataset.otp = "1";
+      const n = Number(inp.maxLength) > 0 ? Number(inp.maxLength) : 4;
+      const wrap = document.createElement("div");
+      wrap.className = "otp";
+      inp.parentNode.insertBefore(wrap, inp);
+      const cells = Array.from({ length: n }, () => {
+        const c = document.createElement("span");
+        c.className = "otp-cell"; c.setAttribute("aria-hidden", "true");
+        wrap.appendChild(c);
+        return c;
+      });
+      wrap.appendChild(inp);
+      const render = () => {
+        const v = String(desc.get.call(inp) || "").slice(0, n);
+        const focused = document.activeElement === inp;
+        cells.forEach((c, i) => {
+          c.textContent = v[i] || "";
+          c.classList.toggle("filled", !!v[i]);
+          c.classList.toggle("active", focused && i === Math.min(v.length, n - 1));
+        });
+      };
+      Object.defineProperty(inp, "value", { configurable: true, get() { return desc.get.call(this); }, set(x) { desc.set.call(this, x); render(); } });
+      ["input", "focus", "blur", "keyup", "select"].forEach(ev => inp.addEventListener(ev, () => setTimeout(render, 0)));
+      wrap.addEventListener("mousedown", (e) => { if (e.target !== inp) { e.preventDefault(); inp.focus(); } });
+      render();
+    });
+  }
+
   function onlyDigits4(input) {
     input.value = input.value.replace(/\D/g, "").slice(0, 4);
     return input.value;
@@ -157,9 +200,8 @@
   function showCodeCard(flow, resendIn) {
     codeFlow = flow;
     document.getElementById("code-title").textContent = flow.kind === "register" ? "Activa tu cuenta" : "Revisa tu correo";
-    document.getElementById("code-text").textContent = flow.kind === "register"
-      ? `Te enviamos un código de 4 dígitos a ${flow.maskedEmail}. Escríbelo para activar tu cuenta y entrar.`
-      : `Si ${flow.email} está registrado, te enviamos un código de 4 dígitos. Revisa también la carpeta de spam.`;
+    if (flow.kind === "register") sentText("code-text", "Te enviamos un código de 4 dígitos a ", flow.maskedEmail, ". Escríbelo para activar tu cuenta y entrar.");
+    else sentText("code-text", "Si ", flow.email, " está registrado, te enviamos un código de 4 dígitos. Revisa también la carpeta de spam.");
     document.getElementById("code-edit").textContent = flow.kind === "register" ? "Editar correo" : "Usar otro correo";
     document.getElementById("code-submit").textContent = authSubmitLabel;
     document.getElementById("code-edit-form").hidden = true;
@@ -921,7 +963,13 @@
 
   // Para js/compras-recientes.js (aviso «Alguien compró…»): misma ficha.
   // y para js/avisos.js (botón del aviso: abrir un producto o «Arma tu combo»).
-  window.LiordarkStore = { platformChip, openProductDetail, openComboBuilder, goto: (page) => switchPage(page) };
+  window.LiordarkStore = {
+    platformChip, openProductDetail, openComboBuilder, goto: (page) => switchPage(page),
+    // Chat de Soporte › «Renovar ahora»: lleva a Mis cuentas y resalta esa cuenta.
+    showAccount: (platform, email) => { pendingHighlight = { platform, email }; switchPage("dashboard"); },
+    // Chat de Soporte › «Ingresar»: al entrar, se vuelve a abrir el mismo chat (sigue la conversación).
+    login: () => requireAuth(() => { if (window.LiordarkSupport) window.LiordarkSupport.open(); }),
+  };
 
   // Imágenes guardadas en el servidor (/media/products/…​.webp): las tarjetas
   // y fichas usan la versión chica (-s, 360 px); el detalle, la grande.
@@ -1659,7 +1707,7 @@
   function showEmailCodeStep(maskedEmail, resendIn) {
     document.getElementById("email-step-input").hidden = true;
     document.getElementById("email-step-code").hidden = false;
-    document.getElementById("email-code-sent").textContent = `Te enviamos un código de 4 dígitos a ${maskedEmail}. Escríbelo para confirmar que es tuyo.`;
+    sentText("email-code-sent", "Te enviamos un código de 4 dígitos a ", maskedEmail, ". Escríbelo para confirmar que es tuyo.");
     setFormError("email-code-error", "");
     const code = document.getElementById("email-code-input");
     code.value = "";
@@ -2712,6 +2760,7 @@
     initCodesView();
     initEmailReminderModal();
     initEmailBanner();
+    enhanceCodeInputs();
     initSupportPage();
 
     try {

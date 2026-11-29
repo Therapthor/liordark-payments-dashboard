@@ -32,10 +32,24 @@ function sessionCustomer(req: any): Customer | null {
   return c;
 }
 
+/**
+ * Chat sin sesión y el cliente acaba de iniciar sesión en este navegador: el chat
+ * pasa a ser suyo y sigue la misma conversación (la IA ya puede ver sus cuentas).
+ */
+function claimIfLoggedIn(req: any, chat: repo.SupportChat): repo.SupportChat {
+  if (chat.customerId || chat.status === "closed") return chat;
+  const c = sessionCustomer(req);
+  if (!c) return chat;
+  repo.updateChat(chat.id, { customerId: c.id });
+  repo.addMessage({ chatId: chat.id, role: "action", text: "El cliente inició sesión: ya puedes ver sus cuentas. Sigue con su mismo tema.", meta: { tool: "login" } });
+  return repo.getChat(chat.id) ?? chat;
+}
+
 /** Chat del que habla la petición: su token, y si tiene dueño, la sesión de ese dueño. */
 function chatOf(req: any, res: any): repo.SupportChat | null {
-  const chat = repo.getChatByToken(String(req.params.token || ""));
+  let chat = repo.getChatByToken(String(req.params.token || ""));
   if (!chat) { res.status(404).json({ message: "Ese chat ya no existe." }); return null; }
+  chat = claimIfLoggedIn(req, chat);
   if (chat.customerId) {
     const c = sessionCustomer(req);
     if (!c || c.id !== chat.customerId) { res.status(401).json({ message: "Inicia sesión otra vez para seguir este chat.", login: true }); return null; }
@@ -61,7 +75,9 @@ supportAiPublicRoutes.get("/status", (req, res) => {
   const w = who(req, c);
   // Con sesión: su chat abierto. Sin sesión: SOLO el chat cuyo código guarda ese navegador
   // (varias personas comparten la misma conexión; nunca se busca por IP).
-  const open = c ? repo.openChatFor(w) : ownAnonChat(String(req.query.chat || ""), true);
+  const anon = ownAnonChat(String(req.query.chat || ""), true);
+  // Con sesión y un chat sin sesión abierto en este navegador: se sigue ese mismo chat.
+  const open = c ? (anon && anon.status !== "closed" ? claimIfLoggedIn(req, anon) : repo.openChatFor(w)) : anon;
   const cd = repo.cooldownLeftMs(w, LIMITS.cooldownMs);
   res.json({
     loggedIn: !!c, humanOnly: !aiAvailable().ok, cooldownMs: cd,
@@ -72,7 +88,8 @@ supportAiPublicRoutes.get("/status", (req, res) => {
 supportAiPublicRoutes.post("/start", loginRateLimit("sai-start", 40, 3600e3), (req, res) => {
   const c = sessionCustomer(req);
   const w = who(req, c);
-  const open = c ? repo.openChatFor(w) : ownAnonChat(String(req.body?.chat || ""), false);
+  const anon = ownAnonChat(String(req.body?.chat || ""), false);
+  const open = c ? (anon ? claimIfLoggedIn(req, anon) : repo.openChatFor(w)) : anon;
   if (open) { res.json({ token: open.token, ...customerView(open) }); return; }
   const cd = repo.cooldownLeftMs(w, LIMITS.cooldownMs);
   if (cd > 0) { res.status(429).json({ message: cooldownText(cd), cooldownMs: cd }); return; }

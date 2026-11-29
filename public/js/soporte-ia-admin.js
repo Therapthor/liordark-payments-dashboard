@@ -61,6 +61,7 @@
     $("sia-model").innerHTML = (v.models || []).map(m => `<option value="${esc(m.id)}"${m.id === v.model ? " selected" : ""}>${esc(m.label)}</option>`).join("");
     $("sia-cap").value = v.dailyCap;
     if (document.activeElement !== $("sia-extra")) $("sia-extra").value = v.extra || "";
+    if ($("sia-knowledge") && document.activeElement !== $("sia-knowledge")) $("sia-knowledge").value = v.knowledge || "";
     const u = v.usage || { today: {}, month: {}, tokens: {} };
     const c = v.counts || {};
     $("sia-usage").innerHTML =
@@ -81,7 +82,7 @@
     $("sia-form").addEventListener("submit", async e => {
       e.preventDefault(); msg("Guardando…", "sia-msg2");
       try {
-        renderConfig(await call("POST", "/config", { enabled: $("sia-enabled").checked, model: $("sia-model").value, dailyCap: $("sia-cap").value, extra: $("sia-extra").value }));
+        renderConfig(await call("POST", "/config", { enabled: $("sia-enabled").checked, model: $("sia-model").value, dailyCap: $("sia-cap").value, extra: $("sia-extra").value, knowledge: $("sia-knowledge") ? $("sia-knowledge").value : undefined }));
         msg("✅ Guardado.", "sia-msg2");
       } catch (err) { msg("⚠️ " + err.message, "sia-msg2"); }
     });

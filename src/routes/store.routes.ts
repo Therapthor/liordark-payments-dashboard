@@ -24,7 +24,8 @@ import {
   getAccountCodeSource,
 } from "../db/codes.repository";
 import { TOTP_SOURCE_ID } from "../services/codes-lookup.service";
-import { createCodeLink, countClientLinksToday, findOpenClientLink } from "../db/code-links.repository";
+import { countClientLinksToday, findOpenClientLink } from "../db/code-links.repository";
+import { clientCodesAccounts, openClientCodeLink, CODES_PER_ACCOUNT_PER_DAY } from "../services/client-codes.service";
 import { codeWaitMinutes } from "./code-viewer.routes";
 import {
   createCustomerNotification,
@@ -673,16 +674,7 @@ router.get("/sale-link/:code", (req, res) => {
 // el id de una cuenta que sea suya; el resto lo decide el servidor.
 // ─────────────────────────────────────────────────────────────
 
-const CODES_PER_ACCOUNT_PER_DAY = 3;
-
-function codesAccountsFor(phone: string) {
-  const seen = new Set<number>();
-  return listClientCodesAccounts(phone).filter(a => {
-    if (seen.has(a.accountId)) return false;
-    seen.add(a.accountId);
-    return !!getAccountCodeSource(a.accountId);
-  });
-}
+const codesAccountsFor = clientCodesAccounts;
 
 router.get("/codes", (req, res) => {
   const customerId = (req as RequestWithCustomer).customerId;
@@ -738,24 +730,9 @@ router.post("/codes/:accountId/open", (req, res) => {
   const account = codesAccountsFor(customer.phone).find(a => a.accountId === accountId);
   if (!account) return res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." });
 
-  // Ya hay una consulta abierta para esta cuenta: se reutiliza.
-  const open = findOpenClientLink(accountId, customer.phone);
-  if (open) return res.json({ url: "/codigo/" + open.token + "?from=tienda", reused: true });
-
-  const used = countClientLinksToday(accountId, customer.phone);
-  if (used >= CODES_PER_ACCOUNT_PER_DAY) {
-    return res.status(429).json({
-      message: `Ya usaste tus ${CODES_PER_ACCOUNT_PER_DAY} consultas de hoy para esta cuenta. Mañana se renuevan; si es urgente, toca «Pedir más intentos hoy».`,
-    });
-  }
-
-  const sourceId = getAccountCodeSource(accountId)!;
-  const isTotp = sourceId === TOTP_SOURCE_ID;
-  const minutes = isTotp ? 2 : codeWaitMinutes(sourceId, account.platform) > 1 ? 8 : 5;
-  const link = createCodeLink({
-    accountId, email: account.email, sourceId, clientPhone: customer.phone, createdBy: "client", minutes,
-  });
-  res.json({ url: "/codigo/" + link.token + "?from=tienda", reused: false, remaining: CODES_PER_ACCOUNT_PER_DAY - used - 1 });
+  const r = openClientCodeLink(customer.phone, accountId);
+  if (!r.ok) return res.status(r.status).json({ message: r.message });
+  res.json({ url: "/codigo/" + r.token + "?from=tienda", reused: r.reused, ...(r.reused ? {} : { remaining: r.remaining }) });
 });
 
 // GET /api/store/dashboard — cuentas activas del cliente logueado, con

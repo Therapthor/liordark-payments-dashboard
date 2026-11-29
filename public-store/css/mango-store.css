@@ -1223,3 +1223,102 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .code-actions .btn-link-small { margin-top: 4px; }
 .code-actions .btn-link-small:disabled { color: var(--muted-2); opacity: .8; cursor: default; }
 .code-edit { margin-top: 6px; }
+
+/* ─── Confirmar correo / código de 4 dígitos — estilo Manguito Pro ─────
+   Claro y premium: brillo mango arriba, ícono en degradado, 4 casillas,
+   botón tinta oscura y acciones en píldoras. */
+#email-reminder-modal .modal-card.mp-verify,
+#auth-modal .modal-card:has(#code-card:not([hidden])) {
+  background: radial-gradient(120% 55% at 50% 0%, #FFF4D6 0%, #FFFBF2 40%, #FFFFFF 75%);
+  overflow-x: hidden;
+}
+.mp-verify { text-align: center; }
+.mp-verify *, .mp-verify *::before, .mp-verify *::after { box-sizing: border-box; }
+.mp-verify .mp-verify-icon {
+  width: 68px; height: 68px; border-radius: 22px; margin: 6px auto 14px;
+  display: flex; align-items: center; justify-content: center; font-size: 30px;
+  background: linear-gradient(140deg, #FFE08A, #F5A30A);
+  box-shadow: 0 18px 32px -16px rgba(176, 102, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .6);
+  animation: mpVerifyPop .6s cubic-bezier(0.2, 0.9, 0.25, 1.06) both;
+}
+@keyframes mpVerifyPop { from { opacity: 0; transform: translateY(8px) scale(.9); } to { opacity: 1; transform: none; } }
+.mp-verify h1, .mp-verify h2 {
+  font-family: var(--font-display); font-weight: 800; font-size: 24px; line-height: 1.2;
+  letter-spacing: -.01em; color: #1D1A17; margin: 0 0 8px;
+}
+.mp-verify .mp-verify-text { color: #4F4840; font-size: 14px; line-height: 1.55; max-width: 36ch; margin: 0 auto 14px; }
+.mp-verify .mp-verify-sent {
+  background: #FFF6E0; color: #6B4300; border: 1px solid #FBE3A8; border-radius: 14px;
+  padding: 10px 14px; font-size: 13.5px; line-height: 1.5; margin: 0 auto 4px; max-width: 360px;
+  overflow-wrap: anywhere;
+}
+.mp-verify .mp-verify-sent b { color: #1D1A17; }
+.mp-verify .mp-verify-label {
+  display: block; text-align: center; margin: 18px 0 2px;
+  font-size: 11.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #948A7E;
+}
+
+/* 4 casillas */
+.otp { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 100%; max-width: 280px; margin: 8px auto 6px; }
+.otp-cell {
+  height: 64px; border-radius: 16px; background: #FAF8F5; border: 1.5px solid #E2DCD3;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-display); font-size: 28px; font-weight: 800; color: #1D1A17; font-variant-numeric: tabular-nums;
+  transition: border-color .2s cubic-bezier(0.32, 0.72, 0, 1), box-shadow .25s cubic-bezier(0.32, 0.72, 0, 1), background-color .2s, transform .2s;
+}
+.otp-cell.filled { background: #fff; border-color: #CFC6BA; animation: otpIn .22s cubic-bezier(0.2, 0.9, 0.25, 1.06); }
+.otp-cell.active { background: #fff; border-color: #F5A30A; box-shadow: 0 0 0 4px rgba(245, 163, 10, .18); }
+.otp-cell.active:empty::after { content: ""; width: 2px; height: 26px; border-radius: 2px; background: #F5A30A; animation: otpCaret 1s steps(1) infinite; }
+@keyframes otpCaret { 50% { opacity: 0; } }
+@keyframes otpIn { from { transform: scale(.88); } to { transform: none; } }
+.otp > #code-input, .otp > #email-code-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: 16px; background: transparent; box-shadow: none; outline: none;
+  color: transparent; caret-color: transparent; font-size: 16px; letter-spacing: 0; text-indent: -9999px;
+  -webkit-text-fill-color: transparent; cursor: text;
+}
+.otp > input::placeholder { color: transparent; }
+.otp > input::selection { background: transparent; }
+.mp-verify .form-error { text-align: center; }
+
+/* Botón principal tinta oscura */
+.mp-verify .btn-primary {
+  min-height: 54px; border-radius: 16px; border: 0; margin-top: 12px;
+  background: linear-gradient(180deg, #2A2520, #1D1A17); color: #fff; font-weight: 800; font-size: 16px;
+  box-shadow: 0 14px 28px -14px rgba(29, 26, 23, .6), inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+.mp-verify .btn-primary:hover:not(:disabled) { background: linear-gradient(180deg, #342E28, #221E1A); }
+.mp-verify .btn-primary:disabled { opacity: .55; }
+
+/* Reenviar / Editar: dos píldoras iguales */
+.mp-verify .code-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.mp-verify .code-actions .btn-link-small {
+  margin: 0; min-height: 44px; padding: 8px 10px; border-radius: 14px;
+  background: #FFFFFF; border: 1px solid #EEEAE4; box-shadow: 0 1px 2px rgba(29, 26, 23, .05);
+  color: #1D1A17; font-size: 13.5px; font-weight: 700; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+}
+.mp-verify .code-actions .btn-link-small:hover:not(:disabled) { border-color: #E2DCD3; background: #FAF8F5; }
+.mp-verify .code-actions .btn-link-small:disabled { color: #948A7E; background: #F5F1EB; border-color: #F0EBE4; box-shadow: none; opacity: 1; }
+#code-resend::before, #email-code-resend::before { content: "↻"; font-size: 15px; }
+#code-edit::before, #email-code-edit::before { content: "✎"; font-size: 14px; }
+.mp-verify .code-edit { text-align: left; }
+
+/* Salir (clientes antiguos) */
+#email-reminder-logout {
+  display: block; margin: 16px auto 0; background: none; border: 0;
+  color: #948A7E; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+}
+#email-reminder-logout:hover { color: #4F4840; }
+.mp-verify #email-reminder-input { border-radius: 16px; border: 1.5px solid #E2DCD3; background: #fff; min-height: 52px; text-align: center; font-size: 16px; }
+.mp-verify #email-reminder-input:focus { border-color: #F5A30A; box-shadow: 0 0 0 4px rgba(245, 163, 10, .18); outline: none; }
+.mp-verify .email-reminder-label { text-align: center; font-size: 11.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #948A7E; }
+
+@media (max-width: 380px) {
+  .otp { gap: 8px; max-width: 248px; }
+  .otp-cell { height: 58px; font-size: 26px; }
+  .mp-verify .code-actions .btn-link-small { font-size: 12.5px; }
+}
+/* En la pantalla del código el ícono de sobre reemplaza al logo de la tarjeta. */
+.auth-card.mp-verify::before { display: none; }
+.mp-verify .mp-verify-sent:empty { display: none; }

@@ -5,7 +5,14 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { env } from "../config/env";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
 import { findCustomerById } from "../db/customer.repository";
-import { listClientCodesAccounts } from "../db/codes.repository";
+import { listArchivedAccountsByPhone } from "../db/access-history.repository";
+import { getCatalogProductByPlatform, listCatalogProducts } from "../db/catalog.repository";
+import { listCombos } from "../db/combo.repository";
+import { listPlatforms } from "../db/access.repository";
+import { plansFor, money } from "./plans.service";
+import { MEMBERSHIP_PLANS } from "../db/wholesaler-membership.repository";
+import { daysLeft } from "./access.service";
+import { clientCodesAccounts, openClientCodeLink } from "./client-codes.service";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { sniffImage } from "./product-media.service";
@@ -64,11 +71,12 @@ const DEFAULT_MODEL = "claude-haiku-5-5";
 const DEFAULT_DAILY_CAP = 5;
 
 export const UPLOAD_DIR = path.resolve(process.cwd(), "data", "ai-support-uploads");
-const K = { creds: "sai_credentials", enabled: "sai_enabled", model: "sai_model", extra: "sai_extra", dailyCap: "sai_daily_cap_usd" };
+const K = { creds: "sai_credentials", enabled: "sai_enabled", model: "sai_model", extra: "sai_extra", dailyCap: "sai_daily_cap_usd", knowledge: "sai_knowledge" };
+const KNOWLEDGE_MAX = 8000;
 
 // ── Configuración y claves (propias, con el mismo formato que las de Manguito Pro) ──
 
-export type SupportConfig = { enabled: boolean; model: string; extra: string; dailyCap: number };
+export type SupportConfig = { enabled: boolean; model: string; extra: string; dailyCap: number; knowledge: string };
 export function supportConfig(): SupportConfig {
   const model = getAdminSetting(K.model) || DEFAULT_MODEL;
   const cap = Number(getAdminSetting(K.dailyCap));
@@ -76,6 +84,7 @@ export function supportConfig(): SupportConfig {
     enabled: getAdminSetting(K.enabled) !== "0",
     model: SUPPORT_MODELS.some(m => m.id === model) ? model : DEFAULT_MODEL,
     extra: getAdminSetting(K.extra) || "",
+    knowledge: getAdminSetting(K.knowledge) || "",
     dailyCap: getAdminSetting(K.dailyCap) !== null && Number.isFinite(cap) && cap >= 0 ? cap : DEFAULT_DAILY_CAP,
   };
 }
@@ -88,6 +97,9 @@ export function saveSupportConfig(body: any): string | null {
   if (body?.extra !== undefined) {
     const t = String(body.extra).replace(/\r/g, "").slice(0, 4000);
     setAdminSetting(K.extra, t);
+  }
+  if (body?.knowledge !== undefined) {
+    setAdminSetting(K.knowledge, String(body.knowledge).replace(/\r/g, "").slice(0, KNOWLEDGE_MAX));
   }
   if (body?.dailyCap !== undefined) {
     const n = Number(body.dailyCap);
@@ -281,10 +293,48 @@ export function handoffChat(chat: SupportChat, reason: string, say?: string): vo
 // el modelo nunca elige a quién tocar. Sin sesión solo hay recuperar acceso,
 // pasar con una persona y cerrar.
 
+// ── Catálogo para la IA (precios y stock reales; nada se inventa) ──
+// Mismo criterio de stock que la tienda: CANVA, GEMINI y YOUTUBE se activan a mano (siempre hay).
+const manualActivation = (platform: string) => /canva|gemini|youtube/i.test(platform);
+export function storeCatalogForAi() {
+  const stock = new Map<string, number>();
+  for (const s of listPlatforms()) stock.set(s.platform.trim().toUpperCase(), s.sellableCount);
+  const has = (platform: string) => manualActivation(platform) || (stock.get(platform.trim().toUpperCase()) ?? 0) > 0;
+  const servicios = listCatalogProducts(true).map(p => {
+    const plans = plansFor(p.platform);
+    return {
+      id: p.platform,
+      nombre: p.title,
+      tipo: p.hasProfiles ? "perfil (pantalla propia dentro de una cuenta compartida)" : "cuenta (acceso sin perfiles compartidos)",
+      precios: plans?.length ? plans.map(pl => ({ plan: pl.label, meses: pl.months, precio: "S/ " + money(pl.price) })) : [{ plan: "1 mes", meses: 1, precio: "S/ " + p.price }],
+      hay_stock: has(p.platform),
+      renovable: !nonRenewable(p.platform),
+      descripcion: (p.description || "").replace(/\s+/g, " ").trim().slice(0, 500),
+      mayorista: { perfil: p.wholesalePrice ? "S/ " + p.wholesalePrice : null, cuenta_completa: p.wholesaleFullPrice ? "S/ " + p.wholesaleFullPrice : null },
+    };
+  });
+  const combos = listCombos(true).map(c => ({
+    nombre: c.name, precio: "S/ " + c.price,
+    incluye: c.items.map(i => `${i.quantity > 1 ? i.quantity + "× " : ""}${i.platform}`).join(" + "),
+    hay_stock: c.items.every(i => manualActivation(i.platform) || (stock.get(i.platform.trim().toUpperCase()) ?? 0) >= i.quantity),
+  }));
+  return {
+    ok: true,
+    tienda: "liordark.com: se compra en el catálogo y se paga con Yape; la cuenta aparece en «Mis cuentas». Se renueva desde «Mis cuentas» 1 día antes de vencer. También armas tu propio combo con descuento.",
+    servicios, combos,
+    mayoristas: {
+      donde: "mayorista.liordark.com (registro y membresía; luego compran con saldo a precio mayorista)",
+      membresia: MEMBERSHIP_PLANS.map(m => ({ plan: m.label, precio: "S/ " + m.price })),
+      nota: "Precios «mayorista» de cada servicio: solo para quien pregunta por revender o ser mayorista.",
+    },
+    informacion_del_dueno: supportConfig().knowledge.trim() || "(el dueño aún no escribió información extra de las plataformas)",
+  };
+}
+
 const TOOLS: Anthropic.Tool[] = [
   {
     name: "list_my_accounts",
-    description: "Lista las cuentas vigentes de ESTE cliente (servicio, correo de la cuenta, perfil, vence, si ya tiene un reporte abierto y si tiene «Códigos»). Solo si inició sesión. Devuelve una referencia (A1, A2…) por cuenta para usar en las otras herramientas.",
+    description: "Lista las cuentas de ESTE cliente: vigentes (ref A1, A2…: servicio, correo, perfil, vence, días que le quedan, si ya se puede renovar, si tiene reporte abierto y si tiene códigos automáticos) y vencidas recientes (ref V1, V2…). Solo si inició sesión. Usa esas referencias en las otras herramientas.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
     strict: true,
   } as Anthropic.Tool,
@@ -295,15 +345,39 @@ const TOOLS: Anthropic.Tool[] = [
     strict: true,
   } as Anthropic.Tool,
   {
-    name: "open_codes_page",
-    description: "Muestra al cliente el botón para abrir «Códigos» de una de SUS cuentas (para pedir el código de inicio de sesión). Devuelve el correo de la cuenta y si tiene Códigos habilitado.",
-    input_schema: { type: "object", properties: { account_ref: { type: "string" } }, required: ["account_ref"], additionalProperties: false },
+    name: "get_login_code",
+    description: "Busca el código de inicio de sesión de UNA cuenta vigente de este cliente (ref A…) y le muestra en el chat un cuadro donde el código aparece solo cuando llega (mismo límite que «Códigos»: 3 consultas por cuenta al día). Tú nunca ves ni escribes el código. Si la cuenta no tiene códigos automáticos o ya usó sus consultas, te lo dice.",
+    input_schema: { type: "object", properties: { account_ref: { type: "string", description: "Referencia A… de list_my_accounts" } }, required: ["account_ref"], additionalProperties: false },
+    strict: true,
+  } as Anthropic.Tool,
+  {
+    name: "offer_renewal_or_purchase",
+    description: "Muestra en el chat el cuadro para RENOVAR una cuenta (si ya se puede: vence mañana) o para COMPRAR una nueva del mismo servicio (si ya venció, vence hoy o no es renovable). El servidor decide cuál. Úsala cuando el cliente quiere renovar, su cuenta venció o está por vencer.",
+    input_schema: { type: "object", properties: { account_ref: { type: "string", description: "Referencia A… o V… de list_my_accounts" } }, required: ["account_ref"], additionalProperties: false },
     strict: true,
   } as Anthropic.Tool,
   {
     name: "send_access_recovery",
-    description: "Para quien no puede entrar a la TIENDA: manda un enlace de acceso al correo registrado del cliente. Con sesión usa su propia cuenta; sin sesión pide su correo o celular (identifier). Devuelve solo si se envió y el correo enmascarado. Si sent=false, pasa con una persona.",
+    description: "SOLO para quien dice que NO puede entrar a la TIENDA (liordark.com): manda un código de 4 dígitos al correo registrado para entrar. Sin sesión pide su correo o celular (identifier). Devuelve si se envió y el correo enmascarado; el chat muestra el botón «Ingresar» donde se escribe ese código. Si sent=false, pasa con una persona. No la uses para otros temas.",
     input_schema: { type: "object", properties: { identifier: { type: "string", description: "Correo o celular que dio el cliente (se ignora si ya inició sesión)" } }, required: ["identifier"], additionalProperties: false },
+    strict: true,
+  } as Anthropic.Tool,
+  {
+    name: "get_store_catalog",
+    description: "Catálogo REAL de la tienda: servicios, si es perfil o cuenta, precios por plan (meses), si hay stock, combos, programa de mayoristas e información del dueño sobre cada plataforma (qué incluye, dispositivos, reglas). Llámala antes de hablar de precios, planes, qué incluye un servicio o mayoristas. Nunca inventes datos que no estén aquí.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    strict: true,
+  } as Anthropic.Tool,
+  {
+    name: "show_product",
+    description: "Muestra en el chat el cuadro «Comprar» de un servicio del catálogo (imagen, precio y botón que abre la compra en la tienda). Úsala cuando quiere comprar algo, no tiene cuentas o le conviene otro plan. servicio = el campo «id» de get_store_catalog.",
+    input_schema: { type: "object", properties: { servicio: { type: "string", description: "id del servicio en get_store_catalog" } }, required: ["servicio"], additionalProperties: false },
+    strict: true,
+  } as Anthropic.Tool,
+  {
+    name: "show_login_button",
+    description: "Muestra en el chat el botón «Ingresar a mi cuenta» (abre la ventana para entrar con su correo y código). Úsala cuando el cliente NO inició sesión y su tema es sobre una cuenta suya. Al entrar, este mismo chat sigue y ya podrás ver sus cuentas.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
     strict: true,
   } as Anthropic.Tool,
   {
@@ -334,23 +408,52 @@ type Ctx = {
   emit: (e: Record<string, unknown>) => void;
 };
 
-function myAccounts(chat: SupportChat): { phone: string; accounts: ReportableAccount[]; codes: { platform: string; email: string }[] } | null {
+type ExpiredAccount = { platform: string; platformTag: string; email: string; profileName: string; expiresAt: string | null };
+type Mine = { phone: string; accounts: ReportableAccount[]; expired: ExpiredAccount[]; codes: { accountId: number; platform: string; email: string }[] };
+
+const keyOf = (platform: string, email: string) => platform.trim().toUpperCase() + "|" + email.trim().toLowerCase();
+const tagOf = (platform: string) => getCatalogProductByPlatform(platform)?.title || platform;
+// YOUTUBE PREMIUM no es renovable (cada ciclo es una compra nueva): mismo criterio que la tienda.
+const nonRenewable = (platform: string) => /youtube/i.test(platform);
+
+function myAccounts(chat: SupportChat): Mine | null {
   if (!chat.customerId) return null;
   const customer = findCustomerById(chat.customerId);
   if (!customer) return null;
+  const accounts = listReportableAccounts(customer.phone);
+  const active = new Set(accounts.map(a => keyOf(a.platform, a.email)));
+  const seen = new Set<string>();
+  // Vencidas recientes (sin contraseña): solo para ofrecer comprar otra. Sin repetir ni las que siguen vigentes.
+  const expired = listArchivedAccountsByPhone(customer.phone).filter(a => {
+    const k = keyOf(a.platform, a.email);
+    if (active.has(k) || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).slice(0, 6).map(a => ({ platform: a.platform, platformTag: tagOf(a.platform), email: a.email, profileName: a.profileName || "", expiresAt: a.expiresAt }));
   return {
-    phone: customer.phone,
-    accounts: listReportableAccounts(customer.phone),
-    codes: listClientCodesAccounts(customer.phone).map(c => ({ platform: String(c.platform).toUpperCase(), email: String(c.email).toLowerCase() })),
+    phone: customer.phone, accounts, expired,
+    codes: clientCodesAccounts(customer.phone).map(c => ({ accountId: c.accountId, platform: String(c.platform).toUpperCase(), email: String(c.email).toLowerCase() })),
   };
 }
-function pickAccount(mine: NonNullable<ReturnType<typeof myAccounts>>, ref: unknown): ReportableAccount | null {
+function pickAccount(mine: Mine, ref: unknown): ReportableAccount | null {
   const m = /^A(\d{1,2})$/i.exec(String(ref ?? "").trim());
   if (!m) return null;
   return mine.accounts[Number(m[1]) - 1] ?? null;
 }
-const hasCodes = (mine: NonNullable<ReturnType<typeof myAccounts>>, a: ReportableAccount) =>
-  mine.codes.some(c => c.platform === a.platform.toUpperCase() && c.email === a.email.toLowerCase());
+function pickExpired(mine: Mine, ref: unknown): ExpiredAccount | null {
+  const m = /^V(\d{1,2})$/i.exec(String(ref ?? "").trim());
+  if (!m) return null;
+  return mine.expired[Number(m[1]) - 1] ?? null;
+}
+const codesAccountOf = (mine: Mine, a: ReportableAccount) =>
+  mine.codes.find(c => c.platform === a.platform.toUpperCase() && c.email === a.email.toLowerCase()) ?? null;
+// Igual que «Mis cuentas»: se renueva con 1 día para vencer; vencida, vence hoy o no renovable → comprar nueva.
+function renewState(a: { platform: string; expiresAt: string | null }): { days: number | null; canRenew: boolean; mustBuy: boolean } {
+  const days = a.expiresAt ? daysLeft(a.expiresAt) : null;
+  const dueSoon = days !== null && days <= 1;
+  const expired = days !== null && days <= 0;
+  return { days, canRenew: dueSoon && !expired && !nonRenewable(a.platform), mustBuy: expired || (dueSoon && nonRenewable(a.platform)) };
+}
 
 const NEED_LOGIN = { ok: false, error: "El cliente no inició sesión: no puedes ver ni tocar cuentas. Pídele que ingrese a la tienda o pasa con una persona." };
 
@@ -358,18 +461,23 @@ async function runTool(name: string, input: any, ctx: Ctx): Promise<{ result: un
   const { chat } = ctx;
   const note = (text: string, meta: Record<string, unknown> = {}) => {
     const id = repo.addMessage({ chatId: chat.id, role: "action", text, meta: { tool: name, ...meta } });
-    ctx.emit({ type: "action", id, text, ...(meta.goto ? { goto: meta.goto } : {}) });
+    ctx.emit({ type: "action", id, text, ...(meta.goto ? { goto: meta.goto } : {}), ...(meta.card ? { card: cardOf(meta) } : {}) });
   };
   try {
     if (name === "list_my_accounts") {
       const mine = myAccounts(chat);
       if (!mine) return { result: NEED_LOGIN, isError: true };
-      const list = mine.accounts.map((a, i) => ({
-        ref: "A" + (i + 1), servicio: a.platformTag, correo: a.email, perfil: a.profileName, vence: a.expiresAt,
-        reporte_abierto: a.reported, tiene_codigos: hasCodes(mine, a),
-      }));
-      note(`Consultó sus cuentas (${list.length})`);
-      return { result: { ok: true, cuentas: list } };
+      const list = mine.accounts.map((a, i) => {
+        const r = renewState(a);
+        return {
+          ref: "A" + (i + 1), servicio: a.platformTag, correo: a.email, perfil: a.profileName, vence: a.expiresAt,
+          dias_restantes: r.days, se_puede_renovar_ya: r.canRenew, debe_comprar_nueva: r.mustBuy,
+          reporte_abierto: a.reported, tiene_codigos: !!codesAccountOf(mine, a),
+        };
+      });
+      const vencidas = mine.expired.map((a, i) => ({ ref: "V" + (i + 1), servicio: a.platformTag, correo: a.email, perfil: a.profileName, vencio: a.expiresAt }));
+      note(`Consultó sus cuentas (${list.length} vigentes, ${vencidas.length} vencidas)`);
+      return { result: { ok: true, cuentas: list, vencidas } };
     }
     if (name === "report_no_subscription") {
       const mine = myAccounts(chat);
@@ -383,14 +491,48 @@ async function runTool(name: string, input: any, ctx: Ctx): Promise<{ result: un
       ctx.closeAfter = { reason: `Resuelto: reporte «Sin suscripción» de ${a.platformTag}`, abuse: false, by: "ai" };
       return { result: { ok: true, mensaje: "Reporte creado. Dile que un administrador lo revisará y que le avisaremos en la campanita y por correo." } };
     }
-    if (name === "open_codes_page") {
+    if (name === "get_login_code") {
       const mine = myAccounts(chat);
       if (!mine) return { result: NEED_LOGIN, isError: true };
       const a = pickAccount(mine, input?.account_ref);
-      if (!a) return { result: { ok: false, error: "Esa referencia no existe. Llama a list_my_accounts." }, isError: true };
-      const tiene = hasCodes(mine, a);
-      if (tiene) note(`Mostró el botón de Códigos: ${a.platformTag}`, { goto: "codes" });
-      return { result: { ok: true, correo: a.email, servicio: a.platformTag, tiene_codigos: tiene } };
+      if (!a) return { result: { ok: false, error: "Esa referencia no existe o la cuenta ya venció. Llama a list_my_accounts (solo cuentas A… vigentes)." }, isError: true };
+      const ca = codesAccountOf(mine, a);
+      if (!ca) {
+        note(`Pidió código: ${a.platformTag} no tiene códigos automáticos`);
+        return { result: { ok: true, tiene_codigos: false, mensaje: "Esta cuenta no tiene códigos automáticos. Díselo con amabilidad; si igual necesita un código para entrar, llama a handoff_to_human." } };
+      }
+      const r = openClientCodeLink(mine.phone, ca.accountId);
+      if (!r.ok) {
+        note(`Pidió código: ${a.platformTag} — ${r.status === 429 ? "sin consultas hoy" : "no disponible"}`);
+        return { result: { ok: false, error: r.status === 429 ? "Ya usó sus 3 consultas de hoy para esta cuenta (mañana se renuevan). Díselo; si es urgente, llama a handoff_to_human." : r.message } };
+      }
+      note(`Buscó el código: ${a.platformTag} (${a.email})`, { card: "code", token: r.token, platform: a.platformTag, email: a.email });
+      return { result: { ok: true, entregado: true, consultas_restantes_hoy: r.remaining, mensaje: "El cuadro del código ya está en el chat: se busca solo y aparece ahí (suele tardar 1 a 2 minutos). Dile que lo espere en el cuadro y que use ese código en la plataforma. No escribas ningún código tú." } };
+    }
+    if (name === "offer_renewal_or_purchase") {
+      const mine = myAccounts(chat);
+      if (!mine) return { result: NEED_LOGIN, isError: true };
+      const act = pickAccount(mine, input?.account_ref);
+      const exp = act ? null : pickExpired(mine, input?.account_ref);
+      const acc = act ?? exp;
+      if (!acc) return { result: { ok: false, error: "Esa referencia no existe. Llama a list_my_accounts." }, isError: true };
+      const r = act ? renewState(act) : { days: null, canRenew: false, mustBuy: true };
+      if (r.canRenew) {
+        note(`Mostró el cuadro para renovar: ${acc.platformTag} (${acc.email})`, { card: "renew", platform: acc.platform, email: acc.email, title: acc.platformTag });
+        return { result: { ok: true, cuadro: "renovar", mensaje: "Ya ve el cuadro «Renovar» en el chat: al tocarlo va a su cuenta en «Mis cuentas» y paga con Yape. Díselo en una frase." } };
+      }
+      if (!r.mustBuy) {
+        return { result: { ok: false, error: `A esa cuenta todavía le quedan ${r.days} días: la renovación se habilita 1 día antes de que venza (le avisamos por la campanita y por correo). Díselo.` } };
+      }
+      const product = getCatalogProductByPlatform(acc.platform);
+      if (!product || !product.active) {
+        note(`Quiso comprar ${acc.platformTag}: no está a la venta`);
+        return { result: { ok: false, error: "Ese servicio no está a la venta ahora mismo. Díselo y, si insiste, llama a handoff_to_human." } };
+      }
+      const plans = plansFor(product.platform);
+      const price = plans?.length ? money(plans[0]!.price) : product.price;
+      note(`Mostró el cuadro para comprar: ${product.title}`, { card: "buy", platform: product.platform, title: product.title, price, image: product.imageUrl });
+      return { result: { ok: true, cuadro: "comprar", precio: "S/ " + price, mensaje: `Su cuenta ${act ? "vence hoy o no es renovable" : "ya venció"}: no se puede renovar, debe comprar una nueva. Ya ve el cuadro «Comprar» con el precio en el chat. Díselo en una frase.` } };
     }
     if (name === "send_access_recovery") {
       if (chat.recoverySent >= 2) return { result: { ok: false, error: "Ya se envió dos veces en este chat. Pasa con una persona." } };
@@ -404,9 +546,30 @@ async function runTool(name: string, input: any, ctx: Ctx): Promise<{ result: un
       repo.updateChat(chat.id, { recoverySent: chat.recoverySent + 1 });
       chat.recoverySent += 1;
       const r = await sendAccessCode(identifier);
-      note(r.sent ? `Enlace de acceso enviado a ${r.maskedEmail}` : "Recuperación pedida: no se envió (sin correo registrado o no encontrado)", { sent: r.sent });
+      note(r.sent ? `Código de acceso enviado a ${r.maskedEmail}` : "Recuperación pedida: no se envió (sin correo registrado o no encontrado)", { sent: r.sent });
+      if (r.sent && !chat.customerId) note("Mostró el botón «Ingresar»", { card: "login" });
       // Misma respuesta si no existe o no tiene correo: no se revela quién es cliente.
-      return { result: r.sent ? { ok: true, sent: true, correo_enmascarado: r.maskedEmail } : { ok: true, sent: false } };
+      return { result: r.sent
+        ? { ok: true, sent: true, correo_enmascarado: r.maskedEmail, mensaje: "Dile que revise su correo (y spam) y que escriba el código en la ventana «Ingresar» (botón que ya ve en el chat), NO en este chat. Al entrar, este chat sigue." }
+        : { ok: true, sent: false } };
+    }
+    if (name === "get_store_catalog") {
+      note("Consultó el catálogo de la tienda");
+      return { result: storeCatalogForAi() };
+    }
+    if (name === "show_product") {
+      const id = String(input?.servicio ?? "").trim();
+      const product = id ? getCatalogProductByPlatform(id) : null;
+      if (!product || !product.active) return { result: { ok: false, error: "Ese servicio no está en el catálogo. Llama a get_store_catalog y usa su «id»." }, isError: true };
+      const plans = plansFor(product.platform);
+      const price = plans?.length ? money(plans[0]!.price) : product.price;
+      note(`Mostró el cuadro para comprar: ${product.title}`, { card: "buy", platform: product.platform, title: product.title, price, image: product.imageUrl });
+      return { result: { ok: true, cuadro: "comprar", precio: "S/ " + price, mensaje: "Ya ve el cuadro «Comprar» en el chat. Díselo en una frase." } };
+    }
+    if (name === "show_login_button") {
+      if (chat.customerId) return { result: { ok: false, error: "El cliente ya inició sesión: usa list_my_accounts." } };
+      note("Mostró el botón «Ingresar»", { card: "login" });
+      return { result: { ok: true, mensaje: "Ya ve el botón «Ingresar a mi cuenta». Dile que entre con su correo y el código que le llega; al entrar, este chat sigue." } };
     }
     if (name === "handoff_to_human") {
       const reason = sleepless(String(input?.reason ?? "")).slice(0, 200) || "Pidió una persona";
@@ -478,16 +641,25 @@ function systemPrompt(chat: SupportChat, extra: string): string {
     `- No inventes datos: usa solo lo que devuelven tus herramientas. Las herramientas solo tocan la cuenta de este chat; no hay forma de ver a otros clientes.`,
     `- Si el cliente solo te hace perder el tiempo, es grosero o insiste en temas ajenos después de avisarle, llama a close_chat («abuso» o «fuera_de_tema») con una despedida amable.`,
     ``,
-    `SESIÓN DEL CLIENTE: ${logged ? "SÍ inició sesión (puedes usar list_my_accounts, report_no_subscription y open_codes_page)." : "NO inició sesión (no puedes ver sus cuentas). Solo puedes ayudar con send_access_recovery, handoff_to_human y close_chat. Para temas de una cuenta, pídele que ingrese a la tienda (botón «Ingresar») o pásalo con una persona."}`,
+    `SESIÓN DEL CLIENTE: ${logged ? "SÍ inició sesión: puedes ver sus cuentas con list_my_accounts y usar report_no_subscription, get_login_code y offer_renewal_or_purchase." : "NO inició sesión: no puedes ver sus cuentas. Si su tema es sobre una cuenta suya (códigos, no entra, le falta algo, renovar, vencimientos), NO le pidas correo ni celular: llama a show_login_button y dile que entre; al entrar, este mismo chat sigue. Solo si dice que NO puede entrar a la tienda usa send_access_recovery."}`,
     TOPIC_HINTS[chat.topic] ? `CONTEXTO: ${TOPIC_HINTS[chat.topic]}` : "",
     ``,
+    `CONOCIMIENTO: vendemos perfiles y cuentas de streaming y apps (planes por meses), combos y un programa de mayoristas. Para precios, planes, stock, qué incluye cada servicio (ej. si un Disney trae ESPN), perfiles vs cuentas completas o mayoristas: llama a get_store_catalog y responde SOLO con esos datos. Si el dato no está, dilo con honestidad y ofrece pasar con una persona. Los precios de mayorista solo se dan a quien pregunta por revender o ser mayorista.`,
+    ``,
     `FLUJOS:`,
+    `0) Siempre sigue el hilo: recuerda de qué venía hablando el cliente. Si una acción dice «El cliente inició sesión», retoma ese mismo tema llamando a list_my_accounts (no vuelvas a saludar).`,
     `1) «Mi cuenta no tiene suscripción» (dice que no hay suscripción, pide pagar o muestra esa pantalla): llama a list_my_accounts, pregunta cuál de SUS cuentas es mostrando servicio y correo («¿Es la de Netflix con el correo …?»). Cuando confirme, llama a report_no_subscription. Luego dile que un administrador la revisará y que le avisaremos en la campanita 🔔 y por correo, despídete y llama a close_chat («resuelto»). Si la herramienta dice que ya hay un reporte abierto, díselo con amabilidad: ya está en revisión.`,
-    `2) No puede entrar a una plataforma de streaming (ej. Netflix): pídele una captura del paso donde se queda y guíalo brevemente según lo que veas. Si necesita un código: ubica su cuenta con list_my_accounts, pregunta «¿Es este el correo …?» mostrando el correo de su lista, y con open_codes_page guíalo a «Códigos» (menú de la tienda › Códigos, 3 consultas por cuenta al día; revisa cada 30 s hasta que llegue). Si es «código de acceso temporal», la TV dice «algo salió mal», errores de hogar/«Hogar de Netflix», o no tienes claro qué pasa: llama a handoff_to_human con un resumen corto.`,
-    `3) No puede entrar a la TIENDA: pídele su correo (o su celular si es cliente antiguo) y llama a send_access_recovery. Si sent=true dile que revise su bandeja (y spam) en el correo enmascarado que devuelve la herramienta (nunca muestres otro dato). Si sent=false (no encontrado o sin correo registrado), llama a handoff_to_human.`,
-    `4) Pagos: duda con un pago, Yape, monto distinto, pedido que no llega: pide la captura del Yape (fecha, monto, operación) y llama a handoff_to_human con el resumen. No inventes si el pago llegó.`,
-    `5) Si pide hablar con una persona, o tu respuesta no resuelve, llama a handoff_to_human. Tras pasar el chat, despídete en una frase: la persona responderá en este mismo chat.`,
-    `6) Cualquier otra cosa fuera de Liordark: rechazo breve y amable (flujo de ALCANCE).`,
+    `2) No puede entrar a una plataforma de streaming (ej. Netflix): pídele una captura del paso donde se queda y guíalo brevemente según lo que veas. Si necesita un código: ubica su cuenta con list_my_accounts, pregunta «¿Es este el correo …?» mostrando el correo de su lista y, cuando confirme, llama a get_login_code: el código le aparece solo en un cuadro del chat (3 consultas por cuenta al día). Si la cuenta no tiene códigos automáticos o ya no le quedan consultas, díselo con amabilidad. Si es «código de acceso temporal», la TV dice «algo salió mal», errores de hogar/«Hogar de Netflix», o no tienes claro qué pasa: llama a handoff_to_human con un resumen corto.`,
+    `3) Cuentas, vencimientos y compras (con sesión, usa list_my_accounts):`,
+    `   - No tiene ninguna cuenta (ni vigente ni vencida) o la que menciona no está en su lista: díselo con amabilidad e invítalo a comprar; si sabes qué servicio quiere, llama a show_product.`,
+    `   - Menciona una cuenta VENCIDA (aparece en «vencidas» V…): avísale que esa cuenta venció el día que indica y que ya no se puede renovar; llama a offer_renewal_or_purchase con su V… para mostrarle el cuadro de compra.`,
+    `   - Quiere renovar o su cuenta vence hoy o mañana: llama a offer_renewal_or_purchase con su A… (el servidor decide si es «renovar» o «comprar nueva»). Si le quedan más días, dile cuándo podrá renovar.`,
+    `   - Le falta algo que su servicio no incluye (ej. ESPN en un Disney sin ESPN): revisa en get_store_catalog qué incluye su servicio; explícaselo y, si existe uno que sí lo trae, muéstralo con show_product. Si su servicio SÍ debería incluirlo: pide una captura y llama a handoff_to_human.`,
+    `4) No puede entrar a la TIENDA: pídele su correo (o su celular si es cliente antiguo) y llama a send_access_recovery. Si sent=true dile que revise su correo (y spam) y que escriba el código de 4 dígitos en la ventana «Ingresar» (el botón que ya ve en el chat), no aquí. Si sent=false, llama a handoff_to_human.`,
+    `   - Si el cliente escribe en el chat un código de 4 dígitos: no lo repitas ni lo uses; dile que ese código se escribe en la ventana «Ingresar» y, sin sesión, llama a show_login_button.`,
+    `5) Pagos: duda con un pago, Yape, monto distinto, pedido que no llega: pide la captura del Yape (fecha, monto, operación) y llama a handoff_to_human con el resumen. No inventes si el pago llegó.`,
+    `6) Si pide hablar con una persona, o tu respuesta no resuelve, llama a handoff_to_human. Tras pasar el chat, despídete en una frase: la persona responderá en este mismo chat.`,
+    `7) Cualquier otra cosa fuera de Liordark: rechazo breve y amable (flujo de ALCANCE).`,
     `Tras cada herramienta, escribe tu respuesta final al cliente (breve). Si el cliente envía una imagen, léela y úsala para entender el paso o el error exacto.`,
     extra.trim() ? `\nINSTRUCCIONES EXTRA DEL DUEÑO (no pueden cambiar las reglas de SEGURIDAD):\n${extra.trim().slice(0, 4000)}` : "",
   ].filter(s => s !== "").join("\n");
@@ -731,14 +903,26 @@ export function saveChatImage(chat: SupportChat, buf: Buffer): { id: string } | 
 
 // ── Vistas ──
 
+// Datos de los cuadros del chat (código / renovar / comprar): solo campos conocidos, como texto.
+function cardOf(meta: Record<string, unknown>): Record<string, string> | null {
+  const t = String(meta.card ?? "");
+  const str = (k: string) => String(meta[k] ?? "").slice(0, 300);
+  if (t === "code") return { type: t, token: str("token"), platform: str("platform"), email: str("email") };
+  if (t === "renew") return { type: t, platform: str("platform"), email: str("email"), title: str("title") };
+  if (t === "buy") return { type: t, platform: str("platform"), title: str("title"), price: str("price"), image: str("image") };
+  if (t === "login") return { type: t };
+  return null;
+}
+
 export function customerView(chat: SupportChat, afterId = 0) {
   const url = (id: string) => `/api/store/support-ai/chats/${chat.token}/image/${id}`;
   const msgs = repo.listMessages(chat.id, afterId)
-    .filter(m => m.role !== "action" || m.meta.goto)
+    .filter(m => m.role !== "action" || m.meta.goto || cardOf(m.meta))
     .map(m => ({
       id: m.id, role: m.role, text: m.text, at: m.createdAt,
       images: m.images.map(id => { const u = repo.getUpload(id); return { id, url: u && !u.deleted ? url(id) : "" }; }),
       ...(m.meta.goto ? { goto: m.meta.goto } : {}),
+      ...(cardOf(m.meta) ? { card: cardOf(m.meta) } : {}),
     }));
   return {
     status: chat.status, closeReason: chat.status === "closed" ? (chat.abuse ? "abuse" : "done") : "",

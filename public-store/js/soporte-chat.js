@@ -99,6 +99,7 @@
     } else if (m.role === "assistant") el = bubble("bot", fmt(m.text), "🥭 Asistente");
     else if (m.role === "admin") el = bubble("admin", fmt(m.text), "👤 Equipo Liordark");
     else if (m.role === "system") el = bubble("sys", fmt(m.text));
+    else if (m.role === "action" && m.card) addCard(m.card);
     else if (m.role === "action" && m.goto) addGo(m.goto);
     if (m.id) st.last = Math.max(st.last || 0, m.id);
     return el;
@@ -109,6 +110,81 @@
     d.innerHTML = `<button class="sc-go" type="button" data-goto="${esc(goto)}">🔑 Abrir Códigos</button>`;
     q("sc-msgs").appendChild(d); scrollDown();
   }
+  // ── Cuadros que pone el asistente: código, renovar, comprar ──
+  // Todo dato va escapado o como texto; los botones solo llevan a la tienda.
+  function addCard(c) {
+    if (!c || !c.type) return;
+    const d = document.createElement("div");
+    d.className = "sc-card sc-card-" + c.type;
+    const S = window.LiordarkStore;
+    if (c.type === "code") {
+      d.innerHTML = `<div class="sc-card-h"><span class="sc-card-ic">🔑</span><div><b>Código de ${esc(c.platform)}</b><small>${esc(c.email)}</small></div></div>
+        <div class="sc-code-box"><div class="sc-code-v" hidden></div><div class="sc-code-st"><span class="sc-spin"></span> Buscando tu código…</div></div>
+        <div class="sc-card-row"><button class="sc-card-btn" type="button" data-copy hidden>📋 Copiar código</button><a class="sc-card-link" href="/codigo/${encodeURIComponent(c.token)}?from=tienda" target="_blank" rel="noopener">Ver en pantalla completa ↗</a></div>`;
+    } else if (c.type === "renew") {
+      d.innerHTML = `<div class="sc-card-h"><span class="sc-card-ic">🔄</span><div><b>Renueva tu ${esc(c.title)}</b><small>${esc(c.email)}</small></div></div>
+        <button class="sc-card-cta" type="button">Renovar ahora</button>`;
+      d.querySelector(".sc-card-cta").addEventListener("click", () => { hide(); if (S && S.showAccount) S.showAccount(c.platform, c.email); else location.assign("/"); });
+    } else if (c.type === "login") {
+      d.innerHTML = `<div class="sc-card-h"><span class="sc-card-ic">👤</span><div><b>Ingresa a tu cuenta</b><small>Con tu correo y un código de 4 dígitos. Al entrar, este chat sigue.</small></div></div>
+        <button class="sc-card-cta" type="button">Ingresar a mi cuenta</button>`;
+      d.querySelector(".sc-card-cta").addEventListener("click", () => { hide(); if (S && S.login) S.login(); else location.assign("/"); });
+    } else if (c.type === "buy") {
+      d.innerHTML = `<div class="sc-card-h">${c.image ? `<img class="sc-card-img" alt="">` : `<span class="sc-card-ic">🛒</span>`}<div><b>${esc(c.title)}</b><small>Cuenta nueva · <strong>S/ ${esc(c.price)}</strong></small></div></div>
+        <button class="sc-card-cta" type="button">Comprar ahora</button>`;
+      const img = d.querySelector(".sc-card-img");
+      if (img) { img.src = c.image; img.addEventListener("error", () => { img.replaceWith(Object.assign(document.createElement("span"), { className: "sc-card-ic", textContent: "🛒" })); }); }
+      d.querySelector(".sc-card-cta").addEventListener("click", () => {
+        hide();
+        if (S && S.goto) { S.goto("catalog"); if (S.openProductDetail) S.openProductDetail({ kind: "platform", id: c.platform }); } else location.assign("/");
+      });
+    } else return;
+    q("sc-msgs").appendChild(d); scrollDown();
+    if (c.type === "code") watchCode(d, c.token, c.platform);
+  }
+
+  // Lee el estado de la búsqueda del código (la misma que la página /codigo/…):
+  // el servidor busca solo; aquí solo se pregunta cada 3 s y se muestra al llegar.
+  function watchCode(card, token, platform) {
+    const stEl = card.querySelector(".sc-code-st"), val = card.querySelector(".sc-code-v"), copy = card.querySelector("[data-copy]");
+    let totp = false;
+    const show = (v) => { val.textContent = v; val.hidden = false; copy.hidden = false; card.classList.add("got"); };
+    const say = (html) => { stEl.innerHTML = html; };
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(val.textContent); copy.textContent = "✓ Copiado"; } catch { copy.textContent = "Mantén presionado el código para copiarlo"; }
+      setTimeout(() => { copy.textContent = "📋 Copiar código"; }, 1800);
+    });
+    const tick = async () => {
+      if (!card.isConnected) return;
+      if (document.hidden) { setTimeout(tick, 4000); return; }
+      let res, d = {};
+      try {
+        res = await fetch("/api/code-link/" + encodeURIComponent(token) + "/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        d = await res.json().catch(() => ({}));
+      } catch { setTimeout(tick, 5000); return; }
+      if (!card.isConnected) return;
+      if (res.status === 410 || res.status === 404) {
+        if (totp || !card.classList.contains("got")) { val.hidden = true; copy.hidden = true; card.classList.remove("got"); card.classList.add("off"); say("⌛ Esta búsqueda ya terminó. Si aún lo necesitas, pídeme otro código."); }
+        return;
+      }
+      if (!res.ok) { setTimeout(tick, 5000); return; }
+      if (d.status === "totp" && d.value) {
+        totp = true; show(d.value);
+        const secs = Math.max(1, Number(d.secondsRemaining) || 30);
+        say(`Código de verificación · cambia en ${secs} s`);
+        setTimeout(tick, secs * 1000 + 600); return;
+      }
+      if (d.status === "found" && d.kind !== "link" && d.value) {
+        show(d.value); say(`✅ Llegó tu código${d.receivedAtLima ? " · " + esc(d.receivedAtLima) : ""}. Escríbelo en ${esc(platform)}.`); return;
+      }
+      if (d.status === "found") { card.classList.add("got"); card.querySelector(".sc-card-link").classList.add("hot"); say("✅ Llegó como <b>enlace</b>: ábrelo en pantalla completa 👇"); return; }
+      if (d.status === "advisor") { card.classList.add("off"); say("Este código lo entrega una persona del equipo. Escríbeme «persona» y te paso con alguien."); return; }
+      say('<span class="sc-spin"></span> Buscando tu código… suele tardar 1 a 2 min');
+      setTimeout(tick, 3000);
+    };
+    tick();
+  }
+
   function typing(on) {
     let t = q("sc-msgs").querySelector(".sc-typing");
     if (on && !t) { t = document.createElement("div"); t.className = "sc-typing"; t.innerHTML = "<i></i><i></i><i></i>"; q("sc-msgs").appendChild(t); scrollDown(); }
@@ -195,7 +271,7 @@
         else if (ev.type === "typing") { if (!cur) typing(true); }
         else if (ev.type === "text") { typing(false); if (!cur) cur = bubble("bot", "", "🥭 Asistente"); cur.dataset.raw = (cur.dataset.raw || "") + ev.text; cur.querySelector("p").innerHTML = fmt(cur.dataset.raw); scrollDown(); }
         else if (ev.type === "bubble_end") { cur = null; }
-        else if (ev.type === "action") { if (ev.goto) addGo(ev.goto); if (ev.id) seen.add(ev.id); }
+        else if (ev.type === "action") { if (ev.card) addCard(ev.card); else if (ev.goto) addGo(ev.goto); if (ev.id) seen.add(ev.id); }
         else if (ev.type === "status") { applyStatus(ev.status, ev.reason === "abuse" ? "abuse" : ""); if (ev.status === "waiting" || ev.status === "closed") refresh(); }
         else if (ev.type === "error") bubble("sys", esc(ev.message));
       };

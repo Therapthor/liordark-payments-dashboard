@@ -122,10 +122,12 @@ export function getChatByToken(token: string): SupportChat | null {
 type ChatPatch = Partial<{
   status: SupportChatStatus; closeReason: string; closedBy: string; abuse: boolean; handoffReason: string;
   recoverySent: number; lastMsgMs: number; lastPollMs: number; adminUnread: number; topic: string;
+  customerId: number;
 }>;
 const COLS: Record<keyof ChatPatch, string> = {
   status: "status", closeReason: "close_reason", closedBy: "closed_by", abuse: "abuse", handoffReason: "handoff_reason",
   recoverySent: "recovery_sent", lastMsgMs: "last_msg_ms", lastPollMs: "last_poll_ms", adminUnread: "admin_unread", topic: "topic",
+  customerId: "customer_id",
 };
 export function updateChat(id: number, patch: ChatPatch): void {
   const keys = Object.keys(patch) as (keyof ChatPatch)[];

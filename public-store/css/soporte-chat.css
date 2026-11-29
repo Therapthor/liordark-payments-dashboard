@@ -63,3 +63,48 @@ button.checkout-wa-btn { border: 0; cursor: pointer; font-family: inherit; }
 button.checkout-wa-btn, .checkout-wa-btn { background: var(--btn, #e35d00); color: #fff; }
 /* En celular la barra de abajo de la tienda ocupa ~80 px: el botón flota por encima. */
 @media (max-width: 899px) { .sc-launcher { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); } }
+/* Con una ventana abierta (registro, pago, correo…) el botón de Soporte no la tapa. */
+body:has(.modal-backdrop:not([hidden])) .sc-launcher { opacity: 0; pointer-events: none; }
+
+/* Cuadros del asistente (código / renovar / comprar) — estilo Manguito Pro */
+.sc-card {
+  align-self: stretch; max-width: 100%; border-radius: 18px; padding: 14px;
+  background: radial-gradient(120% 70% at 50% 0%, #FFF4D6 0%, #FFFBF2 45%, #FFFFFF 85%);
+  border: 1px solid #F3E3BF; box-shadow: 0 10px 26px -16px rgba(29, 26, 23, .35);
+  animation: scCardIn .45s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes scCardIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+.sc-card-h { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sc-card-h > div { min-width: 0; display: flex; flex-direction: column; }
+.sc-card-h b { font: 800 15px/1.25 var(--font-display, system-ui); color: #1D1A17; }
+.sc-card-h small { color: #7A6F63; font-size: 12.5px; overflow-wrap: anywhere; }
+.sc-card-h small strong { color: #1D1A17; font-size: 14px; }
+.sc-card-ic {
+  width: 42px; height: 42px; flex: none; border-radius: 13px; display: grid; place-items: center; font-size: 20px;
+  background: linear-gradient(140deg, #FFE08A, #F5A30A); box-shadow: 0 10px 20px -12px rgba(176, 102, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .6);
+}
+.sc-card-img { width: 48px; height: 48px; flex: none; border-radius: 12px; object-fit: cover; background: #FAF8F5; }
+.sc-code-box { margin: 12px 0 10px; padding: 14px 10px; border-radius: 14px; background: #fff; border: 1px solid #EEEAE4; text-align: center; }
+.sc-code-v {
+  font: 800 34px/1.1 var(--font-display, system-ui); letter-spacing: .18em; color: #1D1A17; font-variant-numeric: tabular-nums;
+  margin-bottom: 6px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere;
+  animation: scCardIn .35s cubic-bezier(0.2, 0.9, 0.25, 1.06) both;
+}
+.sc-code-st { font-size: 13px; color: #4F4840; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.sc-card.got .sc-code-box { border-color: #BFE3CC; background: #F3FBF6; }
+.sc-card.off .sc-code-box { background: #FAF8F5; }
+.sc-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #F5D58A; border-top-color: #F5A30A; animation: scSpin .8s linear infinite; flex: none; }
+@keyframes scSpin { to { transform: rotate(360deg); } }
+.sc-card-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sc-card-btn {
+  border: 1px solid #EEEAE4; background: #fff; border-radius: 12px; padding: 8px 12px; cursor: pointer;
+  font: 700 13px var(--font-display, system-ui); color: #1D1A17;
+}
+.sc-card-link { font-size: 12.5px; color: #7A6F63; text-decoration: underline; text-underline-offset: 3px; }
+.sc-card-link.hot { color: #fff; background: linear-gradient(180deg, #2A2520, #1D1A17); text-decoration: none; padding: 9px 14px; border-radius: 12px; font-weight: 800; }
+.sc-card-cta {
+  margin-top: 12px; width: 100%; min-height: 46px; border: 0; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(180deg, #2A2520, #1D1A17); color: #fff; font: 800 15px var(--font-display, system-ui);
+  box-shadow: 0 12px 24px -14px rgba(29, 26, 23, .6);
+}
+.sc-card-cta:active, .sc-card-btn:active { transform: scale(.97); }

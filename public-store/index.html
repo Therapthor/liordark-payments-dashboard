@@ -61,11 +61,12 @@
       </div>
 
       <!-- Código de 4 dígitos (registro o entrada) -->
-      <div class="auth-card" id="code-card" hidden>
+      <div class="auth-card mp-verify" id="code-card" hidden>
+        <div class="mp-verify-icon" aria-hidden="true">✉️</div>
         <h1 id="code-title">Revisa tu correo</h1>
-        <p class="muted" id="code-text"></p>
+        <p class="mp-verify-sent" id="code-text"></p>
         <form id="code-form" novalidate>
-          <label for="code-input">Código de 4 dígitos</label>
+          <label for="code-input" class="mp-verify-label">Código de 4 dígitos</label>
           <input type="text" id="code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code" required>
           <p class="form-error" id="code-error" hidden></p>
           <button type="submit" class="btn-primary btn-block" id="code-submit">Confirmar</button>
@@ -520,11 +521,11 @@
   <!-- Confirmar / cambiar el correo con un código de 4 dígitos (con sesión). En modo
        "legacy" no se puede cerrar: el cliente antiguo debe confirmar su correo. -->
   <div id="email-reminder-modal" class="modal-backdrop" hidden>
-    <div class="modal-card">
+    <div class="modal-card mp-verify">
       <button class="modal-close" id="email-reminder-close" type="button" aria-label="Cerrar">✕</button>
-      <div class="email-reminder-icon" id="email-reminder-icon">🔔</div>
+      <div class="email-reminder-icon mp-verify-icon" id="email-reminder-icon">🔔</div>
       <h2 id="email-reminder-title">Recordatorio de vencimiento</h2>
-      <p class="muted small" id="email-reminder-text">Te avisamos a tu correo cuando tus cuentas estén por vencer.</p>
+      <p class="mp-verify-text" id="email-reminder-text">Te avisamos a tu correo cuando tus cuentas estén por vencer.</p>
       <div id="email-step-input">
         <label for="email-reminder-input" class="email-reminder-label">Tu correo</label>
         <input type="email" id="email-reminder-input" placeholder="tu@correo.com" autocomplete="email">
@@ -532,8 +533,8 @@
         <button class="btn-primary btn-block" id="email-reminder-save" type="button">Enviarme el código</button>
       </div>
       <div id="email-step-code" hidden>
-        <p class="muted small" id="email-code-sent"></p>
-        <label for="email-code-input" class="email-reminder-label">Código de 4 dígitos</label>
+        <p class="mp-verify-sent" id="email-code-sent"></p>
+        <label for="email-code-input" class="mp-verify-label">Código de 4 dígitos</label>
         <input type="text" id="email-code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code">
         <p class="form-error" id="email-code-error" hidden></p>
         <button class="btn-primary btn-block" id="email-code-verify" type="button">Confirmar correo</button>
