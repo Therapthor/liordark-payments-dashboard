@@ -2,7 +2,7 @@ import http from "http";
 import dns from "dns";
 import net from "net";
 import { loginRateLimit } from "./utils/rate-limit.util";
-import { hasLoginPass, cleanOldLoginTraces, cleanOldIpFailures } from "./db/security.repository";
+import { hasLoginPass, cleanOldLoginTraces, cleanOldIpFailures, getAdminSetting, setAdminSetting } from "./db/security.repository";
 import express from "express";
 import cookieParser from "cookie-parser";
 import compression from "compression";
@@ -30,6 +30,7 @@ import reviewsRoutes from "./routes/reviews.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
 import masivoRoutes from "./routes/masivo.routes";
 import { resumeMasivoOnBoot } from "./services/masivo.service";
+import { startSystemChecks } from "./services/system-alerts.service";
 import backupRoutes from "./routes/backup.routes";
 import { runBackup } from "./services/backup.service";
 import customerAuthRoutes from "./routes/customer-auth.routes";
@@ -467,6 +468,15 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   scheduleBackupDaily();
   ensureWelcomeColumn(); // correo de bienvenida: quién ya la recibió
   try { resumeMasivoOnBoot(); } catch (err: any) { console.error("⚠️ primer masivo:", err?.message); } // sigue el envío si se reinició a medias
+  try { startSystemChecks(); } catch (err: any) { console.error("⚠️ chequeos del sistema:", err?.message); } // VPS por pagar y saldo de SMS → Soportes
+  // Combos armados retirados (una sola vez): ahora el cliente arma su propio combo.
+  try {
+    if (!getAdminSetting("combos_retired_v1")) {
+      const n = db.prepare(`UPDATE catalog_combos SET active = 0 WHERE active = 1`).run().changes;
+      setAdminSetting("combos_retired_v1", new Date().toISOString());
+      console.log(`🧹 Combos armados retirados: ${n}`);
+    }
+  } catch (err: any) { console.error("⚠️ retirar combos:", err?.message); }
   runOneTimeRepairs(); // arreglos puntuales de datos (una sola vez)
   startSupportAiMaintenance(); // Soporte IA: imágenes a los 30 días, chats olvidados
   startManguitoMaintenance(); // Manguito Pro: compactar, límite de conversaciones e imágenes viejas

@@ -75,6 +75,7 @@
     } else if (st.status === "done") {
       $("masivo-done-text").textContent = `🔒 Enviado el ${fmtDate(st.finishedAt)} a ${n(st.notified + st.wholesalersNotified)} clientes · ${n(p.sent)} correos`;
       $("masivo-done-progress").innerHTML = chips(p) + (st.wholesalersNotified ? `<span>Incluye ${n(st.wholesalersNotified)} mayoristas</span>` : "");
+      $("masivo-retry-done-btn").hidden = !p.failed;
     } else {
       const total = p.sent + p.failed + p.pending;
       $("masivo-run-title").textContent = st.status === "paused" ? "⏸ Envío en pausa" : "📤 Enviando correos en segundo plano…";
@@ -82,14 +83,13 @@
       $("masivo-progress").innerHTML = chips(p);
       $("masivo-pause-reason").hidden = !st.pauseReason;
       $("masivo-pause-reason").textContent = st.pauseReason || "";
-      const d = o.daily || { cap: 0, sentToday: 0, quotaHit: false };
-      const waiting = st.status === "running" && st.waitUntil && Date.parse(st.waitUntil) > Date.now();
-      if (waiting) $("masivo-run-title").textContent = "🌙 Tanda de hoy lista: sigue solo mañana a las 6 am";
-      $("masivo-daily").textContent = `Hoy salieron ${n(d.sentToday)} correos en total (${n(d.masivoToday || 0)} del masivo). El masivo se detiene al llegar a ${n(d.cap)} en el día.` + (d.quotaHit ? " El servicio de correo avisó que se acabó el cupo de hoy." : "");
-      if (document.activeElement !== $("masivo-cap-input")) $("masivo-cap-input").value = d.cap || "";
+      const d = o.daily || { sentToday: 0, masivoToday: 0, quotaHit: false };
+      if (st.status === "paused" && st.pauseKind === "quota") $("masivo-run-title").textContent = "⏳ Sin cupo de correos: se reanuda solo";
+      $("masivo-daily").textContent = `Hoy salieron ${n(d.sentToday)} correos en total (${n(d.masivoToday || 0)} del masivo).` + (d.quotaHit ? " Resend avisó que se acabó el cupo: el motivo está en Soportes." : "");
+      $("masivo-retry-btn").hidden = st.status !== "paused";
       $("masivo-pause-btn").hidden = st.status !== "running";
       $("masivo-resume-btn").hidden = st.status !== "paused";
-      if (st.status === "running") timer = setTimeout(load, waiting ? 60000 : 2000);
+      if (st.status === "running") timer = setTimeout(load, 2000);
     }
   }
 
@@ -124,10 +124,9 @@
       } catch (err) { $("masivo-error").textContent = err.message; $("masivo-error").hidden = false; btn.disabled = false; load(); }
     });
     $("masivo-pause-btn").addEventListener("click", async () => { try { render(await api("/pause", { method: "POST" })); } catch (err) { alert(err.message); } });
-    $("masivo-cap-save").addEventListener("click", async () => {
-      try { render(await api("/daily-cap", { method: "POST", body: JSON.stringify({ cap: Number($("masivo-cap-input").value) }) })); }
-      catch (err) { alert(err.message); }
-    });
+    const retry = async () => { try { render(await api("/retry-failed", { method: "POST" })); } catch (err) { alert(err.message); } };
+    $("masivo-retry-btn").addEventListener("click", retry);
+    $("masivo-retry-done-btn").addEventListener("click", retry);
     $("masivo-resume-btn").addEventListener("click", async () => { try { render(await api("/resume", { method: "POST" })); } catch (err) { alert(err.message); } });
   }
 

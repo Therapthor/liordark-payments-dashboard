@@ -732,6 +732,7 @@
           <div id="masivo-done" hidden>
             <p class="masivo-lock" id="masivo-done-text"></p>
             <div class="masivo-progress" id="masivo-done-progress"></div>
+            <button type="button" class="btn-secondary btn-sm" id="masivo-retry-done-btn" hidden>🔁 Reenviar los fallidos</button>
           </div>
           <div id="masivo-run" hidden>
             <p class="masivo-lock" id="masivo-run-title"></p>
@@ -739,14 +740,9 @@
             <div class="masivo-progress" id="masivo-progress"></div>
             <p class="form-error" id="masivo-pause-reason" hidden></p>
             <p class="panel-hint" id="masivo-daily"></p>
-            <div class="masivo-cap">
-              <label for="masivo-cap-input">Tope de correos del día para el masivo</label>
-              <input id="masivo-cap-input" type="number" min="10" max="5000" step="10" />
-              <button type="button" class="btn-secondary btn-sm" id="masivo-cap-save">Guardar</button>
-            </div>
-            <p class="panel-hint">El masivo solo envía mientras los correos del día (de todo tipo) estén por debajo de este tope. Con el plan gratis de Resend (100 al día en total) deja 50: la otra mitad queda para códigos de acceso y compras. Con un plan pagado puedes subirlo (ej. 1000).</p>
             <button type="button" class="btn-secondary btn-sm" id="masivo-pause-btn">⏸ Pausar</button>
             <button type="button" class="btn-primary btn-sm" id="masivo-resume-btn" hidden>▶ Reanudar</button>
+            <button type="button" class="btn-secondary btn-sm" id="masivo-retry-btn" hidden>🔁 Reenviar pendientes y fallidos</button>
           </div>
           <form id="masivo-form" hidden autocomplete="off">
             <p class="panel-hint">Avisa que el WhatsApp ya no existe y que todo es en liordark.com. Solo por campanita y correo, una sola vez: después de enviarlo este cuadro queda bloqueado.</p>

@@ -3,6 +3,7 @@ import fs from "fs";
 import { db } from "../db/db";
 import { env } from "../config/env";
 import { sendSms } from "./sms.service";
+import { alertSmsFailure } from "./system-alerts.service";
 import { getAdminSetting } from "../db/security.repository";
 
 // ─────────────────────────────────────────────────────────────
@@ -104,7 +105,7 @@ async function deliverSms(to: string, text: string): Promise<SmsDelivery> {
     try { fs.appendFileSync(process.env.SMS_OUTBOX_FILE, JSON.stringify({ to, text }) + "\n"); return "sent"; }
     catch { return "failed"; }
   }
-  if (!env.SMS_API_KEY) return "no_provider";
+  if (!env.SMS_API_KEY) { alertSmsFailure("SMS_API_KEY no configurada."); return "no_provider"; }
   const r = await sendSms(to, text);
   if (!r.ok) console.warn("⚠️ SMS de código de PIN no enviado");
   return r.ok ? "sent" : "failed";

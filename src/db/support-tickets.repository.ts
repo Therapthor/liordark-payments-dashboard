@@ -134,7 +134,7 @@ export function createSupportTicket(params: {
  * la API se quedó sin saldo». Si ya hay una abierta con el mismo título, no
  * se repite: solo se actualiza el detalle y cuántas veces pasó.
  */
-export function createSystemIncident(title: string, details: string): SupportTicket | null {
+export function createSystemIncident(title: string, details: string, area = "MANGUITO PRO"): SupportTicket | null {
   const t = title.slice(0, 120);
   const d = details.slice(0, 2000);
   const open = db.prepare(`
@@ -150,8 +150,8 @@ export function createSystemIncident(title: string, details: string): SupportTic
   }
   const info = db.prepare(`
     INSERT INTO support_tickets (client_phone, wholesaler_id, platform, account_email, account_password, profile_name, provider, problem, kind, profile_id, details)
-    VALUES ('', NULL, 'MANGUITO PRO', '', '', '', 'Sistema', ?, 'system', NULL, ?)
-  `).run(t, d);
+    VALUES ('', NULL, ?, '', '', '', 'Sistema', ?, 'system', NULL, ?)
+  `).run(area.trim().toUpperCase().slice(0, 40) || "SISTEMA", t, d);
   return getSupportTicketById(Number(info.lastInsertRowid));
 }
 

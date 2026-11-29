@@ -1,5 +1,6 @@
 import axios from "axios";
 import { env } from "../config/env";
+import { alertSmsFailure } from "./system-alerts.service";
 
 // ─────────────────────────────────────────────────────────────
 // SMS vía ClickLab (revende la plataforma de Infobip) — usado por los
@@ -14,6 +15,12 @@ const SMS_API_BASE = "https://api.infobip.com";
 export type SendSmsResult = { ok: true; messageId: string } | { ok: false; error: string };
 
 export async function sendSms(to: string, text: string): Promise<SendSmsResult> {
+  const r = await sendSmsRaw(to, text);
+  if (!r.ok) alertSmsFailure(r.error); // aviso en Soportes con el motivo exacto (sin el número)
+  return r;
+}
+
+async function sendSmsRaw(to: string, text: string): Promise<SendSmsResult> {
   if (!env.SMS_API_KEY) return { ok: false, error: "SMS_API_KEY no configurada." };
 
   try {

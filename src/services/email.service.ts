@@ -2,6 +2,7 @@ import fs from "fs";
 import { Resend } from "resend";
 import { env } from "../config/env";
 import { db } from "../db/db";
+import { alertEmailFailure } from "./system-alerts.service";
 
 // ─────────────────────────────────────────────────────────────
 // CORREOS (Resend) — todos los correos al cliente salen por sendEmail().
@@ -136,6 +137,7 @@ async function deliver(to: string, subject: string, html: string, kind: EmailKin
     }
     console.warn(`⚠️ RESEND_API_KEY no configurado — correo «${kind}» no enviado`);
     logResult(kind, false, "no_key");
+    if (env.NODE_ENV === "production") alertEmailFailure(EMAIL_KIND_LABELS[kind] || kind, "no_key");
     return false;
   }
   let last = { ok: false, transient: false, reason: "error" };
@@ -150,6 +152,7 @@ async function deliver(to: string, subject: string, html: string, kind: EmailKin
   }
   console.error(`⚠️ Correo «${kind}» no salió (${last.reason})`);
   logResult(kind, false, last.reason);
+  alertEmailFailure(EMAIL_KIND_LABELS[kind] || kind, last.reason);
   return false;
 }
 

@@ -197,7 +197,7 @@ export function migrateExternalProductImages(): Promise<{ ok: number; fail: numb
         .map(r => ({ table: "catalog_products" as const, id: r.id, label: r.label, url: r.url })),
       ...(db.prepare(`SELECT id, name AS label, image_url AS url FROM payment_methods WHERE image_url LIKE 'http%'`).all() as any[])
         .map(r => ({ table: "payment_methods" as const, id: r.id, label: "pago-" + r.label, url: r.url })),
-      ...(db.prepare(`SELECT id, name AS label, image_url AS url FROM catalog_combos WHERE image_url LIKE 'http%'`).all() as any[])
+      ...(db.prepare(`SELECT id, name AS label, image_url AS url FROM catalog_combos WHERE active = 1 AND image_url LIKE 'http%'`).all() as any[])
         .map(r => ({ table: "catalog_combos" as const, id: r.id, label: /^combo/i.test(r.label) ? r.label : "combo-" + r.label, url: r.url })),
     ];
     let ok = 0, fail = 0, total = 0;
