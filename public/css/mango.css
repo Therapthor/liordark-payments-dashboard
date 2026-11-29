@@ -2446,3 +2446,7 @@ button.mp-kpi:active { transform: scale(0.98); }
 .wc-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 @media (max-width: 700px) { .wc-actions { justify-content: flex-start; } }
 .wc-actions .btn-sm { white-space: nowrap; }
+
+/* Manguito Pro › Agregar clave: casilla «Leer archivos» pegada a su texto */
+#mgp-add .mgp-check { display: flex; justify-content: flex-start; align-items: flex-start; gap: 10px; text-align: left; }
+#mgp-add .mgp-check input { width: 18px; height: 18px; padding: 0; margin: 2px 0 0; flex: none; }
