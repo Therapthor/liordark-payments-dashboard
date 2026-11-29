@@ -64,7 +64,7 @@ import { plansFor, planFor, planExpiresAt, money, wholesalePlansFor } from "../s
 import { isBrainPlatform, extendClientDate } from "../db/brain-platforms";
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { getAccountCodesConfig } from "../db/codes.repository";
-import { listWholesalerTickets, type SupportTicket } from "../db/support-tickets.repository";
+import { listWholesalerTickets, listRepliesByTickets, type SupportTicket, type SupportTicketReply } from "../db/support-tickets.repository";
 import { reportWholesalerProblem, WHOLESALE_REPORT_REASONS } from "../services/support-reports.service";
 import { createCodeLink, countWholesalerLinksToday, findOpenWholesalerLink } from "../db/code-links.repository";
 import { codeWaitMinutes } from "../services/code-requests.service";
@@ -773,7 +773,7 @@ router.post("/clients/:profileId/renewal-marker", (req, res) => {
 
 // ── SOPORTE (reportes a nombre de un cliente + restablecer límite de códigos) ──
 
-function ticketForWholesaler(t: SupportTicket) {
+function ticketForWholesaler(t: SupportTicket, replies: SupportTicketReply[] = []) {
   const label = t.status === "pending" ? "Enviado"
     : t.status === "seen" ? "En revisión"
     : t.kind === "codes" ? "Límite restablecido"
@@ -788,11 +788,14 @@ function ticketForWholesaler(t: SupportTicket) {
     // Con reemplazo van los datos de la cuenta nueva (para pasárselos al cliente).
     detail: t.resolution === "replaced" || t.kind === "codes" ? t.resolutionMessage : "",
     createdAt: t.createdAt, attendedAt: t.attendedAt,
+    replies: replies.map(r => ({ id: r.id, text: r.text, at: r.createdAt })),
   };
 }
 
 router.get("/support/tickets", (req, res) => {
-  res.json({ tickets: listWholesalerTickets(wid(req)).map(ticketForWholesaler), reasons: WHOLESALE_REPORT_REASONS });
+  const list = listWholesalerTickets(wid(req));
+  const replies = listRepliesByTickets(list.map(t => t.id));
+  res.json({ tickets: list.map(t => ticketForWholesaler(t, replies.get(t.id) ?? [])), reasons: WHOLESALE_REPORT_REASONS });
 });
 
 router.post("/support/tickets", (req, res) => {

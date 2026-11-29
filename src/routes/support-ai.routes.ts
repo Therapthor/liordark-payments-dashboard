@@ -10,9 +10,12 @@ import * as repo from "../db/support-ai.repository";
 import {
   LIMITS, GREETINGS, TOPICS, hashIp, aiAvailable, guardMessage, handleCustomerMessage, handoffChat, closeChat,
   customerView, saveChatImage, uploadPath, adminConfigView, saveSupportConfig, addSupportCredential,
-  editSupportCredential, deleteSupportCredential, testSupportConnection, adminListView, adminChatView, adminReply,
+  editSupportCredential, deleteSupportCredential, testSupportConnection, adminReply,
   adminClose, isBusy,
 } from "../services/support-ai.service";
+import {
+  adminListViewFull, adminChatViewFull, chatAccounts, sendCodeToChat, getQuickReplies, saveQuickReplies, resetQuickReplies,
+} from "../services/support-ai-admin.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
 // ─────────────────────────────────────────────────────────────
@@ -224,14 +227,14 @@ supportAiAdminRoutes.get("/chats", (req, res) => {
   const f = String(req.query.filter || "active");
   const filter = (["active", "waiting", "closed", "all"] as const).find(x => x === f) || "active";
   res.setHeader("Cache-Control", "no-store");
-  res.json({ chats: adminListView(filter), counts: repo.chatCounts() });
+  res.json({ chats: adminListViewFull(filter), counts: repo.chatCounts() });
 });
 supportAiAdminRoutes.get("/chats/:id", (req, res) => {
   const chat = repo.getChat(Number(req.params.id));
   if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
   if (chat.adminUnread) repo.updateChat(chat.id, { adminUnread: 0 });
   res.setHeader("Cache-Control", "no-store");
-  res.json(adminChatView(chat));
+  res.json(adminChatViewFull(chat));
 });
 supportAiAdminRoutes.get("/chats/:id/image/:img", (req, res) => {
   const chat = repo.getChat(Number(req.params.id));
@@ -246,13 +249,39 @@ supportAiAdminRoutes.post("/chats/:id/reply", (req, res) => {
   if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
   const err = adminReply(chat, String(req.body?.text ?? ""));
   if (err) { res.status(400).json({ message: err }); return; }
-  res.json(adminChatView(repo.getChat(chat.id)!));
+  res.json(adminChatViewFull(repo.getChat(chat.id)!));
 });
 supportAiAdminRoutes.post("/chats/:id/close", (req, res) => {
   const chat = repo.getChat(Number(req.params.id));
   if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
   adminClose(chat);
   emitDashboardEvent({ type: "support_chat", id: chat.id, kind: "closed" });
-  res.json(adminChatView(repo.getChat(chat.id)!));
+  res.json(adminChatViewFull(repo.getChat(chat.id)!));
+});
+
+// Cuentas del cliente del chat (vigentes con sus códigos, y vencidas).
+supportAiAdminRoutes.get("/chats/:id/accounts", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  const data = chatAccounts(chat);
+  if (!data) { res.status(409).json({ message: "El cliente no inició sesión: no hay cuentas que mostrar." }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(data);
+});
+// «Enviar código al chat»: mismo límite de 3 consultas al día por cuenta.
+supportAiAdminRoutes.post("/chats/:id/send-code", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  const r = sendCodeToChat(chat, Number(req.body?.accountId));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  emitDashboardEvent({ type: "support_chat", id: chat.id, kind: "message" });
+  res.json({ ...adminChatViewFull(repo.getChat(chat.id)!), remaining: r.remaining });
+});
+// Respuestas rápidas editables.
+supportAiAdminRoutes.get("/quick-replies", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json({ replies: getQuickReplies() }); });
+supportAiAdminRoutes.post("/quick-replies", (req, res) => {
+  const err = req.body?.reset ? (resetQuickReplies(), null) : saveQuickReplies(req.body);
+  if (err) { res.status(400).json({ message: err }); return; }
+  res.json({ replies: getQuickReplies() });
 });
 void fs;

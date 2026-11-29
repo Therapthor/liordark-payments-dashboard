@@ -6,6 +6,7 @@ import {
 import {
   createSupportTicket, findOpenTicketForAccount, countTicketsTodayForClient, getSupportTicketById,
   markSupportTicketSeen, markSupportTicketResolved, listClientTickets, type SupportTicket,
+  addSupportTicketReply, listRepliesByTickets, type SupportTicketReply,
 } from "../db/support-tickets.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
@@ -120,6 +121,7 @@ export type ClientTicketView = {
   id: number; kind: string; platform: string; platformTag: string; accountEmail: string; profileName: string;
   problem: string; status: "pending" | "seen" | "attended"; resolution: string; resolutionLabel: string;
   createdAt: string; reviewedAt: string | null; attendedAt: string | null;
+  replies: { id: number; text: string; at: string }[];
 };
 
 const RESOLUTION_LABEL: Record<string, string> = {
@@ -130,13 +132,16 @@ const RESOLUTION_LABEL: Record<string, string> = {
 };
 
 export function listClientTicketViews(phone: string): ClientTicketView[] {
-  return listClientTickets(phone).map(t => ({
+  const tickets = listClientTickets(phone);
+  const replies = listRepliesByTickets(tickets.map(t => t.id));
+  return tickets.map(t => ({
     id: t.id, kind: t.kind, platform: t.platform, platformTag: t.platformTag, accountEmail: t.accountEmail,
     profileName: t.profileName, problem: t.problem, status: t.status, resolution: t.resolution,
     resolutionLabel: t.kind === "codes" && t.status === "attended"
       ? "Te restablecimos los intentos de códigos"
       : RESOLUTION_LABEL[t.resolution] || (t.status === "attended" ? "Atendido" : ""),
     createdAt: t.createdAt, reviewedAt: t.reviewedAt, attendedAt: t.attendedAt,
+    replies: (replies.get(t.id) ?? []).map(r => ({ id: r.id, text: r.text, at: r.createdAt })),
   }));
 }
 
@@ -352,6 +357,31 @@ export function resetCodesForTicket(id: number): { ok: true; ticket: SupportTick
   const ticket = markSupportTicketResolved(id, "solved", message);
   if (before.status !== "attended") wholesalerUpdate(before, message);
   return { ok: true, ticket: ticket ?? before, message };
+}
+
+export const MAX_REPLY_CHARS = 600;
+
+/** El equipo responde un reporte con un mensaje: se guarda bajo el reporte y
+ *  avisa en la campanita (y por correo, si el cliente tiene) o al mayorista.
+ *  Nunca por WhatsApp. */
+export function replyToTicket(id: number, rawText: string):
+  { ok: true; reply: SupportTicketReply } | { ok: false; status: number; message: string } {
+  const ticket = getSupportTicketById(id);
+  if (!ticket) return { ok: false, status: 404, message: "Reporte no encontrado." };
+  if (ticket.kind === "system" || (!ticket.clientPhone && !ticket.wholesalerId)) {
+    return { ok: false, status: 400, message: "Este aviso es automático: no tiene a quién responder." };
+  }
+  const text = String(rawText ?? "").replace(/\u0000/g, "").trim();
+  if (!text) return { ok: false, status: 400, message: "Escribe el mensaje." };
+  if (text.length > MAX_REPLY_CHARS) return { ok: false, status: 400, message: `Máximo ${MAX_REPLY_CHARS} letras.` };
+  const reply = addSupportTicketReply(id, text);
+  if (ticket.wholesalerId) {
+    wholesalerUpdate(ticket, `💬 Soporte respondió tu reporte de ${clientRef(ticket)}:\n${text}`);
+  } else {
+    createCustomerNotification(ticket.clientPhone, "support_update", ticket.platform, ticket.accountEmail,
+      `💬 Soporte respondió tu reporte de ${platformTitle(ticket.platform)}:\n${text}`);
+  }
+  return { ok: true, reply };
 }
 
 export type ReplaceOption = {

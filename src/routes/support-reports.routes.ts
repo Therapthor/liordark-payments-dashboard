@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { listSupportTickets, countPendingSupportTickets, getSupportTicketById } from "../db/support-tickets.repository";
+import { listSupportTickets, countPendingSupportTickets, getSupportTicketById, listRepliesByTickets } from "../db/support-tickets.repository";
 import {
-  setTicketInReview, resolveTicketActive, resolveTicketSolved, resolveTicketReactivated, replaceOptions, replaceTicketAccount, resetCodesForTicket,
+  replyToTicket, setTicketInReview, resolveTicketActive, resolveTicketSolved, resolveTicketReactivated, replaceOptions, replaceTicketAccount, resetCodesForTicket,
 } from "../services/support-reports.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -14,7 +14,9 @@ import {
 const router = Router();
 
 router.get("/tickets", (_req, res) => {
-  res.json({ tickets: listSupportTickets(), pendingCount: countPendingSupportTickets() });
+  const tickets = listSupportTickets();
+  const replies = listRepliesByTickets(tickets.map(t => t.id));
+  res.json({ tickets: tickets.map(t => ({ ...t, replies: replies.get(t.id) ?? [] })), pendingCount: countPendingSupportTickets() });
 });
 
 router.get("/count", (_req, res) => {
@@ -51,6 +53,13 @@ router.post("/tickets/:id/reset-codes", (req, res) => {
   const result = resetCodesForTicket(Number(req.params.id));
   if (!result.ok) return res.status(400).json({ message: result.message });
   res.json(result);
+});
+
+// Responder un reporte con un mensaje (campanita + correo del cliente, o campanita del mayorista).
+router.post("/tickets/:id/reply", (req, res) => {
+  const result = replyToTicket(Number(req.params.id), String(req.body?.text ?? ""));
+  if (!result.ok) return res.status(result.status).json({ message: result.message });
+  res.status(201).json({ reply: result.reply });
 });
 
 router.get("/tickets/:id/replace-options", (req, res) => {

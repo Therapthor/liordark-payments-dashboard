@@ -1217,34 +1217,34 @@
 
       </section>
 
-      <!-- ═══════════ VISTA: SOPORTES (reportes «sin suscripción» de liordark.com) ═══════════ -->
-      <section id="view-soportes" class="view" hidden>
+      <!-- ═══════════ VISTA: SOPORTES (reportes de clientes, chats con IA y desbloqueos) ═══════════ -->
+      <section id="view-soportes" class="view sp" hidden>
         <div class="panel-header standalone">
           <h2>🛟 Soportes</h2>
         </div>
-        <div class="config-subnav soportes-tabs" role="tablist">
-          <button class="config-subnav-item active" data-soportes-tab="reports" type="button" role="tab">📋 Reportes</button>
-          <button class="config-subnav-item" data-soportes-tab="chats" type="button" role="tab">💬 Chats <span class="tab-badge-alert" id="chats-badge" hidden>0</span></button>
+        <div class="sp-tabs" role="tablist" aria-label="Soportes">
+          <button class="sp-tab active" data-soportes-tab="reports" type="button" role="tab">📋 Reportes <span class="sp-count" id="sp-count-reports" hidden>0</span></button>
+          <button class="sp-tab" data-soportes-tab="chats" type="button" role="tab">💬 Chats IA <span class="sp-count" id="chats-badge" hidden>0</span></button>
+          <button class="sp-tab" data-soportes-tab="unlocks" type="button" role="tab">🔓 Desbloqueos <span class="sp-count" id="sp-count-unlocks" hidden>0</span></button>
         </div>
+
+        <!-- Reportes: ver js/soportes.js -->
         <div id="soportes-reports">
-        <p class="panel-hint">Cuentas «sin suscripción» que reportan los clientes desde liordark.com (una vez por cuenta) y los reportes de los mayoristas desde su panel (🏪), incluidos los pedidos de restablecer el límite de códigos. «En revisión», «Tiene suscripción» y «Listo» le avisan al cliente o al mayorista en su campanita 🔔; «Reemplazar cuenta» además te da el mensaje con sus datos nuevos para WhatsApp.</p>
-        <div class="config-subnav">
-          <button class="config-subnav-item active" data-soportes-filter="open" type="button">Pendientes <span id="soportes-open-count"></span></button>
-          <button class="config-subnav-item" data-soportes-filter="done" type="button">Resueltos</button>
-          <button class="config-subnav-item" data-soportes-filter="all" type="button">Todos</button>
-        </div>
-        <div class="mp-kpis" id="soportes-kpis" aria-label="Resumen de soportes"></div>
-        <div id="soportes-list" class="soportes-list"></div>
-        <p id="soportes-empty" class="feed-empty" hidden>No hay reportes pendientes 🎉</p>
+          <div class="sp-filters">
+            <button class="sp-filter active" data-soportes-filter="open" type="button">Pendientes <span id="soportes-open-count"></span></button>
+            <button class="sp-filter" data-soportes-filter="done" type="button">Resueltos</button>
+            <button class="sp-filter" data-soportes-filter="all" type="button">Todos</button>
+          </div>
+          <div id="soportes-list" class="sp-list"></div>
+          <p id="soportes-empty" class="sp-empty" hidden>No hay reportes pendientes 🎉</p>
         </div>
 
         <!-- Chats con IA de liordark.com: ver js/soporte-ia-admin.js -->
         <div id="soportes-chats" hidden>
-          <p class="panel-hint">Chats del soporte con IA de liordark.com. «Esperando persona» = el cliente (o la IA) pidió que alguien le responda: ábrelo y escribe abajo; el cliente te ve en vivo. Las imágenes se borran a los 30 días; el texto se queda.</p>
-          <div class="config-subnav">
-            <button class="config-subnav-item active" data-chats-filter="active" type="button">Activos</button>
-            <button class="config-subnav-item" data-chats-filter="waiting" type="button">Esperando persona <span id="chats-waiting-count"></span></button>
-            <button class="config-subnav-item" data-chats-filter="closed" type="button">Cerrados</button>
+          <div class="sp-filters">
+            <button class="sp-filter active" data-chats-filter="active" type="button">Activos</button>
+            <button class="sp-filter" data-chats-filter="waiting" type="button">Esperando persona <span id="chats-waiting-count"></span></button>
+            <button class="sp-filter" data-chats-filter="closed" type="button">Cerrados</button>
           </div>
           <div class="sca-grid">
             <div id="chats-list" class="sca-list"></div>
@@ -1254,14 +1254,41 @@
                 <div class="sca-dinfo" id="chat-info"></div>
                 <button class="btn-secondary btn-sm" id="chat-close" type="button">Cerrar chat</button>
               </div>
+              <div class="sp-quick" id="chat-quick" aria-label="Respuestas rápidas">
+                <button type="button" class="sp-q" data-q="welcome">👋 Bienvenida</button>
+                <button type="button" class="sp-q" data-q="code">🔑 Revisar código</button>
+                <button type="button" class="sp-q" data-q="account">📋 Ver cuenta</button>
+                <button type="button" class="sp-q" data-q="bye">🙏 Despedida y cerrar</button>
+                <button type="button" class="sp-q sp-q-edit" data-q="edit" title="Editar los textos" aria-label="Editar los textos">✏️</button>
+              </div>
+              <form class="sp-quick-edit" id="chat-quick-edit" hidden>
+                <label>👋 Bienvenida<textarea data-qe="welcome" rows="2" maxlength="1500"></textarea></label>
+                <label>🔑 Mensaje al enviar un código<textarea data-qe="code" rows="2" maxlength="1500"></textarea></label>
+                <label>🙏 Despedida (cierra el chat)<textarea data-qe="bye" rows="2" maxlength="1500"></textarea></label>
+                <div class="sp-row-end">
+                  <button type="button" class="btn-secondary btn-sm" id="chat-quick-reset">Volver a los originales</button>
+                  <button type="submit" class="sp-btn-ink sp-btn-sm">Guardar textos</button>
+                </div>
+              </form>
+              <div class="sp-chat-accounts" id="chat-accounts" hidden></div>
               <div class="sca-msgs" id="chat-msgs"></div>
               <form class="sca-reply" id="chat-reply" autocomplete="off">
                 <textarea id="chat-text" rows="2" maxlength="1500" placeholder="Escribe tu respuesta al cliente…"></textarea>
-                <button class="btn-primary" type="submit" id="chat-send">Enviar</button>
+                <button class="sp-btn-ink" type="submit" id="chat-send">Enviar</button>
               </form>
               <p class="text-muted" id="chat-note"></p>
             </div>
           </div>
+        </div>
+
+        <!-- Desbloqueos: pedidos de clientes bloqueados (ver js/soportes.js) -->
+        <div id="soportes-unlocks" hidden>
+          <div class="sp-filters">
+            <button class="sp-filter active" data-unlocks-filter="pending" type="button">Pendientes</button>
+            <button class="sp-filter" data-unlocks-filter="all" type="button">Todos</button>
+          </div>
+          <div id="unlocks-list" class="sp-list"></div>
+          <p id="unlocks-empty" class="sp-empty" hidden>Sin pedidos</p>
         </div>
       </section>
 

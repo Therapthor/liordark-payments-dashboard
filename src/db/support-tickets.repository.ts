@@ -13,6 +13,44 @@ import { findWholesalerById } from "./wholesaler.repository";
 // abierto (ver findOpenTicketForAccount).
 // ─────────────────────────────────────────────────────────────
 
+// Respuestas del equipo a un reporte (el cliente o el mayorista las ve bajo el reporte).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS support_ticket_replies (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id  INTEGER NOT NULL,
+    author     TEXT    NOT NULL DEFAULT 'admin',
+    text       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_support_ticket_replies_ticket ON support_ticket_replies(ticket_id);
+`);
+
+export type SupportTicketReply = { id: number; ticketId: number; author: string; text: string; createdAt: string };
+
+function toReply(r: any): SupportTicketReply {
+  return { id: r.id, ticketId: r.ticket_id, author: r.author, text: r.text, createdAt: r.created_at };
+}
+
+export function addSupportTicketReply(ticketId: number, text: string, author = "admin"): SupportTicketReply {
+  const info = db.prepare(`INSERT INTO support_ticket_replies (ticket_id, author, text) VALUES (?, ?, ?)`).run(ticketId, author, text);
+  return toReply(db.prepare(`SELECT * FROM support_ticket_replies WHERE id = ?`).get(info.lastInsertRowid));
+}
+
+/** Respuestas de varios reportes de una vez, agrupadas por reporte (más viejas primero). */
+export function listRepliesByTickets(ticketIds: number[]): Map<number, SupportTicketReply[]> {
+  const out = new Map<number, SupportTicketReply[]>();
+  if (!ticketIds.length) return out;
+  const rows = db.prepare(`
+    SELECT * FROM support_ticket_replies WHERE ticket_id IN (${ticketIds.map(() => "?").join(",")}) ORDER BY id ASC
+  `).all(...ticketIds) as any[];
+  for (const r of rows) {
+    const list = out.get(r.ticket_id) ?? [];
+    list.push(toReply(r));
+    out.set(r.ticket_id, list);
+  }
+  return out;
+}
+
 export type SupportTicketStatus = "pending" | "seen" | "attended";
 export type SupportTicketResolution = "" | "active" | "solved" | "replaced" | "reactivated";
 

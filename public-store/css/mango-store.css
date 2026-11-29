@@ -1139,6 +1139,9 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .sp-steps li { flex: 1 1 90px; padding: 6px 8px; border-radius: 10px; background: #fff; font-size: 12.5px; color: var(--muted); display: grid; }
 .sp-steps li.on { background: var(--leaf-soft); color: var(--leaf-ink); font-weight: 800; }
 .sp-steps li small { font-weight: 600; font-size: 11px; }
+.sp-reply-msg { margin: 8px 0 0; padding: 9px 12px; border-radius: 14px 14px 14px 4px; background: #fff; border: 1px solid #F5D38A; }
+.sp-reply-msg span { font-size: 11.5px; font-weight: 800; color: #8A5600; }
+.sp-reply-msg p { margin: 2px 0 0; font-size: 14px; color: #1D1A17; overflow-wrap: anywhere; }
 .sp-ticket-result { margin: 8px 0 0; font-size: 13.5px; color: var(--leaf-ink); font-weight: 700; }
 .sp-link { background: none; border: 0; padding: 0; color: var(--leaf); font: inherit; text-decoration: underline; cursor: pointer; }
 .sp-web { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--soft); box-shadow: none; }
