@@ -12,9 +12,10 @@ import { mangoEmail, para, esc, STORE_URL } from "./mango-email";
 //   · Correo: a quien tenga uno guardado, sin repetir direcciones, en
 //     segundo plano, de a uno (≤ 2 por segundo, ver email.service.ts), con
 //     reintento de los fallos y pausa automática si fallan 5 seguidos.
-//   · Por tandas diarias: hasta MASIVO_DAILY_CAP correos del masivo por día (el
-//     plan gratis de Resend permite ~100 al día en total) para que siempre
-//     quede cupo para códigos de acceso y compras. Al llegar al tope, o si
+//   · Por tandas diarias: el masivo solo envía mientras el TOTAL de correos del
+//     día (de todo tipo) esté por debajo del tope (50 por defecto; el plan gratis
+//     de Resend permite 100 al día en total), así siempre queda la otra mitad
+//     para códigos de acceso y compras. Al llegar al tope, o si
 //     Resend avisa «cupo agotado», sigue solo al día siguiente a las 6 am.
 //   · El avance vive en SQLite: sobrevive a recargar la página y a reiniciar
 //     el servidor. Al terminar queda bloqueado para siempre.
@@ -33,7 +34,7 @@ const STATE_KEY = "masivo_state";
 const NOTICE_PLATFORM = "LIORDARK"; // la campanita pide una «plataforma»; esta no abre ninguna tarjeta
 const CONSECUTIVE_FAILS_TO_PAUSE = 5;
 const CAP_KEY = "masivo_daily_cap";
-const DEFAULT_DAILY_CAP = 70;
+const DEFAULT_DAILY_CAP = 50;
 const RESUME_HOUR_LIMA = 6;
 const MAX_ATTEMPTS = 2; // 1 vuelta + 1 reintento al final de la cola (cada envío ya reintenta pasajeros por dentro)
 
@@ -147,7 +148,7 @@ export function masivoOverview() {
   const state = getMasivoState();
   return {
     state, progress: masivoProgress(),
-    daily: { cap: masivoDailyCap(), sentToday: emailsSentToday("masivo"), quotaHit: emailQuotaHitToday().hit },
+    daily: { cap: masivoDailyCap(), sentToday: emailsSentToday(), masivoToday: emailsSentToday("masivo"), quotaHit: emailQuotaHitToday().hit },
     counts: state.status === "idle" ? audienceCounts() : null,
     emailConfigured: isEmailConfigured(),
     defaults: { subject: DEFAULT_SUBJECT, message: DEFAULT_MESSAGE },
@@ -247,7 +248,7 @@ async function loop(): Promise<void> {
       const next = db.prepare(`SELECT email FROM masivo_recipients WHERE status = 'pending' ORDER BY attempts, rowid LIMIT 1`).get() as { email: string } | undefined;
       if (!next) { finish(); return; }
       if (emailQuotaHitToday().hit) { waitForTomorrow("Resend avisó cupo agotado"); return; }
-      if (emailsSentToday("masivo") >= masivoDailyCap()) { waitForTomorrow("tanda del día completa"); return; }
+      if (emailsSentToday() >= masivoDailyCap()) { waitForTomorrow("tanda del día completa"); return; }
       const state = getMasivoState();
       db.prepare(`UPDATE masivo_recipients SET status = 'sending' WHERE email = ?`).run(next.email);
       const { html, text } = renderMasivoEmail(state.subject, state.message);

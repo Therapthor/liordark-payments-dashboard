@@ -85,7 +85,7 @@
       const d = o.daily || { cap: 0, sentToday: 0, quotaHit: false };
       const waiting = st.status === "running" && st.waitUntil && Date.parse(st.waitUntil) > Date.now();
       if (waiting) $("masivo-run-title").textContent = "🌙 Tanda de hoy lista: sigue solo mañana a las 6 am";
-      $("masivo-daily").textContent = `Hoy salieron ${n(d.sentToday)} de ${n(d.cap)} correos del masivo.` + (d.quotaHit ? " El servicio de correo avisó que se acabó el cupo de hoy." : "");
+      $("masivo-daily").textContent = `Hoy salieron ${n(d.sentToday)} correos en total (${n(d.masivoToday || 0)} del masivo). El masivo se detiene al llegar a ${n(d.cap)} en el día.` + (d.quotaHit ? " El servicio de correo avisó que se acabó el cupo de hoy." : "");
       if (document.activeElement !== $("masivo-cap-input")) $("masivo-cap-input").value = d.cap || "";
       $("masivo-pause-btn").hidden = st.status !== "running";
       $("masivo-resume-btn").hidden = st.status !== "paused";
