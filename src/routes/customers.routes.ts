@@ -27,6 +27,8 @@ import crypto from "crypto";
 import { revokeCustomerSessions, listSecurityEvents, listBlockedIps, setIpLoginFailures, customerIpLocks, listIpFailureLocks } from "../db/security.repository";
 import { banForFraud } from "../services/security.service";
 import { unlockCustomerLogin, unlockWholesalerLogin, unlockAllTemporaryBlocks } from "../services/login-unlock.service";
+import { listUnlockRequests, getUnlockRequest, decideUnlockRequest } from "../db/login-unlock-requests.repository";
+import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { findWholesalerById, listLockedWholesalers } from "../db/wholesaler.repository";
 
 // ─────────────────────────────────────────────────────────────
@@ -61,6 +63,37 @@ function lockedUntilOf(phoneLock: string | null, ipLock: string | undefined): st
 // registro web. Estos últimos no tienen contraseña ni se pueden
 // suspender/banear desde acá (id: null) — son solo un registro, no una
 // cuenta de login real.
+// ── Pedidos de desbloqueo (tienda: «Pedir que me desbloqueen») ──
+
+router.get("/unlock-requests", (req, res) => {
+  const pendingOnly = String(req.query.status ?? "pending") !== "all";
+  res.json(listUnlockRequests(pendingOnly).map(r => {
+    const c = findCustomerByPhone(r.phone);
+    return {
+      id: r.id, phone: r.phone, note: r.note, status: r.status, createdAt: r.createdAt, decidedAt: r.decidedAt,
+      hasEmail: !!c?.email,
+    };
+  }));
+});
+
+router.post("/unlock-requests/:id/approve", (req, res) => {
+  const r = getUnlockRequest(Number(req.params.id));
+  if (!r) return res.status(404).json({ message: "Pedido no encontrado." });
+  if (!decideUnlockRequest(r.id, "approved")) return res.status(409).json({ message: "Este pedido ya fue atendido." });
+  unlockCustomerLogin(r.phone); // limpia bloqueos y da el pase de 24 h
+  if (findCustomerByPhone(r.phone)) {
+    createCustomerNotification(r.phone, "support_update", "soporte", "", "Tu acceso fue desbloqueado. Ya puedes intentar de nuevo.");
+  }
+  res.json({ ok: true });
+});
+
+router.post("/unlock-requests/:id/reject", (req, res) => {
+  const r = getUnlockRequest(Number(req.params.id));
+  if (!r) return res.status(404).json({ message: "Pedido no encontrado." });
+  if (!decideUnlockRequest(r.id, "rejected")) return res.status(409).json({ message: "Este pedido ya fue atendido." });
+  res.json({ ok: true });
+});
+
 router.get("/", (_req, res) => {
   const accessStats = listAccessClientStats();
   const registeredDigits = new Set(listAllCustomers().map(c => last9(c.phone)));

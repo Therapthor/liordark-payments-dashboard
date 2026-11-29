@@ -14,6 +14,9 @@ import {
   recordCustomerLoginFailure,
   recordCustomerLoginSuccess,
   rememberCustomerPlain,
+  resetCustomerPin,
+  setCustomerEmail,
+  type Customer,
 } from "../db/customer.repository";
 import {
   checkPassword,
@@ -33,6 +36,10 @@ import { clientIp, isPublicIp } from "../services/security.service";
 import { oneAtATime, phoneKey } from "../utils/one-at-a-time.util";
 import { isSafeEmail } from "../utils/email.util";
 import { createPinLink, PIN_EMAIL_LINK_MINUTES } from "../db/pin-links.repository";
+import { allowSmsSend, issueSmsCode, verifySmsCode, consumeResetToken, smsAvailable, SMS_RESEND_SEC } from "../services/sms-pin-reset.service";
+import { unlockCustomerLogin } from "../services/login-unlock.service";
+import { revokeCustomerSessions } from "../db/security.repository";
+import { hasPendingUnlockRequest, countUnlockRequestsFromIp, createUnlockRequest, unlockIpHash } from "../db/login-unlock-requests.repository";
 import { sendWelcomeEmail, pinResetEmail, emailChangedNotice } from "../services/customer-update-email.service";
 
 const router = Router();
@@ -293,11 +300,11 @@ router.post("/login", pinLock(async (req, res) => {
   // Pase del admin («Quitar bloqueo»): entra aunque su conexión esté bloqueada.
   const pass = hasLoginPass("cliente", phone);
   const ipLock = pass ? null : ipLockedResponse(req);
-  if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message });
+  if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message, locked: ipLock.status === 429 });
 
   const lock = customerLockoutStatus(phone);
   if (lock.locked) {
-    return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds });
+    return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds, locked: true });
   }
 
   const customer = findCustomerByPhone(phone);
@@ -305,7 +312,7 @@ router.post("/login", pinLock(async (req, res) => {
     recordCustomerLoginFailure(phone);
     recordIpFailure(req, phone);
     const lockedNow = lockAfterFailure(req, phone, pass);
-    if (lockedNow) return res.status(429).json({ message: lockedNow });
+    if (lockedNow) return res.status(429).json({ message: lockedNow, locked: true });
     return res.status(401).json({ message: "Celular o PIN incorrectos. Te queda 1 intento antes de un bloqueo temporal." });
   }
   // Ya verificó su correo: el PIN deja de servir para entrar.
@@ -345,13 +352,13 @@ router.post("/quick", pinLock(async (req, res) => {
   }
   const lock = customerLockoutStatus(phone);
   if (lock.locked) {
-    return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds });
+    return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds, locked: true });
   }
   if (!(await checkPassword(pin, existing.passwordHash))) {
     recordCustomerLoginFailure(phone);
     recordIpFailure(req, phone);
     const lockedNow = lockAfterFailure(req, phone, pass);
-    if (lockedNow) return res.status(429).json({ message: lockedNow });
+    if (lockedNow) return res.status(429).json({ message: lockedNow, locked: true });
     return res.status(401).json({ message: "Celular o PIN incorrectos.", existing: true });
   }
   if (existing.emailVerified || existing.phoneLoginOff) {
@@ -391,6 +398,102 @@ router.post("/forgot", async (req, res) => {
   const { subject, html } = pinResetEmail("https://liordark.com/cambiar-pin/" + link.token, PIN_EMAIL_LINK_MINUTES);
   sendEmail(customer.email, subject, html).catch(() => { /* sendEmail ya registra el error */ });
   res.json({ ok: true, message: RESET_GENERIC });
+});
+
+// ═════════ «¿Olvidaste tu PIN?» por SMS (autoatención) ═════════
+
+const SMS_GENERIC = "Si tu número está registrado, te llegará un SMS con un código de 4 dígitos.";
+const SMS_DOWN = "Por ahora no podemos enviar SMS. Escríbenos en Soporte.";
+
+/** Solo el cliente antiguo que aún entra con PIN puede recuperarlo por SMS. */
+function usesPin(c: Customer | null): c is Customer {
+  return !!c && !c.emailVerified && !c.phoneLoginOff && !isCustomerSuspended(c) && !isPhoneBlocked(c.phone);
+}
+
+router.post("/pin-sms/send", async (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ message: "Escribe tu celular de 9 dígitos (empieza con 9)." });
+  const pass = hasLoginPass("cliente", phone);
+  const ipLock = pass ? null : ipLockedResponse(req);
+  if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message, locked: ipLock.status === 429 });
+  const lock = customerLockoutStatus(phone);
+  if (lock.locked) return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds, locked: true });
+  if (!smsAvailable()) return res.status(503).json({ message: SMS_DOWN });
+
+  const gate = allowSmsSend(phone, clientIp(req));
+  if (!gate.ok) {
+    if (gate.reason === "global") return res.status(503).json({ message: SMS_DOWN });
+    if (gate.reason === "cooldown") return res.status(429).json({ message: `Espera ${gate.retryAfterSec} s para pedir otro código.`, retryAfterSeconds: gate.retryAfterSec });
+    return res.status(429).json({ message: "Pediste demasiados códigos hoy. Prueba mañana o escríbenos en Soporte.", retryAfterSeconds: gate.retryAfterSec });
+  }
+  if (usesPin(findCustomerByPhone(phone))) {
+    // Sin esperar el envío: la respuesta tarda igual exista la cuenta o no.
+    issueSmsCode(phone).catch(() => { /* ya se registra el error */ });
+  }
+  res.json({ ok: true, message: SMS_GENERIC, resendInSeconds: SMS_RESEND_SEC });
+});
+
+router.post("/pin-sms/verify", (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ message: BAD_CODE });
+  const pass = hasLoginPass("cliente", phone);
+  const ipLock = pass ? null : ipLockedResponse(req);
+  if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message, locked: ipLock.status === 429 });
+  const lock = customerLockoutStatus(phone);
+  if (lock.locked) return res.status(429).json({ message: lockedMessage(lock.retryAfterSeconds), retryAfterSeconds: lock.retryAfterSeconds, locked: true });
+  if (!allowVerify("pinsms:" + phone.slice(-9), clientIp(req))) {
+    return res.status(429).json({ message: "Demasiados intentos. Espera un rato y vuelve a probar." });
+  }
+  const result = verifySmsCode(phone, String(req.body?.code ?? ""));
+  if (!result.ok) {
+    return res.status(400).json({
+      message: result.reason === "locked" ? "Demasiados intentos con ese código. Toca «Reenviar código» para recibir uno nuevo." : BAD_CODE,
+      codeLocked: result.reason === "locked",
+    });
+  }
+  res.json({ ok: true, resetToken: result.resetToken });
+});
+
+router.post("/pin-sms/reset", async (req, res) => {
+  const pin = String(req.body?.pin ?? "");
+  if (!/^\d{4}$/.test(pin)) return res.status(400).json({ message: "El PIN debe ser de 4 números." });
+  const rawEmail = String(req.body?.email ?? "").trim();
+  const email = rawEmail ? cleanNewEmail(rawEmail) : null;
+  if (rawEmail && !email) return res.status(400).json({ message: "Ese correo no es válido. Revísalo o déjalo en blanco." });
+
+  const phone9 = consumeResetToken(String(req.body?.resetToken ?? ""));
+  if (!phone9) return res.status(410).json({ message: "Tu código venció. Empieza de nuevo.", expired: true });
+  const customer = findCustomerByPhone(phone9);
+  if (!usesPin(customer)) return res.status(403).json({ message: "No pudimos cambiar tu PIN. Escríbenos en Soporte." });
+
+  resetCustomerPin(customer.id, await hashPassword(pin), pin);
+  unlockCustomerLogin(customer.phone);
+  revokeCustomerSessions(customer.id); // cualquier sesión anterior se cierra
+  // Correo (opcional): se guarda SIN verificar; la tienda le pide confirmarlo al entrar.
+  const owner = email ? findCustomerByEmail(email) : null;
+  if (email && (!owner || owner.id === customer.id)) setCustomerEmail(customer.id, email);
+  recordCustomerLoginSuccess(customer.phone);
+  setSessionCookie(res, customer.id);
+  res.json({ ok: true, phone: customer.phone, mustVerifyEmail: true });
+});
+
+// ═════════ Pedir desbloqueo (lo aprueba el dueño a mano desde el panel) ═════════
+
+const MAX_UNLOCK_REQUESTS_PER_IP_DAY = 3;
+
+router.post("/unlock-request", (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ message: "Escribe tu celular de 9 dígitos (empieza con 9)." });
+  const note = String(req.body?.note ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200);
+  const ih = unlockIpHash(clientIp(req));
+  if (countUnlockRequestsFromIp(ih) >= MAX_UNLOCK_REQUESTS_PER_IP_DAY) {
+    return res.status(429).json({ message: "Ya enviaste varios pedidos hoy. Escríbenos en Soporte." });
+  }
+  if (!hasPendingUnlockRequest(phone)) {
+    const id = createUnlockRequest(phone, note, ih);
+    emitDashboardEvent({ type: "unlock_request", id });
+  }
+  res.json({ ok: true, message: "Listo. Revisaremos tu pedido y te avisaremos." });
 });
 
 // ═════════ Con sesión: verificar o cambiar el correo ═════════

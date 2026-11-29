@@ -55,6 +55,8 @@ import { pinLinkAdminRoutes, pinLinkRoutes } from "./routes/pin-link.routes";
 import { saleLinksAdminRoutes, openSaleLinkPage } from "./routes/sale-links.routes";
 import { cleanPinLinks } from "./db/pin-links.repository";
 import { cleanThrottleAndCodes } from "./services/email-login.service";
+import { cleanSmsPinData } from "./services/sms-pin-reset.service";
+import { cleanOldUnlockRequests } from "./db/login-unlock-requests.repository";
 import { ensureWelcomeColumn, mergeDuplicateCustomers } from "./db/customer.repository";
 import { runOneTimeRepairs } from "./services/one-time-repairs.service";
 import { mediaFilePath, migrateExternalProductImages } from "./services/product-media.service";
@@ -450,7 +452,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   setInterval(runArchiveExpiredAccounts, ARCHIVE_INTERVAL_MS);
 
   // Curso: pedidos que nunca se pagaron (más de 1 día) se borran.
-  const cleanCourse = () => { try { cleanOldPendingPurchases(); cleanOldCodeLinks(); cleanPinLinks(); cleanThrottleAndCodes(); cleanOldPlanOrders(); cleanOldLoginTraces(); cleanOldIpFailures(); } catch { /* no crítico */ } };
+  const cleanCourse = () => { try { cleanOldPendingPurchases(); cleanOldCodeLinks(); cleanPinLinks(); cleanThrottleAndCodes(); cleanSmsPinData(); cleanOldUnlockRequests(); cleanOldPlanOrders(); cleanOldLoginTraces(); cleanOldIpFailures(); } catch { /* no crítico */ } };
   cleanCourse();
   setInterval(cleanCourse, ARCHIVE_INTERVAL_MS);
 

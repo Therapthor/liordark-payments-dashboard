@@ -1228,7 +1228,11 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
    Claro y premium: brillo mango arriba, ícono en degradado, 4 casillas,
    botón tinta oscura y acciones en píldoras. */
 #email-reminder-modal .modal-card.mp-verify,
-#auth-modal .modal-card:has(#code-card:not([hidden])) {
+#auth-modal .modal-card:has(#code-card:not([hidden])),
+#auth-modal .modal-card:has(#forgot-card:not([hidden])),
+#auth-modal .modal-card:has(#pin-code-card:not([hidden])),
+#auth-modal .modal-card:has(#pin-new-card:not([hidden])),
+#auth-modal .modal-card:has(#unlock-card:not([hidden])) {
   background: radial-gradient(120% 55% at 50% 0%, #FFF4D6 0%, #FFFBF2 40%, #FFFFFF 75%);
   overflow-x: hidden;
 }
@@ -1271,7 +1275,7 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .otp-cell.active:empty::after { content: ""; width: 2px; height: 26px; border-radius: 2px; background: #F5A30A; animation: otpCaret 1s steps(1) infinite; }
 @keyframes otpCaret { 50% { opacity: 0; } }
 @keyframes otpIn { from { transform: scale(.88); } to { transform: none; } }
-.otp > #code-input, .otp > #email-code-input {
+.otp > #code-input, .otp > #email-code-input, .otp > #pin-code-input {
   position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
   border: 0; border-radius: 16px; background: transparent; box-shadow: none; outline: none;
   color: transparent; caret-color: transparent; font-size: 16px; letter-spacing: 0; text-indent: -9999px;
@@ -1322,3 +1326,12 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 /* En la pantalla del código el ícono de sobre reemplaza al logo de la tarjeta. */
 .auth-card.mp-verify::before { display: none; }
 .mp-verify .mp-verify-sent:empty { display: none; }
+
+/* Olvidé mi PIN por SMS / pedir desbloqueo — mismas piezas que el código de correo */
+.mp-verify input[type=tel], .mp-verify input[type=text]:not(.code-input), .mp-verify input[type=password], .mp-verify input[type=email] {
+  border-radius: 16px; border: 1.5px solid #E2DCD3; background: #fff; min-height: 52px; text-align: center; font-size: 16px; width: 100%;
+}
+.mp-verify input:focus { border-color: #F5A30A; box-shadow: 0 0 0 4px rgba(245, 163, 10, .18); outline: none; }
+.mp-verify > .btn-link-small, .mp-verify > form + .btn-link-small { display: block; margin: 10px auto 0; text-align: center; }
+.mp-verify > .btn-link-small[hidden] { display: none; }
+.mp-verify .quick-hint { text-align: center; }
