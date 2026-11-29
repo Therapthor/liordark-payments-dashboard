@@ -2491,6 +2491,8 @@ button.mp-kpi:active { transform: scale(0.98); }
 #masivo-form { display: flex; flex-direction: column; gap: 8px; }
 .masivo-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; }
 .masivo-check input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
+.masivo-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 700; }
+.masivo-cap input { width: 96px; min-height: 36px; }
 .masivo-counts { display: flex; flex-wrap: wrap; gap: 8px; }
 .masivo-counts span, .masivo-progress span { background: #FFF3D1; color: #6B4A10; border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
 .masivo-progress { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }

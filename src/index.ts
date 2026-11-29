@@ -517,10 +517,9 @@ function runGenerateExpiryNotifications(): void {
 }
 
 // Recordatorio de vencimiento por CORREO (3 días y 1 día antes, ver
-// expiry-reminder-email.job.ts) — a propósito UNA vez al día, a las 8am
-// hora de Lima (no al arrancar ni cada tanto como los demás jobs): que
-// siempre le llegue al cliente a una hora decente, nunca de madrugada.
-const EMAIL_REMINDER_HOUR_LIMA   = 8;
+// expiry-reminder-email.job.ts) — UNA vez al día a las 6am hora de Lima
+// (regla del dueño). Solo por correo: quien no tiene correo no recibe nada.
+const EMAIL_REMINDER_HOUR_LIMA   = 6;
 const EMAIL_REMINDER_MINUTE_LIMA = 0;
 const LIMA_OFFSET_HOURS = 5; // UTC-5 fijo, sin horario de verano (mismo criterio que limaTodayISO)
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -542,7 +541,7 @@ function runEmailReminders(): void {
 
 function scheduleEmailRemindersDaily(): void {
   const delay = msUntilNextLimaTime(EMAIL_REMINDER_HOUR_LIMA, EMAIL_REMINDER_MINUTE_LIMA);
-  console.log(`📧 Recordatorios de vencimiento por correo: próxima corrida en ${Math.round(delay / 60000)} min (8am Lima)`);
+  console.log(`📧 Recordatorios de vencimiento por correo: próxima corrida en ${Math.round(delay / 60000)} min (6am Lima)`);
   setTimeout(() => {
     runEmailReminders();
     setInterval(runEmailReminders, ONE_DAY_MS);

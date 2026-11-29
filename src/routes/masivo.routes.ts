@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { masivoOverview, validateDraft, renderMasivoEmail, startMasivo, pauseMasivo, resumeMasivo } from "../services/masivo.service";
+import { masivoOverview, validateDraft, renderMasivoEmail, startMasivo, pauseMasivo, resumeMasivo, setMasivoDailyCap } from "../services/masivo.service";
 
 // Pagos › Renovaciones › «📣 Primer masivo» (requiere sesión del panel).
 // Nunca devuelve direcciones de correo.
@@ -33,6 +33,12 @@ router.post("/pause", (_req, res) => {
 router.post("/resume", (_req, res) => {
   const r = resumeMasivo();
   if ("error" in r) return res.status(409).json({ message: r.error });
+  res.json(masivoOverview());
+});
+
+router.post("/daily-cap", (req, res) => {
+  const r = setMasivoDailyCap(req.body?.cap);
+  if ("error" in r) return res.status(400).json({ message: r.error });
   res.json(masivoOverview());
 });
 

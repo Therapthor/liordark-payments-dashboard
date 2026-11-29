@@ -738,6 +738,13 @@
             <div class="masivo-bar"><i id="masivo-bar-fill"></i></div>
             <div class="masivo-progress" id="masivo-progress"></div>
             <p class="form-error" id="masivo-pause-reason" hidden></p>
+            <p class="panel-hint" id="masivo-daily"></p>
+            <div class="masivo-cap">
+              <label for="masivo-cap-input">Correos del masivo por día</label>
+              <input id="masivo-cap-input" type="number" min="10" max="5000" step="10" />
+              <button type="button" class="btn-secondary btn-sm" id="masivo-cap-save">Guardar</button>
+            </div>
+            <p class="panel-hint">Con el plan gratis de Resend (≈100 correos al día en total) deja 70 o menos: así siempre quedan correos para los códigos de acceso y las compras. Con un plan pagado puedes subirlo.</p>
             <button type="button" class="btn-secondary btn-sm" id="masivo-pause-btn">⏸ Pausar</button>
             <button type="button" class="btn-primary btn-sm" id="masivo-resume-btn" hidden>▶ Reanudar</button>
           </div>

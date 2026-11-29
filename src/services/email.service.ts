@@ -88,15 +88,39 @@ let chain: Promise<unknown> = Promise.resolve();
 let lastSentAt = 0;
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+// Cupo del plan de Resend agotado (diario o mensual): no sirve reintentar hasta que se renueve.
+const QUOTA_RE = /quota/i;
 function isTransient(err: any): boolean {
+  if (QUOTA_RE.test(String(err?.name || ""))) return false;
   const code = Number(err?.statusCode);
   return code === 429 || code >= 500 || /rate_limit|application_error|internal_server_error|network|timeout/i.test(String(err?.name || ""));
+}
+
+// Último «cupo agotado» visto (día de Lima). Lo usa el masivo para no gastar el cupo
+// que necesitan los códigos de acceso y las compras.
+let quotaHit: { day: string; kind: string } | null = null;
+const limaDay = (ms = Date.now()) => new Date(ms - 5 * 3600e3).toISOString().slice(0, 10);
+export function emailQuotaHitToday(): { hit: boolean; kind: string } {
+  return quotaHit && quotaHit.day === limaDay() ? { hit: true, kind: quotaHit.kind } : { hit: false, kind: "" };
+}
+/** Correos que salieron hoy (día de Lima), opcionalmente de un tipo. */
+export function emailsSentToday(kind?: EmailKind): number {
+  const since = new Date(Date.parse(limaDay() + "T05:00:00Z")).toISOString().replace("T", " ").slice(0, 19);
+  const r = kind
+    ? db.prepare(`SELECT COUNT(*) AS n FROM email_log WHERE ok = 1 AND kind = ? AND created_at >= ?`).get(kind, since)
+    : db.prepare(`SELECT COUNT(*) AS n FROM email_log WHERE ok = 1 AND created_at >= ?`).get(since);
+  return Number((r as { n: number } | undefined)?.n ?? 0);
 }
 
 async function attemptSend(to: string, subject: string, html: string, text?: string): Promise<{ ok: boolean; transient: boolean; reason: string }> {
   try {
     const { error } = await resend!.emails.send({ from: env.RESEND_FROM_EMAIL, to, subject, html, ...(text ? { text } : {}) });
-    if (error) return { ok: false, transient: isTransient(error), reason: "rejected" };
+    if (error) {
+      // Solo el nombre del error de Resend (ej. daily_quota_exceeded): nunca direcciones ni textos.
+      const name = String((error as any)?.name || (error as any)?.statusCode || "error").replace(/[^a-z0-9_]/gi, "").slice(0, 40);
+      if (QUOTA_RE.test(name)) quotaHit = { day: limaDay(), kind: name };
+      return { ok: false, transient: isTransient(error), reason: "rejected:" + name };
+    }
     return { ok: true, transient: false, reason: "" };
   } catch {
     return { ok: false, transient: true, reason: "error" };

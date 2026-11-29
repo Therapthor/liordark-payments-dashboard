@@ -82,9 +82,14 @@
       $("masivo-progress").innerHTML = chips(p);
       $("masivo-pause-reason").hidden = !st.pauseReason;
       $("masivo-pause-reason").textContent = st.pauseReason || "";
+      const d = o.daily || { cap: 0, sentToday: 0, quotaHit: false };
+      const waiting = st.status === "running" && st.waitUntil && Date.parse(st.waitUntil) > Date.now();
+      if (waiting) $("masivo-run-title").textContent = "🌙 Tanda de hoy lista: sigue solo mañana a las 6 am";
+      $("masivo-daily").textContent = `Hoy salieron ${n(d.sentToday)} de ${n(d.cap)} correos del masivo.` + (d.quotaHit ? " El servicio de correo avisó que se acabó el cupo de hoy." : "");
+      if (document.activeElement !== $("masivo-cap-input")) $("masivo-cap-input").value = d.cap || "";
       $("masivo-pause-btn").hidden = st.status !== "running";
       $("masivo-resume-btn").hidden = st.status !== "paused";
-      if (st.status === "running") timer = setTimeout(load, 2000);
+      if (st.status === "running") timer = setTimeout(load, waiting ? 60000 : 2000);
     }
   }
 
@@ -119,6 +124,10 @@
       } catch (err) { $("masivo-error").textContent = err.message; $("masivo-error").hidden = false; btn.disabled = false; load(); }
     });
     $("masivo-pause-btn").addEventListener("click", async () => { try { render(await api("/pause", { method: "POST" })); } catch (err) { alert(err.message); } });
+    $("masivo-cap-save").addEventListener("click", async () => {
+      try { render(await api("/daily-cap", { method: "POST", body: JSON.stringify({ cap: Number($("masivo-cap-input").value) }) })); }
+      catch (err) { alert(err.message); }
+    });
     $("masivo-resume-btn").addEventListener("click", async () => { try { render(await api("/resume", { method: "POST" })); } catch (err) { alert(err.message); } });
   }
 
