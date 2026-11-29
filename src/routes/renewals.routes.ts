@@ -193,6 +193,20 @@ router.get("/sms/days/:date/csv", (req, res) => {
   res.send(lines.join("\n") + "\n");
 });
 
+// «📱 Probar SMS»: el dueño se manda un SMS de prueba a su propio número (máx. 5 al día).
+const smsTests: number[] = [];
+router.post("/sms/test", async (req, res) => {
+  const digits = String(req.body?.phone ?? "").replace(/\D/g, "").replace(/^51(?=9\d{8}$)/, "");
+  if (!/^9\d{8}$/.test(digits)) return res.status(400).json({ message: "Escribe un celular de 9 dígitos que empiece con 9." });
+  const now = Date.now();
+  while (smsTests.length && now - smsTests[0]! > 86400e3) smsTests.shift();
+  if (smsTests.length >= 5) return res.status(429).json({ message: "Ya hiciste 5 pruebas hoy. Intenta mañana." });
+  smsTests.push(now);
+  const r = await sendSms("51" + digits, "Liordark: prueba de SMS. Si te llega, los SMS funcionan.");
+  if (r.ok) return res.json({ ok: true, message: "✅ El proveedor aceptó el SMS. Debería llegarte en unos segundos." });
+  res.status(502).json({ ok: false, message: "❌ El proveedor rechazó el SMS: " + String(r.error).replace(/\d{6,}/g, "(número)").slice(0, 200) });
+});
+
 router.post("/sms/send", async (req, res) => {
   const date = String(req.body?.date || "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {

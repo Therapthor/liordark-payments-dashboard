@@ -1723,6 +1723,12 @@
       "Un día antes de que venza: 📨 SMS a cada cliente con su link de renovación (cuesta créditos), o ⬇ CSV si prefieres mandarlo tú.";
     initSmsDays();
     document.getElementById("sms-history-btn").addEventListener("click", openSmsHistory);
+    document.getElementById("sms-test-btn").addEventListener("click", async () => {
+      const phone = prompt("Tu celular para la prueba (9 dígitos). Se gasta 1 crédito de SMS:");
+      if (!phone) return;
+      try { const r = await api("/renewals/sms/test", { method: "POST", body: JSON.stringify({ phone }) }); alert(r.message); }
+      catch (err) { alert(err.message || "No se pudo probar el SMS."); }
+    });
   }
 
   // ─────────────────────────────────────────────────────────────

@@ -84,7 +84,10 @@ export async function checkSmsBalance(): Promise<void> {
     }
   } catch (err: any) {
     const status = Number(err?.response?.status);
-    if (status === 401 || status === 403) systemAlert("SMS", "SMS: la clave del proveedor no funciona", `ClickLab/Infobip respondió ${status} al consultar el saldo. Revisa SMS_API_KEY.`);
+    // 401 = clave inválida. 403 = la clave sirve pero no tiene permiso para ver el saldo
+    // (común en claves de ClickLab que solo envían): no es una falla, solo no se puede vigilar el saldo.
+    if (status === 401) systemAlert("SMS", "SMS: la clave del proveedor no funciona", `ClickLab/Infobip respondió 401 (clave inválida) al consultar el saldo. Revisa SMS_API_KEY.`);
+    else if (status === 403) console.log("ℹ️ SMS: la clave no tiene permiso para ver el saldo (se avisará si un envío falla por saldo)");
   }
 }
 
