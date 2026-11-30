@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { paidRenewalRecently } from "../db/renewal-log.repository";
+import { isBrainPlatform } from "../db/brain-platforms";
 import axios from "axios";
 import { tiktokPixelId } from "./marketing.routes";
 import manguitoRoutes from "./manguito.routes";
@@ -276,6 +278,14 @@ async function renewalCheckout(
   if (accountDaysLeft === null || accountDaysLeft <= 0) {
     return { status: 400, body: { message: "Esta cuenta ya no se puede renovar el mismo día — compra una cuenta nueva." } };
   }
+  // Ahora se puede renovar hasta 10 días antes: en las cuentas fuera del
+  // cerebro el pago queda como «✅ Renueva» hasta el cambio de ciclo, así
+  // que un segundo pago del mismo ciclo se perdería. En el cerebro cada pago
+  // suma 30 días a la fecha del cliente, así que ahí sí se puede adelantar.
+  if (!isBrainPlatform(platform) && !isManualActivationPlatform(platform)
+      && account.renewalStatus === "yes" && paidRenewalRecently(phone, platform)) {
+    return { status: 409, body: { message: "Ya pagaste la renovación de esta cuenta. Se aplica al vencer; no tienes que pagar otra vez. 🥭" } };
+  }
 
   try {
     const response = await axios.post(
@@ -428,12 +438,12 @@ function maskName(name: string): string {
 // RENOVAR CON UN SOLO LINK — liordark.com/renovar
 // El mismo enlace para todos (difusión o SMS): el cliente escribe su
 // celular y entra directo a su link de pago con TODAS sus cuentas que
-// vencen en los próximos 3 días (los avisos salen 1 día antes; por su
-// cuenta puede adelantarse hasta 3 días). Mismo descuento por 2 o más y mismo pago Yape automático que el
+// vencen en los próximos 10 días (se puede renovar desde 10 días antes;
+// los días se suman a su fecha, no pierde nada). Mismo descuento por 2 o más y mismo pago Yape automático que el
 // 💬 Reno-manual). Solo se muestra plataforma, días y precio — nunca
 // correos ni contraseñas — y con límite de intentos por conexión.
 // ─────────────────────────────────────────────────────────────
-const SELF_RENEW_WINDOW_DAYS = 3;
+const SELF_RENEW_WINDOW_DAYS = 10; // se puede renovar desde 10 días antes de vencer
 const renewLookupLimit = loginRateLimit("renew-lookup", 10, 10 * 60 * 1000);
 
 router.post("/renew-lookup", renewLookupLimit, (req, res) => {

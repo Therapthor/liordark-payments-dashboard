@@ -882,6 +882,11 @@
   // tarjeta exacta unos segundos (mismo criterio platform+email que ya
   // usa accountKey() para identificar cuentas sin id).
   let pendingHighlight = null;
+  // Se puede renovar desde 10 días antes de vencer (los días se suman a su
+  // fecha). Si Soporte le mandó el cuadro «Renovar», esa cuenta se puede
+  // renovar aunque falte más.
+  const RENEW_WINDOW_DAYS = 10;
+  let forceRenewKey = "";
 
   function applyPendingHighlight() {
     if (!pendingHighlight) return;
@@ -1129,7 +1134,11 @@
   window.LiordarkStore = {
     platformChip, openProductDetail, openComboBuilder, goto: (page) => switchPage(page),
     // Chat de Soporte › «Renovar ahora»: lleva a Mis cuentas y resalta esa cuenta.
-    showAccount: (platform, email) => { pendingHighlight = { platform, email }; switchPage("dashboard"); },
+    showAccount: (platform, email, opts) => {
+      pendingHighlight = { platform, email };
+      if (opts && opts.renew) forceRenewKey = (String(platform) + "|" + String(email)).toLowerCase();
+      switchPage("dashboard");
+    },
     // Chat de Soporte › «Ingresar»: al entrar, se vuelve a abrir el mismo chat (sigue la conversación).
     login: () => requireAuth(() => { if (window.LiordarkSupport) window.LiordarkSupport.open(); }),
   };
@@ -2111,7 +2120,8 @@
   // ─────────────────────────────────────────────────────────────
   // RENOVACIONES — ahora solo desde Mis cuentas, por sesión (ya no hay
   // lookup público por celular). El botón de "Renovar" en cada cuenta
-  // activa solo aparece con 1 día o menos para vencer (ver
+  // activa aparece desde 10 días antes de vencer, o siempre si Soporte le
+  // mandó el cuadro «Renovar» (ver
   // successAccountHtml / initDashboardRenewals, arriba).
   // ─────────────────────────────────────────────────────────────
 
@@ -2314,10 +2324,13 @@
     // mismo día de vencer (o ya vencida) ya no da tiempo: se ofrece
     // comprar una cuenta nueva en vez de dejar pagar una renovación que no
     // se va a aplicar.
-    const dueSoon = a.daysLeft !== null && a.daysLeft !== undefined && a.daysLeft <= 1;
-    const expired = a.daysLeft !== null && a.daysLeft !== undefined && a.daysLeft <= 0;
+    const hasDays = a.daysLeft !== null && a.daysLeft !== undefined;
+    const dueSoon = hasDays && a.daysLeft <= 1;
+    const expired = hasDays && a.daysLeft <= 0;
     const nonRenewable = isNonRenewablePlatform(a.platform);
-    const canRenew = dueSoon && !expired && !nonRenewable;
+    const forced = forceRenewKey && forceRenewKey === (String(a.platform) + "|" + String(a.email)).toLowerCase();
+    const renewOpen = hasDays && (a.daysLeft <= RENEW_WINDOW_DAYS || forced);
+    const canRenew = renewOpen && !expired && !nonRenewable;
     const needsNewAccount = dueSoon && (expired || nonRenewable);
     const needsCanvaEmail = canRenew && isManualActivationPlatform(a.platform);
     const needsRenewPassword = canRenew && requiresPasswordPlatform(a.platform);
@@ -2330,7 +2343,7 @@
     // Franja del header en color — naranja normal, o rojo/naranja "urgente"
     // cuando ya se puede renovar (mismo umbral que canRenew), para que el
     // estado se note de un vistazo sin tener que leer el texto.
-    const headClass = dueSoon ? "urgent" : "ok";
+    const headClass = hasDays && a.daysLeft <= 3 ? "urgent" : "ok";
     // Con un reporte abierto la tarjeta va en rojo y dice en qué va.
     const sup = a.support ? (a.support.status === "seen" ? "En revisión" : "Enviado") : "";
     return `
@@ -2364,7 +2377,7 @@
           ` : ""}
           ${canRenew ? `
             <div class="success-account-renew-box">
-              <p class="muted" style="margin:0;">Renueva con 1 día de anticipación para que tu cuenta no sea reemplazada.</p>
+              <p class="muted" style="margin:0;">Ya puedes renovar: los 30 días se suman a tu fecha actual, no pierdes ningún día.</p>
               ${needsCanvaEmail ? `
                 <input type="email" class="renewal-canva-email-input" data-idx="${idx}" placeholder="Correo para activar ${escapeHtml(a.platform)}">
                 <p class="form-error renewal-canva-email-error" data-idx="${idx}" hidden></p>

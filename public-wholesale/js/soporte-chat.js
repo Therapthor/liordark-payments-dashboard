@@ -175,7 +175,7 @@
     } else if (c.type === "renew") {
       d.innerHTML = `<div class="sc-card-h"><span class="sc-card-ic">🔄</span><div><b>Renueva tu ${esc(c.title)}</b><small>${esc(c.email)}</small></div></div>
         <button class="sc-card-cta" type="button">Renovar ahora</button>`;
-      d.querySelector(".sc-card-cta").addEventListener("click", () => { hide(); if (S && S.showAccount) S.showAccount(c.platform, c.email); else location.assign("/"); });
+      d.querySelector(".sc-card-cta").addEventListener("click", () => { hide(); if (S && S.showAccount) S.showAccount(c.platform, c.email, { renew: true }); else location.assign("/"); });
     } else if (c.type === "login") {
       d.innerHTML = `<div class="sc-card-h"><span class="sc-card-ic">👤</span><div><b>Ingresa a tu cuenta</b><small>Con tu correo y un código de 4 dígitos. Al entrar, este chat sigue.</small></div></div>
         <button class="sc-card-cta" type="button">Ingresar a mi cuenta</button>`;

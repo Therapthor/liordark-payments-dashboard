@@ -1506,6 +1506,7 @@ export type RenewalAccountView = {
   email:       string;
   expiresAt:   string | null;
   price:       string;
+  renewalStatus?: string; // 'yes' = ya pagó la renovación de este ciclo
 };
 
 /**
@@ -1521,7 +1522,8 @@ export function listRenewalAccountsByPhone(clientPhone: string): RenewalAccountV
 
   return db.prepare(`
     SELECT a.platform AS platform, COALESCE(c.title, '') AS platformTag,
-           a.email AS email, COALESCE(p.expires_override, a.expires_at) AS expiresAt, COALESCE(c.price, '') AS price
+           a.email AS email, COALESCE(p.expires_override, a.expires_at) AS expiresAt, COALESCE(c.price, '') AS price,
+           COALESCE(p.renewal_status, '') AS renewalStatus
     FROM access_profiles p
     JOIN access_accounts a ON a.id = p.account_id
     LEFT JOIN catalog_products c ON UPPER(TRIM(c.platform)) = a.platform

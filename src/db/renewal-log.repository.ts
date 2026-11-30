@@ -62,3 +62,17 @@ export function confirmRenewalLog(orderName: string): { found: boolean } {
 
   return { found: result.changes > 0 };
 }
+
+/** ¿Ese celular ya pagó (confirmado) una renovación de esa plataforma en los
+ *  últimos `days` días? Sirve para no cobrar dos veces el mismo ciclo ahora
+ *  que se puede renovar desde 10 días antes. */
+export function paidRenewalRecently(phone: string, platform: string, days = 15): boolean {
+  const last9 = String(phone).replace(/\D/g, "").slice(-9);
+  if (!last9) return false;
+  return !!db.prepare(`
+    SELECT 1 FROM renewals_log
+    WHERE substr(phone, -9) = ? AND UPPER(TRIM(platform)) = UPPER(TRIM(?)) AND status = 'Confirmado'
+      AND created_at >= datetime('now', ?)
+    LIMIT 1
+  `).get(last9, platform, `-${Math.max(1, Math.floor(days))} days`);
+}

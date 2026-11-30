@@ -81,7 +81,7 @@ export const DEFAULT_KNOWLEDGE = `CÓMO FUNCIONA LIORDARK (liordark.com)
 - Comprar: Catálogo → elegir servicio y plan (meses) → pagar con Yape. Al confirmarse el pago, la cuenta aparece en «Mis cuentas» con correo, contraseña, perfil y PIN (si tiene).
 - Perfil: una pantalla propia dentro de una cuenta compartida. No cambiar el nombre ni el PIN del perfil, ni la contraseña de la cuenta, ni usar perfiles de otras personas: eso puede hacer perder la garantía.
 - Cuenta completa: todos los perfiles para el cliente. Se pide por Soporte; una persona confirma disponibilidad y precio.
-- Renovar: en «Mis cuentas» aparece «Renovar» 1 día antes de vencer. Si ya venció o vence hoy, se compra una nueva. YouTube Premium no se renueva: cada ciclo es una compra nueva.
+- Renovar: en «Mis cuentas» aparece «Renovar» desde 10 días antes de vencer (los 30 días se suman a su fecha, no pierde días). Si ya venció o vence hoy, se compra una nueva. YouTube Premium no se renueva: cada ciclo es una compra nueva.
 - Avisos de vencimiento: por correo 3 días y 1 día antes (a las 6 am) y en la campanita 🔔. Sin correo registrado no llegan avisos: pedir que lo registre en «Mis cuentas».
 - Códigos de inicio de sesión: en el menú «Códigos» o aquí en el chat; 3 consultas por cuenta al día. Si se acaban, se pueden pedir más intentos (lo aprueba el equipo).
 - Garantía: todas las cuentas tienen garantía mientras estén vigentes; si fallan se reportan en Soporte y se reparan o se reemplazan.
@@ -346,7 +346,7 @@ export function storeCatalogForAi() {
   }));
   return {
     ok: true,
-    tienda: "liordark.com: se compra en el catálogo y se paga con Yape; la cuenta aparece en «Mis cuentas». Se renueva desde «Mis cuentas» 1 día antes de vencer. También armas tu propio combo con descuento.",
+    tienda: "liordark.com: se compra en el catálogo y se paga con Yape; la cuenta aparece en «Mis cuentas». Se renueva desde «Mis cuentas» desde 10 días antes de vencer. También armas tu propio combo con descuento.",
     servicios, combos,
     manguito_pro: manguitoCatalogForAi(false),
     mayoristas: {
@@ -505,12 +505,14 @@ function pickExpired(mine: Mine, ref: unknown): ExpiredAccount | null {
 }
 const codesAccountOf = (mine: Mine, a: ReportableAccount) =>
   mine.codes.find(c => c.platform === a.platform.toUpperCase() && c.email === a.email.toLowerCase()) ?? null;
-// Igual que «Mis cuentas»: se renueva con 1 día para vencer; vencida, vence hoy o no renovable → comprar nueva.
+// Igual que «Mis cuentas»: se renueva desde 10 días antes de vencer; vencida, vence hoy o no renovable → comprar nueva.
+export const RENEW_WINDOW_DAYS = 10;
 function renewState(a: { platform: string; expiresAt: string | null }): { days: number | null; canRenew: boolean; mustBuy: boolean } {
   const days = a.expiresAt ? daysLeft(a.expiresAt) : null;
+  const open = days !== null && days <= RENEW_WINDOW_DAYS;
   const dueSoon = days !== null && days <= 1;
   const expired = days !== null && days <= 0;
-  return { days, canRenew: dueSoon && !expired && !nonRenewable(a.platform), mustBuy: expired || (dueSoon && nonRenewable(a.platform)) };
+  return { days, canRenew: open && !expired && !nonRenewable(a.platform), mustBuy: expired || (dueSoon && nonRenewable(a.platform)) };
 }
 
 const NEED_LOGIN = { ok: false, error: "El cliente no inició sesión: no puedes ver ni tocar cuentas. Pídele que ingrese a la tienda o pasa con una persona." };
@@ -606,7 +608,7 @@ async function runTool(name: string, input: any, ctx: Ctx): Promise<{ result: un
         return { result: { ok: true, cuadro: "renovar", mensaje: "Ya ve el cuadro «Renovar» en el chat: al tocarlo va a su cuenta en «Mis cuentas» y paga con Yape. Díselo en una frase." } };
       }
       if (!r.mustBuy) {
-        return { result: { ok: false, error: `A esa cuenta todavía le quedan ${r.days} días: la renovación se habilita 1 día antes de que venza (le avisamos por la campanita y por correo). Díselo.` } };
+        return { result: { ok: false, error: `A esa cuenta todavía le quedan ${r.days} días: la renovación se habilita 10 días antes de que venza (le avisamos por la campanita y por correo). Díselo.` } };
       }
       const product = getCatalogProductByPlatform(acc.platform);
       if (!product || !product.active) {
