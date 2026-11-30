@@ -60,7 +60,12 @@ export function adminChatViewFull(chat: repo.SupportChat) {
 // ── Cuentas del cliente del chat ──
 
 export function chatAccounts(chat: repo.SupportChat) {
-  const customer = chat.customerId ? findCustomerById(chat.customerId) : null;
+  return accountsForCustomer(chat.customerId);
+}
+
+/** Cuentas de un cliente de la tienda (con o sin chat abierto): «Ver cuentas» de la bandeja. */
+export function accountsForCustomer(customerId: number | null) {
+  const customer = customerId ? findCustomerById(customerId) : null;
   if (!customer) return null;
   const phone = customer.phone;
   const withCodes = new Map(clientCodesAccounts(phone).map(a => [`${a.platform.toUpperCase()}|${a.email.toLowerCase()}`, a.accountId]));

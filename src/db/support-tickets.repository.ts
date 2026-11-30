@@ -271,3 +271,14 @@ export function markSupportTicketResolved(
   `).run(resolution, message.trim(), resolution, id);
   return getSupportTicketById(id);
 }
+
+
+/** Bandeja del panel: reportes abiertos + los de los últimos `days` días (los más recientes primero). */
+export function listInboxTickets(days: number, limit = 500): SupportTicket[] {
+  const since = `-${Math.floor(days)} days`;
+  return (db.prepare(`
+    SELECT * FROM support_tickets
+    WHERE status != 'attended' OR created_at >= datetime('now', ?) OR attended_at >= datetime('now', ?)
+    ORDER BY id DESC LIMIT ?
+  `).all(since, since, limit) as any[]).map(toTicket);
+}

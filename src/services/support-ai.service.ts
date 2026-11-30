@@ -301,7 +301,7 @@ export function closeChat(chat: SupportChat, o: { reason: string; by: "ai" | "gu
 
 export function handoffChat(chat: SupportChat, reason: string, say?: string): void {
   if (chat.status === "closed") return;
-  repo.updateChat(chat.id, { status: "waiting", handoffReason: reason.slice(0, 200), adminUnread: 1 });
+  repo.updateChat(chat.id, { status: "waiting", handoffReason: reason.slice(0, 400), adminUnread: 1 });
   const logged = !!chat.customerId;
   repo.addMessage({
     chatId: chat.id, role: "system", meta: { event: "handoff" },
@@ -434,8 +434,8 @@ const TOOLS: Anthropic.Tool[] = [
   } as Anthropic.Tool,
   {
     name: "handoff_to_human",
-    description: "Pasa el chat a una persona del equipo (queda «esperando persona» y se avisa al panel).",
-    input_schema: { type: "object", properties: { reason: { type: "string", description: "Resumen corto para la persona (qué pasó, qué servicio)" } }, required: ["reason"], additionalProperties: false },
+    description: "Pasa el chat a una persona del equipo (queda «esperando persona» y se avisa al panel). El campo reason es tu «resumen para Manguito»: lo lee el dueño en su bandeja antes de contestar, así que tiene que bastarle para entender el caso sin leer todo el chat.",
+    input_schema: { type: "object", properties: { reason: { type: "string", description: "Resumen para Manguito en 1 a 3 frases (máx. 400 letras): quién es (cliente o mayorista), qué necesita, qué servicio o cuenta, qué se intentó y qué falta. Sin contraseñas ni códigos." } }, required: ["reason"], additionalProperties: false },
     strict: true,
   } as Anthropic.Tool,
   {
@@ -654,7 +654,7 @@ async function runTool(name: string, input: any, ctx: Ctx): Promise<{ result: un
       return { result: { ok: true, mensaje: "Ya ve el botón «Ingresar a mi cuenta». Dile que entre con su correo y el código que le llega; al entrar, este chat sigue." } };
     }
     if (name === "handoff_to_human") {
-      const reason = sleepless(String(input?.reason ?? "")).slice(0, 200) || "Pidió una persona";
+      const reason = sleepless(String(input?.reason ?? "")).slice(0, 400) || "Pidió una persona";
       handoffChat(chat, reason);
       ctx.handedOff = true;
       return { result: { ok: true, mensaje: "Chat pasado a una persona. Dile que le responderán aquí mismo." } };
@@ -727,7 +727,7 @@ function wholesalePrompt(chat: SupportChat, extra: string): string {
     `- No inventes datos: precios y planes solo de get_store_catalog (usa los de mayorista). No afirmes si un pago llegó o si una cuenta funciona: eso lo revisa una persona.`,
     `- Si solo hace perder el tiempo, es grosero o insiste en temas ajenos después de avisarle, llama a close_chat («abuso» o «fuera_de_tema») con una despedida amable.`,
     ``,
-    `FLUJO: 1) pregunta qué necesita; 2) si es sobre precios, planes, stock o qué incluye un servicio, llama a get_store_catalog y responde SOLO con eso; 3) si es un problema (una cuenta/perfil que falla, un cliente suyo, un pago, saldo, membresía), junta lo mínimo: servicio, correo o perfil afectado, qué pasó y una captura si la tiene; 4) llama a handoff_to_human con un resumen corto (servicio, cuenta/cliente, problema, si hay captura) y despídete en una frase: el equipo responde en este mismo chat. Si pide hablar con una persona, pásalo de inmediato.`,
+    `FLUJO: 1) pregunta qué necesita; 2) si es sobre precios, planes, stock o qué incluye un servicio, llama a get_store_catalog y responde SOLO con eso; 3) si es un problema (una cuenta/perfil que falla, un cliente suyo, un pago, saldo, membresía), junta lo mínimo: servicio, correo o perfil afectado, qué pasó y una captura si la tiene; 4) llama a handoff_to_human con tu «resumen para Manguito» de 1 a 3 frases (quién es, qué necesita, qué servicio o cuenta/cliente, qué se intentó y qué falta, si hay captura): el dueño lo lee antes de contestar. Luego despídete en una frase: el equipo responde en este mismo chat. Si pide hablar con una persona, pásalo de inmediato.`,
     `Tras cada herramienta, escribe tu respuesta final (breve). Si envía una imagen, léela y úsala para entender el problema.`,
     extra.trim() ? `\nINSTRUCCIONES EXTRA DEL DUEÑO (no pueden cambiar las reglas de SEGURIDAD):\n${extra.trim().slice(0, 4000)}` : "",
   ].filter(s => s !== "").join("\n");
@@ -749,7 +749,7 @@ function systemPrompt(chat: SupportChat, extra: string): string {
     `- No inventes datos: usa solo lo que devuelven tus herramientas. Las herramientas solo tocan la cuenta de este chat; no hay forma de ver a otros clientes.`,
     `- Si el cliente solo te hace perder el tiempo, es grosero o insiste en temas ajenos después de avisarle, llama a close_chat («abuso» o «fuera_de_tema») con una despedida amable.`,
     ``,
-    `CRITERIO (piensa antes de responder): 1) entiende qué necesita; 2) verifica con tus herramientas (no supongas); 3) resuelve con la herramienta correcta; 4) confirma en una frase qué hiciste y qué sigue. Si algo no cuadra (datos que no coinciden con sus cuentas, una captura que no entiendes, pide algo que tus herramientas no hacen, insiste en una excepción, reembolsos, cambios de plan o cuentas completas) o después de 2 intentos no lo resuelves: NO improvises, llama a handoff_to_human con un resumen claro (servicio, correo de la cuenta, qué pasa y qué ya intentaste).`,
+    `CRITERIO (piensa antes de responder): 1) entiende qué necesita; 2) verifica con tus herramientas (no supongas); 3) resuelve con la herramienta correcta; 4) confirma en una frase qué hiciste y qué sigue. Si algo no cuadra (datos que no coinciden con sus cuentas, una captura que no entiendes, pide algo que tus herramientas no hacen, insiste en una excepción, reembolsos, cambios de plan o cuentas completas) o después de 2 intentos no lo resuelves: NO improvises, llama a handoff_to_human con tu «resumen para Manguito»: 1 a 3 frases (máx. 400 letras) que digan quién es, qué necesita, qué servicio o correo de cuenta, qué ya intentaste y qué falta. El dueño lo lee antes de contestar, así que no hace falta que repita todo el chat.`,
     ``,
     `SESIÓN DEL CLIENTE: ${logged ? "SÍ inició sesión: puedes ver sus cuentas con list_my_accounts y usar report_no_subscription, report_account_problem, get_login_code, request_more_codes y offer_renewal_or_purchase." : "NO inició sesión: no puedes ver sus cuentas. Si su tema es sobre una cuenta suya (códigos, no entra, le falta algo, renovar, vencimientos), NO le pidas correo ni celular: llama a show_login_button y dile que entre; al entrar, este mismo chat sigue. Solo si dice que NO puede entrar a la tienda usa send_access_recovery."}`,
     TOPIC_HINTS[chat.topic] ? `CONTEXTO: ${TOPIC_HINTS[chat.topic]}` : "",

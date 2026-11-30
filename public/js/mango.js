@@ -55,7 +55,7 @@
     "web-customers": { title: "Clientes", eyebrow: "Tienda liordark.com" },
     course:          { title: "Curso", eyebrow: "Tus Primeros S/ 1,000" },
     config:          { title: "Configuración", eyebrow: "Ajustes del panel" },
-    soportes:        { title: "Soportes", eyebrow: "Reportes de clientes y mayoristas" },
+    soportes:        { title: "Soportes", eyebrow: "Chats, reportes y desbloqueos en un solo lugar" },
   };
   const customEyebrow = {};
 

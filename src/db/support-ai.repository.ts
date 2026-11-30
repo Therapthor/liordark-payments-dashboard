@@ -37,6 +37,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ai_support_chats_customer ON ai_support_chats(customer_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_ai_support_chats_ip ON ai_support_chats(ip_hash, created_at);
   CREATE INDEX IF NOT EXISTS idx_ai_support_chats_status ON ai_support_chats(status, updated_at);
+  CREATE INDEX IF NOT EXISTS idx_ai_support_chats_updated ON ai_support_chats(updated_at);
 
   CREATE TABLE IF NOT EXISTS ai_support_messages (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,4 +289,70 @@ export function listUnusedUploads(chatId: number): number {
     try { for (const id of JSON.parse(m.images)) used.add(String(id)); } catch { /* vacío */ }
   }
   return ups.filter(u => !used.has(u.id)).length;
+}
+
+
+// ── Bandeja única del panel (Soportes): consultas por persona ──
+
+// Resumen «🧠 Contexto» que pide el dueño (uno por conversación del panel: c:12, w:3, a:7…).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_support_summaries (
+    conv_key   TEXT PRIMARY KEY,
+    text       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+export function getSummary(convKey: string): { text: string; createdAt: string } | null {
+  const r = db.prepare(`SELECT text, created_at FROM ai_support_summaries WHERE conv_key = ?`).get(convKey) as any;
+  return r && r.text ? { text: r.text, createdAt: r.created_at } : null;
+}
+export function saveSummary(convKey: string, text: string): void {
+  db.prepare(`INSERT INTO ai_support_summaries (conv_key, text, created_at) VALUES (?, ?, datetime('now'))
+    ON CONFLICT(conv_key) DO UPDATE SET text = excluded.text, created_at = datetime('now')`).run(convKey, text);
+}
+
+/** Chats abiertos + los movidos en los últimos `days` días (la bandeja no necesita más). */
+export function listInboxChats(days: number, limit = 600): SupportChat[] {
+  return (db.prepare(`SELECT * FROM ai_support_chats WHERE status != 'closed' OR updated_at >= datetime('now', ?) ORDER BY updated_at DESC, id DESC LIMIT ?`)
+    .all(`-${Math.floor(days)} days`, limit) as any[]).map(toChat);
+}
+
+const marks = (n: number) => Array(n).fill("?").join(",");
+
+/** Último mensaje «de conversación» (cliente, IA o equipo) de cada chat, en una sola consulta. */
+export function lastVisibleMessages(chatIds: number[]): Map<number, SupportMessage> {
+  const out = new Map<number, SupportMessage>();
+  if (!chatIds.length) return out;
+  const rows = db.prepare(`
+    SELECT m.* FROM ai_support_messages m
+    JOIN (SELECT MAX(id) AS mid FROM ai_support_messages WHERE chat_id IN (${marks(chatIds.length)}) AND role IN ('customer','assistant','admin') GROUP BY chat_id) x ON m.id = x.mid
+  `).all(...chatIds) as any[];
+  for (const r of rows) out.set(r.chat_id, toMessage(r));
+  return out;
+}
+
+/** Mensajes del cliente que el equipo todavía no contestó (para la burbuja de «no leídos»). */
+export function unreadCustomerCounts(chatIds: number[]): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!chatIds.length) return out;
+  const rows = db.prepare(`
+    SELECT m.chat_id AS cid, COUNT(*) AS n FROM ai_support_messages m
+    WHERE m.chat_id IN (${marks(chatIds.length)}) AND m.role = 'customer'
+      AND m.id > COALESCE((SELECT MAX(a.id) FROM ai_support_messages a WHERE a.chat_id = m.chat_id AND a.role = 'admin'), 0)
+    GROUP BY m.chat_id
+  `).all(...chatIds) as any[];
+  for (const r of rows) out.set(r.cid, r.n);
+  return out;
+}
+
+export function clearUnread(chatIds: number[]): void {
+  if (!chatIds.length) return;
+  db.prepare(`UPDATE ai_support_chats SET admin_unread = 0 WHERE admin_unread > 0 AND id IN (${marks(chatIds.length)})`).run(...chatIds);
+}
+
+/** Cuándo se pasó el chat a una persona por última vez (para ordenar el resumen del pase). */
+export function lastHandoffAt(chatId: number): string | null {
+  const r = db.prepare(`SELECT created_at FROM ai_support_messages WHERE chat_id = ? AND role = 'system' AND meta LIKE '%"event":"handoff"%' ORDER BY id DESC LIMIT 1`).get(chatId) as any;
+  return r ? r.created_at : null;
 }

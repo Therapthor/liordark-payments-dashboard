@@ -323,3 +323,14 @@ export function resetCustomerPin(id: number, hash: string, pin: string): void {
   db.prepare(`UPDATE customers SET password_hash = ?, password_plain = ?, pin_recovery = '', failed_login_count = 0, locked_until = NULL WHERE id = ?`)
     .run(hash, pin, id);
 }
+
+
+/** Clientes por los últimos 9 dígitos de su celular, en una sola consulta (bandeja de Soportes). */
+export function findCustomersByLast9(phones: string[]): Map<string, Customer> {
+  const out = new Map<string, Customer>();
+  const list = [...new Set(phones.map(p => String(p || "").replace(/\D/g, "").slice(-9)).filter(Boolean))];
+  if (!list.length) return out;
+  const rows = db.prepare(`SELECT * FROM customers WHERE substr(phone, -9) IN (${list.map(() => "?").join(",")}) ORDER BY id DESC`).all(...list) as any[];
+  for (const r of rows) out.set(String(r.phone).replace(/\D/g, "").slice(-9), toCustomer(r)); // el más antiguo gana (id DESC)
+  return out;
+}

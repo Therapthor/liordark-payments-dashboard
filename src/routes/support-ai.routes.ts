@@ -17,6 +17,9 @@ import {
   adminListViewFull, adminChatViewFull, chatAccounts, sendCodeToChat, getQuickReplies, saveQuickReplies, resetQuickReplies,
   adminSend, saveAdminImage, chatCatalog, sendCardToChat, chatTickets,
 } from "../services/support-ai-admin.service";
+import {
+  listInbox, inboxDetail, inboxSend, inboxUpload, inboxAccounts, inboxSendCode, inboxCard, inboxClose, inboxSummarize,
+} from "../services/support-inbox.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
 // ─────────────────────────────────────────────────────────────
@@ -381,5 +384,76 @@ supportAiAdminRoutes.post("/quick-replies", (req, res) => {
   const err = req.body?.reset ? (resetQuickReplies(), null) : saveQuickReplies(req.body);
   if (err) { res.status(400).json({ message: err }); return; }
   res.json({ replies: getQuickReplies() });
+});
+
+// ── Bandeja única de Soportes (como WhatsApp Web): una conversación por persona ──
+// Clave: c:<cliente> · w:<mayorista> · a:<chat sin sesión> · p:<celular sin cuenta> · sys.
+// Las rutas /chats… de arriba se quedan (Telegram y otras partes las usan).
+
+const keyOf = (req: any): string => String(req.params.key || "").slice(0, 40);
+const live = (chatId?: number) => emitDashboardEvent({ type: "support_chat", id: chatId ?? 0, kind: "message" });
+
+supportAiAdminRoutes.get("/inbox", (req, res) => {
+  const f = String(req.query.filter || "all");
+  const filter = (["all", "waiting", "closed"] as const).find(x => x === f) || "all";
+  res.setHeader("Cache-Control", "no-store");
+  res.json(listInbox(filter, String(req.query.q || "").slice(0, 60)));
+});
+supportAiAdminRoutes.get("/inbox/:key", (req, res) => {
+  const d = inboxDetail(keyOf(req));
+  if (!d) { res.status(404).json({ message: "Esa conversación ya no está." }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(d);
+});
+supportAiAdminRoutes.post("/inbox/:key/send", async (req, res) => {
+  const key = keyOf(req);
+  const r = await inboxSend(key, req.body ?? {});
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  live(r.chatId);
+  res.json({ ...inboxDetail(key), polished: r.polished });
+});
+// Imagen del equipo (una por petición, ya comprimida en el navegador; máx. 700 KB). Crea el chat si la persona no tenía uno abierto.
+supportAiAdminRoutes.post("/inbox/:key/upload", (req, res) => {
+  upload.single("image")(req, res, (err: unknown) => {
+    if (err) { res.status(413).json({ message: "La imagen pesa demasiado (máx. 700 KB)." }); return; }
+    const file = (req as any).file as { buffer: Buffer } | undefined;
+    if (!file) { res.status(400).json({ message: "Falta la imagen." }); return; }
+    const r = inboxUpload(keyOf(req), file.buffer);
+    if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+    res.status(201).json({ id: r.id });
+  });
+});
+supportAiAdminRoutes.get("/inbox/:key/accounts", (req, res) => {
+  const r = inboxAccounts(keyOf(req));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(r.data);
+});
+supportAiAdminRoutes.post("/inbox/:key/send-code", (req, res) => {
+  const key = keyOf(req);
+  const r = inboxSendCode(key, Number(req.body?.accountId));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  live(r.chatId);
+  res.json({ ...inboxDetail(key), remaining: r.remaining });
+});
+supportAiAdminRoutes.post("/inbox/:key/card", (req, res) => {
+  const key = keyOf(req);
+  const r = inboxCard(key, req.body ?? {});
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  live(r.chatId);
+  res.json(inboxDetail(key));
+});
+supportAiAdminRoutes.post("/inbox/:key/close", (req, res) => {
+  const key = keyOf(req);
+  const r = inboxClose(key);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  for (const id of r.chatIds) emitDashboardEvent({ type: "support_chat", id, kind: "closed" });
+  res.json(inboxDetail(key));
+});
+supportAiAdminRoutes.post("/inbox/:key/summary", async (req, res) => {
+  const key = keyOf(req);
+  const r = await inboxSummarize(key);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json(inboxDetail(key));
 });
 void fs;

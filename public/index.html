@@ -1273,44 +1273,53 @@
 
       </section>
 
-      <!-- ═══════════ VISTA: SOPORTES (reportes de clientes, chats con IA y desbloqueos) ═══════════ -->
+      <!-- ═══════════ VISTA: SOPORTES — una sola bandeja, como WhatsApp Web (js/soporte-inbox.js) ═══════════ -->
       <section id="view-soportes" class="view sp" hidden>
-        <div class="panel-header standalone">
-          <h2>🛟 Soportes</h2>
-        </div>
-        <div class="sp-tabs" role="tablist" aria-label="Soportes">
-          <button class="sp-tab active" data-soportes-tab="reports" type="button" role="tab">📋 Reportes <span class="sp-count" id="sp-count-reports" hidden>0</span></button>
-          <button class="sp-tab" data-soportes-tab="chats" type="button" role="tab">💬 Chats IA <span class="sp-count" id="chats-badge" hidden>0</span></button>
-          <button class="sp-tab" data-soportes-tab="unlocks" type="button" role="tab">🔓 Desbloqueos <span class="sp-count" id="sp-count-unlocks" hidden>0</span></button>
-        </div>
-
-        <!-- Reportes: ver js/soportes.js -->
-        <div id="soportes-reports">
-          <div class="sp-filters">
-            <button class="sp-filter active" data-soportes-filter="open" type="button">Pendientes <span id="soportes-open-count"></span></button>
-            <button class="sp-filter" data-soportes-filter="done" type="button">Resueltos</button>
-            <button class="sp-filter" data-soportes-filter="all" type="button">Todos</button>
-          </div>
-          <div id="soportes-list" class="sp-list"></div>
-          <p id="soportes-empty" class="sp-empty" hidden>No hay reportes pendientes 🎉</p>
-        </div>
-
-        <!-- Chats con IA de liordark.com: ver js/soporte-ia-admin.js -->
-        <div id="soportes-chats" hidden>
-          <div class="sp-filters">
-            <button class="sp-filter active" data-chats-filter="active" type="button">Activos</button>
-            <button class="sp-filter" data-chats-filter="waiting" type="button">Esperando persona <span id="chats-waiting-count"></span></button>
-            <button class="sp-filter" data-chats-filter="closed" type="button">Cerrados</button>
-          </div>
-          <div class="sca-grid">
-            <div id="chats-list" class="sca-list"></div>
-            <div id="chat-detail" class="sca-detail" hidden>
-              <div class="sca-dhead">
-                <button class="btn-secondary btn-sm" id="chat-back" type="button">← Volver</button>
-                <div class="sca-dinfo" id="chat-info"></div>
-                <button class="btn-secondary btn-sm" id="chat-close" type="button">Cerrar chat</button>
+        <div class="sx" id="sx">
+          <!-- Izquierda: buscador, filtros y conversaciones -->
+          <aside class="sx-side" id="sx-side" aria-label="Conversaciones">
+            <div class="sx-side-head">
+              <input type="search" id="sx-q" class="sx-search" placeholder="Buscar celular o nombre" autocomplete="off" aria-label="Buscar celular o nombre" maxlength="40">
+              <div class="sx-chips" role="tablist" aria-label="Filtrar conversaciones">
+                <button class="sx-chip active" data-sx-filter="all" type="button" role="tab">Todos</button>
+                <button class="sx-chip" data-sx-filter="waiting" type="button" role="tab">Te esperan <span class="sp-count" id="sx-waiting-count" hidden>0</span></button>
+                <button class="sx-chip" data-sx-filter="closed" type="button" role="tab">Cerrados</button>
               </div>
-              <div class="sp-quick" id="chat-quick" aria-label="Respuestas rápidas">
+            </div>
+            <div id="sx-list" class="sx-list" role="list"></div>
+          </aside>
+
+          <!-- Derecha: el chat completo de esa persona -->
+          <section class="sx-main" id="sx-main" aria-label="Chat">
+            <div class="sx-blank" id="sx-blank">
+              <div class="sx-blank-ico" aria-hidden="true">💬</div>
+              <b>Elige una conversación</b>
+              <span>Aquí ves todo de la persona: su chat, la IA, sus reportes y pedidos de desbloqueo.</span>
+            </div>
+            <div id="chat-detail" class="sx-chat" hidden>
+              <header class="sx-head">
+                <button class="sx-back" id="chat-back" type="button" aria-label="Volver a la lista">←</button>
+                <span class="sx-av" id="sx-head-av"></span>
+                <div class="sx-head-info" id="chat-info"></div>
+                <div class="sx-head-actions">
+                  <button class="btn-secondary btn-sm" id="sx-accounts-btn" type="button" hidden>Ver cuentas</button>
+                  <button class="sp-more" id="sx-more" type="button" aria-label="Más acciones" title="Más acciones">⋯</button>
+                </div>
+              </header>
+
+              <div class="sx-ctx" id="sx-ctx">
+                <div class="sx-ctx-top">
+                  <button class="sx-ctx-toggle" id="sx-ctx-toggle" type="button" aria-expanded="true">🧠 Contexto de la IA <span class="sx-ctx-caret">▾</span></button>
+                  <button class="sx-ctx-btn" id="sx-summarize" type="button" hidden>🧠 Resumir</button>
+                </div>
+                <div class="sx-ctx-body" id="sx-ctx-body"></div>
+              </div>
+
+              <div class="sp-chat-accounts" id="chat-accounts" hidden></div>
+              <div class="sp-chat-accounts" id="chat-pick" hidden></div>
+              <div class="sx-msgs" id="chat-msgs" aria-live="polite"></div>
+
+              <div class="sx-quick" id="chat-quick" aria-label="Respuestas rápidas" hidden>
                 <button type="button" class="sp-q" data-q="welcome">👋 Bienvenida</button>
                 <button type="button" class="sp-q" data-q="code">🔑 Revisar código</button>
                 <button type="button" class="sp-q" data-q="account">📋 Ver cuenta</button>
@@ -1328,24 +1337,23 @@
                   <button type="submit" class="sp-btn-ink sp-btn-sm">Guardar textos</button>
                 </div>
               </form>
-              <div class="sp-chat-accounts" id="chat-accounts" hidden></div>
-              <div class="sp-chat-accounts" id="chat-pick" hidden></div>
-              <div class="sca-tickets" id="chat-tickets" hidden></div>
-              <div class="sca-msgs" id="chat-msgs"></div>
-              <form class="sca-reply" id="chat-reply" autocomplete="off">
+
+              <form class="sx-composer" id="chat-reply" autocomplete="off">
                 <div class="sca-previews" id="chat-previews" hidden></div>
                 <div class="sca-slash" id="chat-slash" role="listbox" hidden></div>
-                <div class="sca-reply-row">
-                  <button type="button" class="sp-q sca-attach" id="chat-attach" title="Adjuntar imagen" aria-label="Adjuntar imagen">📎</button>
+                <div class="sx-composer-off" id="sx-composer-off" hidden></div>
+                <div class="sx-composer-row" id="sx-composer-row">
+                  <button type="button" class="sx-ib" id="sx-quick-toggle" title="Respuestas rápidas" aria-label="Respuestas rápidas" aria-expanded="false">⚡</button>
+                  <button type="button" class="sx-ib" id="chat-attach" title="Adjuntar imagen" aria-label="Adjuntar imagen">📎</button>
                   <input type="file" id="chat-file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
-                  <textarea id="chat-text" rows="2" maxlength="1500" placeholder="Escribe tu respuesta… (Enter envía · «/» para comandos)"></textarea>
-                  <button class="sp-btn-ink" type="submit" id="chat-send">Enviar</button>
+                  <textarea id="chat-text" rows="1" maxlength="1500" placeholder="Escribe un mensaje…"></textarea>
+                  <button class="sx-send" type="submit" id="chat-send" aria-label="Enviar" title="Enviar">➤</button>
                 </div>
-                <label class="sca-polish"><input type="checkbox" id="chat-polish" checked> ✨ Corregir con IA <small>(ortografía y redacción; el cliente solo ve el texto corregido)</small></label>
+                <label class="sca-polish" id="sx-polish-wrap"><input type="checkbox" id="chat-polish" checked> ✨ Corregir con IA <small>(ortografía y redacción; la persona solo ve el texto corregido)</small></label>
               </form>
-              <p class="text-muted" id="chat-note"></p>
+              <p class="sx-note" id="chat-note"></p>
             </div>
-          </div>
+          </section>
         </div>
 
         <!-- Visor de imágenes del chat (dentro de la página) -->
@@ -1355,16 +1363,6 @@
           <img id="sca-v-img" alt="">
           <button type="button" class="sca-v-nav next" id="sca-v-next" aria-label="Siguiente">›</button>
           <span class="sca-v-count" id="sca-v-count"></span>
-        </div>
-
-        <!-- Desbloqueos: pedidos de clientes bloqueados (ver js/soportes.js) -->
-        <div id="soportes-unlocks" hidden>
-          <div class="sp-filters">
-            <button class="sp-filter active" data-unlocks-filter="pending" type="button">Pendientes</button>
-            <button class="sp-filter" data-unlocks-filter="all" type="button">Todos</button>
-          </div>
-          <div id="unlocks-list" class="sp-list"></div>
-          <p id="unlocks-empty" class="sp-empty" hidden>Sin pedidos</p>
         </div>
       </section>
 
@@ -2377,6 +2375,7 @@
   <script src="js/marketing.js"></script>
   <script src="js/manguito-admin.js"></script>
   <script src="js/soporte-ia-admin.js"></script>
+  <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>
   <script src="js/app.js"></script>
 </body>

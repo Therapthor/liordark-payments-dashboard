@@ -344,6 +344,7 @@ ensureColumn("support_tickets", "reviewed_at", "reviewed_at TEXT");
 // consultas de códigos del día).
 ensureColumn("support_tickets", "profile_id", "profile_id INTEGER");
 ensureColumn("support_tickets", "kind", "kind TEXT NOT NULL DEFAULT ''");
+db.exec(`CREATE INDEX IF NOT EXISTS idx_support_tickets_created ON support_tickets(created_at)`); // bandeja de Soportes (últimos 60 días)
 
 // Correo del cliente retail — opcional, solo para el aviso de vencimiento
 // por correo (Resend). Vacío = no quiso o no lo puso todavía; en ese caso
