@@ -209,6 +209,7 @@
   let activePlatformDetail   = null; // plataforma cuyo detalle está abierto (o null)
   let activePlatformAccounts  = [];   // últimas cuentas cargadas para esa plataforma, para poder reordenar sin pedir de nuevo
   let platformSortDir        = "desc"; // "asc" = vencen primero, "desc" = más nuevas primero — se resetea a "desc" en openPlatformDetail()
+  let platformOnlyEmpty      = false;  // filtro «Vacías»: solo cuentas sin ningún cliente (se recuerda por plataforma)
   let openPlatformAccountIds = new Set(); // qué cuentas están abiertas — independiente del orden en que se dibujen
   let cachedPlatformSummaries = [];
 
@@ -285,6 +286,7 @@
     document.getElementById("access-platform-detail-title").textContent = platform;
     document.getElementById("access-platform-compact-toggle").textContent = "🗜 Compactar todo";
     updateSortToggleLabel();
+    platformOnlyEmpty = readEmptyFilter(platform);
 
     const target = document.getElementById("access-platform-detail-accounts");
     target.innerHTML = `<p class="feed-empty">Cargando…</p>`;
@@ -307,6 +309,45 @@
     });
   }
 
+  // «Vacías» = cuentas sin ningún cliente (ni perfil con cliente ni perfil
+  // reservado a un mayorista). Libres = perfiles que se pueden vender.
+  const isEmptyAccount = a => a.profiles.every(p => !p.clientPhone && p.wholesalerId == null);
+  const freeProfileCount = a => a.profiles.filter(p => !p.clientPhone && p.wholesalerId == null).length;
+  const EMPTY_KEY = "access-empty-filter";
+  function readEmptyFilter(platform) {
+    try { return !!(JSON.parse(localStorage.getItem(EMPTY_KEY) || "{}")[platform]); } catch { return false; }
+  }
+  function saveEmptyFilter(platform, on) {
+    try {
+      const all = JSON.parse(localStorage.getItem(EMPTY_KEY) || "{}");
+      if (on) all[platform] = 1; else delete all[platform];
+      localStorage.setItem(EMPTY_KEY, JSON.stringify(all));
+    } catch { /* sin almacenamiento: queda solo para esta vista */ }
+  }
+  function updateEmptyToggleLabel() {
+    const btn = document.getElementById("access-platform-empty-toggle");
+    if (!btn) return;
+    const n = activePlatformAccounts.filter(isEmptyAccount).length;
+    btn.textContent = `Vacías (${n})`;
+    btn.setAttribute("aria-pressed", platformOnlyEmpty ? "true" : "false");
+    btn.classList.toggle("is-active", platformOnlyEmpty);
+  }
+  function togglePlatformEmpty() {
+    platformOnlyEmpty = !platformOnlyEmpty;
+    if (activePlatformDetail) saveEmptyFilter(activePlatformDetail, platformOnlyEmpty);
+    renderPlatformAccounts();
+  }
+  // Una fila compacta por cuenta: correo, plataforma, vencimiento y perfiles libres.
+  function renderEmptyRow(a) {
+    const total = a.profiles.length, free = freeProfileCount(a);
+    return `<div class="access-empty-row" data-account-id="${a.id}">
+      <span class="access-empty-email">📧 ${escapeHtml(a.email)}</span>
+      <span class="access-empty-plat">${escapeHtml(a.platform)}</span>
+      <span class="access-empty-exp" title="${a.brain ? "Vence con el proveedor" : "Vencimiento de la cuenta"}">${a.brain ? "Proveedor: " : ""}${fmtDateLong(a.expiresAt)} · ${daysLabel(a.status, a.daysLeft)}</span>
+      <span class="access-empty-free">${a.hasProfiles ? `${free}/${total} libres` : "🟢 Libre"}</span>
+    </div>`;
+  }
+
   function updateSortToggleLabel() {
     const btn = document.getElementById("access-platform-sort-toggle");
     if (!btn) return;
@@ -318,6 +359,14 @@
   // reordenar no las vuelva a abrir ni las cierre solas.
   function renderPlatformAccounts() {
     const target = document.getElementById("access-platform-detail-accounts");
+    updateEmptyToggleLabel();
+    if (platformOnlyEmpty) {
+      const rows = sortedPlatformAccounts().filter(isEmptyAccount);
+      target.innerHTML = rows.length
+        ? `<div class="access-empty-list">${rows.map(renderEmptyRow).join("")}</div>`
+        : `<p class="feed-empty">No hay cuentas vacías en esta plataforma.</p>`;
+      return;
+    }
     target.innerHTML = sortedPlatformAccounts()
       .map(a => renderAccountCard(a, { open: openPlatformAccountIds.has(String(a.id)) }))
       .join("");
@@ -341,15 +390,13 @@
     load();
   }
 
+  // Funciona sobre openPlatformAccountIds (no sobre el DOM) para que también
+  // valga con «Vacías» activo: al volver a la vista normal se respeta.
   function togglePlatformCompact() {
-    const target = document.getElementById("access-platform-detail-accounts");
-    const items  = target.querySelectorAll(".access-account");
-    const anyOpen = Array.from(items).some(d => d.open);
-    items.forEach(d => {
-      d.open = !anyOpen;
-      if (d.open) openPlatformAccountIds.add(d.dataset.accountId);
-      else openPlatformAccountIds.delete(d.dataset.accountId);
-    });
+    const anyOpen = openPlatformAccountIds.size > 0;
+    if (anyOpen) openPlatformAccountIds.clear();
+    else activePlatformAccounts.forEach(a => openPlatformAccountIds.add(String(a.id)));
+    document.getElementById("access-platform-detail-accounts").querySelectorAll(".access-account").forEach(d => { d.open = !anyOpen; });
     document.getElementById("access-platform-compact-toggle").textContent =
       anyOpen ? "⬜ Expandir todo" : "🗜 Compactar todo";
   }
@@ -366,6 +413,8 @@
     const wasOpen = el.open;
 
     const { account } = await api("/accounts/" + accountId);
+    const idx = activePlatformAccounts.findIndex(x => x.id === account.id);
+    if (idx >= 0) activePlatformAccounts[idx] = account; // que «Vacías» y el orden usen el dato nuevo
     const wrapper = document.createElement("div");
     wrapper.innerHTML = renderAccountCard(account, { open: wasOpen }).trim();
     const newEl = wrapper.firstElementChild;
@@ -2294,6 +2343,7 @@
     document.getElementById("access-platform-back").addEventListener("click", closePlatformDetail);
     document.getElementById("access-platform-compact-toggle").addEventListener("click", togglePlatformCompact);
     document.getElementById("access-platform-sort-toggle").addEventListener("click", togglePlatformSort);
+    document.getElementById("access-platform-empty-toggle").addEventListener("click", togglePlatformEmpty);
   }
 
   // openBulkAdd({ platform }) — abre "+ Agregar cuentas" desde otras pantallas.

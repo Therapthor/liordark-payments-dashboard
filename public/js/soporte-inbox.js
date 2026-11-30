@@ -120,7 +120,7 @@
       : d.kind === "wholesaler" ? "" : "Cliente de la tienda";
     $("chat-info").innerHTML = `<span class="sx-head-name">${esc(d.title)}${d.wholesaler ? ` <span class="sx-tag">Mayorista</span>` : ""}</span>
       <small>${showPhone ? esc(d.phone) + (sub ? " · " : "") : ""}${esc(sub)}${d.kind !== "system" ? ` · <span class="sx-st ${cls}">${label}</span>` : ""}</small>`;
-    $("sx-accounts-btn").hidden = !d.canTools;
+    $("sx-accounts-btn").hidden = !d.canAccounts;
     renderBadBar(d);
   }
 
@@ -358,7 +358,7 @@
     const buy = btn("buy"); if (buy) { buy.disabled = !can || d.wholesaler; buy.title = d.wholesaler ? NO_WHOLESALER : ""; }
     const bye = btn("bye"); if (bye) bye.disabled = !can;
     const welcome = btn("welcome"); if (welcome) welcome.disabled = !d.canSend;
-    if ((!can || !d.canTools) && accountsOpen) { accountsOpen = false; $("chat-accounts").hidden = true; }
+    if (!d.canAccounts && accountsOpen) { accountsOpen = false; $("chat-accounts").hidden = true; }
     if (!can) { pickKind = ""; $("chat-pick").hidden = true; }
   }
 
@@ -464,7 +464,7 @@
 
   async function toggleAccounts(force) {
     const box = $("chat-accounts");
-    if (!openKey || !detail || !detail.canTools) { note(NO_ACCOUNT); return; }
+    if (!openKey || !detail || !detail.canAccounts) { note(NO_ACCOUNT); return; }
     accountsOpen = force === undefined ? !accountsOpen : force;
     box.hidden = !accountsOpen;
     if (!accountsOpen) return;
@@ -474,15 +474,38 @@
       const d = await call("GET", `/inbox/${enc(key)}/accounts`);
       if (key !== openKey) return;
       const act = d.active.map(a => `<div class="sp-acc-row" data-codes="${a.codesAccountId || ""}">
-          <div class="sp-acc-main"><b>${esc(a.platformTag || a.platform)}</b><span>${esc(a.email)}</span><small>${a.profileName ? esc(a.profileName) + " · " : ""}Vence ${esc(fmtDay(a.expiresAt))}</small></div>
-          ${a.codesAccountId ? `<button type="button" class="sp-btn-ink sp-btn-sm" data-sendcode="${a.codesAccountId}">🔑 Enviar código al chat</button>` : `<span class="sp-pill is-review">Sin códigos</span>`}
+          <div class="sp-acc-main"><b>${esc(a.platformTag || a.platform)}</b><span>${esc(a.email)}</span><small>${d.wholesaler && a.clientPhone ? "Cliente " + esc(a.clientPhone) + " · " : ""}${a.profileName ? esc(a.profileName) + " · " : ""}Vence ${esc(fmtDay(a.expiresAt))}</small></div>
+          <div class="sp-acc-btns">
+            ${d.wholesaler ? "" : a.codesAccountId ? `<button type="button" class="sp-btn-ink sp-btn-sm" data-sendcode="${a.codesAccountId}">🔑 Enviar código al chat</button>` : `<span class="sp-pill is-review">Sin códigos</span>`}
+            ${a.ref ? `<button type="button" class="btn-secondary btn-sm" data-replace-ref="${esc(a.ref)}" data-platform="${esc(a.platformTag || a.platform)}" data-email="${esc(a.email)}" data-phone="${esc(a.clientPhone || "")}" title="Cambiarle esta cuenta por otra">🔄 Reemplazar</button>` : ""}
+          </div>
         </div>`).join("");
       const exp = d.expired.map(a => `<div class="sp-acc-row is-old"><div class="sp-acc-main"><b>${esc(a.platform)}</b><span>${esc(a.email)}</span><small>${a.profileName ? esc(a.profileName) + " · " : ""}Venció ${esc(fmtDay(a.expiresAt))}</small></div></div>`).join("");
-      box.innerHTML = `<div class="sp-acc-head"><b>Cuentas del cliente</b><button type="button" class="sp-link" data-acc-close>Cerrar ✕</button></div>
+      box.innerHTML = `<div class="sp-acc-head"><b>${d.wholesaler ? "Cuentas de los clientes del mayorista" : "Cuentas del cliente"}</b><button type="button" class="sp-link" data-acc-close>Cerrar ✕</button></div>
         ${act || `<p class="sp-acc-none">No tiene cuentas vigentes.</p>`}
         ${exp ? `<details class="sp-acc-old"><summary>Vencidas (${d.expired.length})</summary>${exp}</details>` : ""}
         <p class="sp-acc-msg" id="chat-acc-msg"></p>`;
     } catch (err) { box.innerHTML = `<p class="feed-empty">${esc(err.message)}</p>`; }
+  }
+
+  // 🔄 Reemplazar: abre la MISMA ventana de Accesos y de los reportes (soportes.js) con esa cuenta ya elegida.
+  function replaceFromChat(btn) {
+    if (!openKey) return;
+    const key = openKey, ref = btn.dataset.replaceRef;
+    if (!window.LiordarkReplace) { note("No se pudo abrir el reemplazo. Recarga la página."); return; }
+    const who = btn.dataset.phone ? ` · cliente ${btn.dataset.phone}` : "";
+    window.LiordarkReplace.open({
+      info: `${btn.dataset.platform} · ${btn.dataset.email}${who}`,
+      phone: btn.dataset.phone || "",
+      optionsUrl: `/api/support-ai/inbox/${enc(key)}/replace-options?ref=${enc(ref)}`,
+      replaceUrl: `/api/support-ai/inbox/${enc(key)}/replace?ref=${enc(ref)}`,
+      after: async () => {
+        if (key !== openKey) { loadList(); return; }
+        try { const d = await call("GET", `/inbox/${enc(key)}`, undefined, true); if (key === openKey) applyDetail(d, true); } catch { /* el sondeo lo repone */ }
+        loadList();
+        if (accountsOpen) toggleAccounts(false); // se cierra para ver la nota nueva en la línea de tiempo
+      },
+    });
   }
 
   async function sendCode(accountId, btn) {
@@ -856,6 +879,7 @@
     $("chat-quick").addEventListener("click", e => { const b = e.target.closest("[data-q]"); if (b && !b.disabled) quickAction(b.dataset.q); });
     $("chat-accounts").addEventListener("click", e => {
       if (e.target.closest("[data-acc-close]")) { toggleAccounts(false); return; }
+      const r = e.target.closest("[data-replace-ref]"); if (r) { replaceFromChat(r); return; }
       const b = e.target.closest("[data-sendcode]"); if (b) sendCode(Number(b.dataset.sendcode), b);
     });
     $("chat-quick-edit").addEventListener("submit", async e => {

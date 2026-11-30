@@ -18,7 +18,7 @@ import {
   adminSend, saveAdminImage, chatCatalog, sendCardToChat, chatTickets,
 } from "../services/support-ai-admin.service";
 import {
-  listInbox, inboxDetail, inboxSend, inboxUpload, inboxAccounts, inboxSendCode, inboxCard, inboxClose, inboxSummarize,
+  listInbox, inboxDetail, inboxSend, inboxUpload, inboxAccounts, inboxReplaceOptions, inboxReplace, inboxSendCode, inboxCard, inboxClose, inboxSummarize,
 } from "../services/support-inbox.service";
 import { listBadEmails, resetBadEmail } from "../services/bad-emails.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
@@ -443,6 +443,19 @@ supportAiAdminRoutes.get("/inbox/:key/accounts", (req, res) => {
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.setHeader("Cache-Control", "no-store");
   res.json(r.data);
+});
+supportAiAdminRoutes.get("/inbox/:key/replace-options", (req, res) => {
+  const r = inboxReplaceOptions(keyOf(req), String(req.query.ref ?? "").slice(0, 20));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(r.data);
+});
+supportAiAdminRoutes.post("/inbox/:key/replace", (req, res) => {
+  const key = keyOf(req);
+  const r = inboxReplace(key, { ref: req.query.ref, mode: req.body?.mode, targetAccountId: req.body?.targetAccountId, profileName: req.body?.profileName });
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  if (r.chatId) live(r.chatId);
+  res.json({ ok: true, message: r.message, codesWarning: r.codesWarning });
 });
 supportAiAdminRoutes.post("/inbox/:key/send-code", (req, res) => {
   const key = keyOf(req);

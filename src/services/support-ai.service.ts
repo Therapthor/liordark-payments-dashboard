@@ -1036,6 +1036,7 @@ export function customerView(chat: SupportChat, afterId = 0) {
   const base = chat.wholesalerId ? "/api/wholesaler/support-ai" : "/api/store/support-ai";
   const url = (id: string) => `${base}/chats/${chat.token}/image/${id}`;
   const msgs = repo.listMessages(chat.id, afterId)
+    .filter(m => !m.meta.internal) // notas solo del equipo (p. ej. «Reemplazaste…»): el cliente no las ve
     .filter(m => m.role !== "action" || m.meta.goto || cardOf(m.meta))
     .map(m => ({
       id: m.id, role: m.role, text: m.text, at: m.createdAt,

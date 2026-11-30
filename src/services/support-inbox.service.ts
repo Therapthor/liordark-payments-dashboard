@@ -5,7 +5,10 @@ import {
   listInboxTickets, listRepliesByTickets, type SupportTicket, type SupportTicketReply,
 } from "../db/support-tickets.repository";
 import { listUnlockRequests, type UnlockRequest } from "../db/login-unlock-requests.repository";
-import { replyToTicket, MAX_REPLY_CHARS } from "./support-reports.service";
+import { replyToTicket, MAX_REPLY_CHARS, replaceOptionsFor, replaceClientTo, type ReplaceSubject } from "./support-reports.service";
+import { db } from "../db/db";
+import { limaTodayISO } from "./access.service";
+import { getManualOverrideById, listManualOverridesForClient, listManualOverridesForWholesaler } from "../db/manual-overrides.repository";
 import {
   adminChatViewFull, adminSend, polishAdminText, saveAdminImage, accountsForCustomer, sendCardToChat, sendCodeToChat,
 } from "./support-ai-admin.service";
@@ -277,6 +280,7 @@ export function inboxDetail(key: string) {
   return {
     key: c.key, kind: c.kind, title: c.title, phone: c.phone, wholesaler: c.kind === "wholesaler", wholesalerName: w?.displayName ?? "",
     avatar: row.avatar, state: row.state,
+    canAccounts: !!c.customer || (c.kind === "wholesaler" && !!c.wholesalerId), // «Ver cuentas» y reemplazar: clientes de la tienda y mayoristas
     canTools: !!c.customer, // «Ver cuentas», códigos y renovar solo para clientes de la tienda
     hasOpenChat: open.length > 0, chatStatus: open[0]?.status ?? "",
     ...send,
@@ -352,11 +356,100 @@ export function inboxUpload(key: string, buf: Buffer): { ok: true; id: string } 
   return "error" in r ? { ok: false, status: 400, message: r.error } : { ok: true, id: r.id };
 }
 
+/** Cuentas vigentes que se pueden reemplazar en esta conversación: las del cliente de la tienda o las de los clientes de un mayorista.
+ *  `ref` = «p<perfil>» (cuenta de Accesos) o «o<id>» (cuenta temporal): es lo que usa el reemplazo. */
+type ReplaceRow = { ref: string; platform: string; email: string; profileName: string; expiresAt: string | null; clientPhone: string };
+
+function replaceRowsOf(c: Conv): ReplaceRow[] {
+  const today = limaTodayISO();
+  const live = (d: string | null) => !d || d >= today;
+  const rows: ReplaceRow[] = [];
+  const filter = c.wholesalerId ? "p.wholesaler_id = ? AND p.client_phone != ''" : "substr(p.client_phone, -9) = ?";
+  const arg = c.wholesalerId ?? (c.customer ? last9(c.customer.phone) : "");
+  if (!arg) return rows;
+  const profs = db.prepare(`
+    SELECT p.id AS id, p.profile_name AS profileName, p.client_phone AS clientPhone, a.platform AS platform, a.email AS email,
+           COALESCE(p.expires_override, a.expires_at) AS expiresAt, a.has_profiles AS hasProfiles
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+    WHERE ${filter} ORDER BY expiresAt ASC
+  `).all(arg) as { id: number; profileName: string; clientPhone: string; platform: string; email: string; expiresAt: string | null; hasProfiles: number }[];
+  for (const r of profs) {
+    if (live(r.expiresAt)) rows.push({ ref: "p" + r.id, platform: r.platform, email: r.email, profileName: r.hasProfiles ? r.profileName || "" : "", expiresAt: r.expiresAt, clientPhone: r.clientPhone });
+  }
+  const ovs = c.wholesalerId ? listManualOverridesForWholesaler(c.wholesalerId) : listManualOverridesForClient(c.customer ? c.customer.phone : "");
+  for (const o of ovs) {
+    if (live(o.expiresAt)) rows.push({ ref: "o" + o.id, platform: o.platform, email: o.email, profileName: o.profileName || "", expiresAt: o.expiresAt, clientPhone: o.clientPhone });
+  }
+  return rows;
+}
+
+/** Comprueba que la cuenta a reemplazar de verdad es de esta conversación (nunca se confía en el navegador). */
+function replaceSubjectOf(c: Conv, ref: string): ReplaceSubject | null {
+  const mine = replaceRowsOf(c).find(r => r.ref === ref);
+  if (!mine) return null;
+  if (ref.startsWith("o")) {
+    const o = getManualOverrideById(Number(ref.slice(1)));
+    return o && o.clientPhone ? { clientPhone: o.clientPhone, platform: o.platform, accountEmail: o.email, wholesalerId: o.wholesalerId ?? null } : null;
+  }
+  const row = db.prepare(`
+    SELECT p.client_phone AS clientPhone, p.wholesaler_id AS wholesalerId, a.platform AS platform, a.email AS email
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
+  `).get(Number(ref.slice(1))) as { clientPhone: string; wholesalerId: number | null; platform: string; email: string } | undefined;
+  return row && row.clientPhone ? { clientPhone: row.clientPhone, platform: row.platform, accountEmail: row.email, wholesalerId: row.wholesalerId ?? null } : null;
+}
+
 export function inboxAccounts(key: string) {
   const c = conv(key);
   if (!c) return { ok: false as const, status: 404, message: "Esa conversación ya no está." };
+  if (c.kind === "wholesaler" && c.wholesalerId) {
+    const active = replaceRowsOf(c).map(r => ({
+      platform: r.platform, platformTag: r.platform, email: r.email, profileName: r.profileName, expiresAt: r.expiresAt,
+      codesAccountId: null as number | null, ref: r.ref, clientPhone: last9(r.clientPhone),
+    }));
+    return { ok: true as const, data: { active, expired: [] as { platform: string; email: string; profileName: string; expiresAt: string | null }[], wholesaler: true } };
+  }
   const data = c.customer ? accountsForCustomer(c.customer.id) : null;
-  return data ? { ok: true as const, data } : { ok: false as const, status: 409, message: "Esta persona no tiene cuenta en la tienda: no hay cuentas que mostrar." };
+  if (!data || !c.customer) return { ok: false as const, status: 409, message: "Esta persona no tiene cuenta en la tienda: no hay cuentas que mostrar." };
+  const left = replaceRowsOf(c);
+  const active = data.active.map(a => {
+    const i = left.findIndex(r => r.platform.toUpperCase() === a.platform.toUpperCase() && r.email.toLowerCase() === a.email.toLowerCase());
+    const r = i >= 0 ? left.splice(i, 1)[0]! : null;
+    return { ...a, ref: r ? r.ref : null };
+  });
+  return { ok: true as const, data: { ...data, active, wholesaler: false } };
+}
+
+export function inboxReplaceOptions(key: string, ref: string) {
+  const c = conv(key);
+  const subject = c ? replaceSubjectOf(c, ref) : null;
+  if (!subject) return { ok: false as const, status: 404, message: "Esa cuenta ya no está con este cliente." };
+  return { ok: true as const, data: replaceOptionsFor(subject) };
+}
+
+/** Reemplaza la cuenta (mismo proceso del modal de Accesos y de los reportes: avisa al cliente por campanita/correo)
+ *  y deja una nota interna en la línea de tiempo; el cliente NO ve esa nota. */
+export function inboxReplace(key: string, body: { ref?: unknown; mode?: unknown; targetAccountId?: unknown; profileName?: unknown }):
+  { ok: true; message: string; codesWarning: string; chatId: number | null } | Fail {
+  const c = conv(key);
+  if (!c) return { ok: false, status: 404, message: "Esa conversación ya no está." };
+  const subject = replaceSubjectOf(c, String(body.ref ?? ""));
+  if (!subject) return { ok: false, status: 404, message: "Esa cuenta ya no está con este cliente." };
+  const targetAccountId = Number(body.targetAccountId);
+  if (!targetAccountId) return { ok: false, status: 400, message: "Elige la cuenta nueva." };
+  const r = replaceClientTo(subject, body.mode === "shared" ? "shared" : "fresh", targetAccountId, String(body.profileName ?? ""));
+  if (!r.ok) return { ok: false, status: 400, message: r.message };
+  // Nota en la línea de tiempo: en el chat abierto, o en el último de la persona, o en uno nuevo ya cerrado.
+  let chat: repo.SupportChat | null = c.chats.find(x => x.status !== "closed") ?? [...c.chats].sort((a, b) => b.id - a.id)[0] ?? null;
+  if (!chat) {
+    chat = repo.createChat(c.customer ? c.customer.id : null, "", "general", c.wholesalerId);
+    repo.updateChat(chat.id, { status: "closed" });
+  }
+  const who = c.wholesalerId ? ` (cliente ${last9(subject.clientPhone)})` : "";
+  repo.addMessage({
+    chatId: chat.id, role: "system", meta: { event: "replace", internal: true },
+    text: `🔄 Reemplazaste ${subject.platform.toUpperCase()}${who}: ${subject.accountEmail} → ${r.email}`,
+  });
+  return { ok: true, message: r.message, codesWarning: r.codesWarning, chatId: chat.id };
 }
 
 export function inboxSendCode(key: string, accountId: number): { ok: true; remaining: number; chatId: number } | Fail {

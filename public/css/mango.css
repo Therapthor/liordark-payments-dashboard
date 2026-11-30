@@ -1688,6 +1688,26 @@ button.mp-kpi:active { transform: scale(0.98); }
 .access-platform-detail-head h2 { overflow-wrap: anywhere; }
 .access-account-summary { align-items: center; }
 .access-account-summary-email { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* Filtro «Vacías»: una fila compacta por cuenta sin clientes */
+#access-platform-empty-toggle.is-active { background: var(--mp-ink); border-color: var(--mp-ink); color: #fff; }
+#access-platform-detail .mp-toolbar-tools { flex-wrap: wrap; }
+.access-empty-list { display: grid; gap: 6px; }
+.access-empty-row {
+  display: grid; grid-template-columns: minmax(0, 2.2fr) auto auto auto; align-items: center; gap: 6px 14px;
+  padding: 9px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--mp-line); font-size: 13.5px;
+}
+.access-empty-email { font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
+.access-empty-plat { font-size: 12px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: var(--mp-soft); }
+.access-empty-exp { color: var(--mp-muted, #6b5b45); white-space: nowrap; }
+.access-empty-free { font-weight: 800; color: var(--mp-green-ink); white-space: nowrap; }
+@media (max-width: 899px) {
+  #access-platform-detail .mp-toolbar-tools > :is(.btn-secondary) { flex: 1 1 auto; }
+  .access-empty-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .access-empty-email { grid-column: 1 / -1; }
+  .access-empty-plat { justify-self: start; grid-column: 1 / -1; }
+  .access-empty-exp { white-space: normal; grid-column: 1 / 2; }
+  .access-empty-free { text-align: right; }
+}
 .access-row-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
 
 @media (max-width: 899px) {
@@ -2527,6 +2547,7 @@ button.mp-kpi:active { transform: scale(0.98); }
 .sp-acc-head { display: flex; justify-content: space-between; align-items: center; }
 .sp-acc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1px solid var(--sp-line); }
 .sp-acc-row.is-old { opacity: .75; }
+.sp-acc-btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .sp-acc-main { display: flex; flex-direction: column; min-width: 0; }
 .sp-acc-main span { font-size: 13.5px; overflow-wrap: anywhere; }
 .sp-acc-main small, .sp-acc-none { color: var(--sp-muted); font-size: 12.5px; }
