@@ -11,6 +11,7 @@ import { listRepliesByTickets } from "../db/support-tickets.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
 import { emailSupportChatReply } from "./customer-update-email.service";
+import { badEmailOf } from "./bad-emails.service";
 import { sniffImage } from "./product-media.service";
 import { plansFor, money } from "./plans.service";
 import { costUsd, usageOf } from "./manguito.service";
@@ -218,7 +219,8 @@ function notifyCustomer(chat: repo.SupportChat, text: string, hasImages: boolean
   const clean = shown.replace(/\s+/g, " ").trim();
   const bell = `💬 Soporte te respondió en el chat: «${clean.length > 300 ? clean.slice(0, 300) + "…" : clean}». Entra a «Soporte» para seguir.`;
   createCustomerNotification(c.phone, "support_update", "SOPORTE", "", bell, false, { noEmail: true });
-  void emailSupportChatReply(c.phone, shown);
+  // Correo mal escrito (en la lista de Soportes): no se intenta, rebotaría.
+  if (!badEmailOf(c.id)) void emailSupportChatReply(c.phone, shown);
 }
 
 /** Mensaje del equipo: texto (con corrección opcional de la IA) y/o imágenes ya subidas. */
