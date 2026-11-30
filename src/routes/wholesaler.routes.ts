@@ -265,11 +265,11 @@ router.patch("/manguito/keys/:id", (req, res) => {
   res.json(r);
 });
 
-// ── CATÁLOGO (precio mayorista) — solo lo que tiene precio mayorista Y
-// stock real disponible ahora mismo (propio o del pool compartido con
-// retail). A diferencia de liordark.com (que sí deja "Reservar" sin
-// stock), en el panel mayorista un producto en 0 simplemente no
-// aparece — para que nunca intenten comprar/reservar algo que no hay.
+// ── CATÁLOGO (precio mayorista) — todo lo que tiene precio mayorista, con
+// `inStock` (hay stock real ahora mismo, propio o del pool compartido con
+// retail). Sin stock el portal muestra «Subiendo stock» y no deja comprar
+// (y /purchase lo rechaza antes de cobrar): nunca se vende ni se reserva
+// algo que no hay. `freeStock` solo lo ve el mayorista autenticado.
 
 router.get("/catalog", (req, res) => {
   const availability = listWholesalerAvailability(wid(req));
@@ -292,11 +292,12 @@ router.get("/catalog", (req, res) => {
         imageUrl:          product.imageUrl,
         // CANVA/GEMINI/YOUTUBE no tienen perfiles pre-cargados — nunca "sin stock".
         freeStock:         manual ? 999 : (stock?.free ?? 0),
+        inStock:           manual || (stock?.free ?? 0) > 0,
         requiresEmail:     manual,
         requiresPassword:  requiresPasswordPlatform(plat),
       };
-    })
-    .filter(p => p.freeStock > 0);
+    });
+  res.setHeader("Cache-Control", "no-store");
   res.json({ catalog });
 });
 
@@ -363,6 +364,20 @@ router.post("/purchase", (req, res) => {
       return res.status(422).json({ message: `"${platform}" no tiene precio mayorista configurado.` });
     }
     totalCents += Math.round(price * 100);
+  }
+
+  // Sin stock no se vende ni se reserva: se rechaza ANTES de cobrar (por si
+  // el portal estaba abierto con el producto aún disponible). CANVA/GEMINI/
+  // YOUTUBE se activan a mano y no usan stock.
+  const availability = listWholesalerAvailability(wholesalerId);
+  const noStock = [...new Set(platforms)].filter(pl => !isManualActivationPlatform(pl)
+    && (availability.find(a => a.platform === pl)?.free ?? 0) <= 0);
+  if (noStock.length > 0) {
+    const names = noStock.map(pl => getCatalogProductByPlatform(pl)?.title || pl).join(", ");
+    return res.status(409).json({
+      message: `Estamos subiendo stock de ${names}. Vuelve en un rato. No se cobró nada.`,
+      noStock,
+    });
   }
 
   const orderRef = "wholesale:" + wholesalerId + ":" + Date.now() + ":" + crypto.randomUUID().slice(0, 8);

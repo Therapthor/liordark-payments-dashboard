@@ -879,6 +879,22 @@ select.input {
   background: var(--leaf); color: #fff; display: flex; align-items: center; justify-content: center;
 }
 .catalog-add-btn:hover { background: var(--leaf-hover); }
+/* «Subiendo stock»: reloj con agujas que giran suave y continuo */
+.stock-clock { flex-shrink: 0; display: block; overflow: visible; }
+.stock-clock .clock-face { fill: var(--mango-light); stroke: var(--chip-ink); stroke-width: 2; }
+.stock-clock .clock-tick, .stock-clock .clock-hour, .stock-clock .clock-min { stroke: var(--chip-ink); stroke-linecap: round; }
+.stock-clock .clock-tick { stroke-width: 1.6; opacity: .55; }
+.stock-clock .clock-hour { stroke-width: 2.2; }
+.stock-clock .clock-min { stroke-width: 1.7; }
+.stock-clock .clock-dot { fill: var(--chip-ink); }
+.stock-clock .clock-hour, .stock-clock .clock-min { transform-box: view-box; transform-origin: 12px 12px; animation: stock-clock-spin 2.4s linear infinite; }
+.stock-clock .clock-hour { animation-duration: 9.6s; }
+@keyframes stock-clock-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .stock-clock .clock-hour, .stock-clock .clock-min { animation: none; } }
+.stock-soon { display: inline-flex; align-items: center; gap: 6px; color: var(--chip-ink); font-weight: 800; }
+.catalog-card.is-soon .catalog-card-img img, .catalog-card.is-soon .catalog-card-fallback { filter: saturate(.55); }
+.catalog-add-btn.is-soon, .catalog-add-btn.is-soon:hover { background: var(--chip-bg); cursor: not-allowed; }
+.catalog-add-btn.is-soon .stock-clock { width: 24px; height: 24px; }
 /* Manguito Pro (servicio de IA): enlace a liordark.com/manguito/ en vez de carrito */
 .manguito-ws-card { box-shadow: var(--shadow-card), inset 0 0 0 2px var(--mango-light); }
 .manguito-ws-card .catalog-card-title .tag { margin-left: 4px; vertical-align: 2px; }
