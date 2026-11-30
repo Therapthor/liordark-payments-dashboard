@@ -1071,18 +1071,9 @@
             <div id="mgp-blocks"></div>
           </div>
           <div class="mlc-card">
-            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🛒</span><div><b>Venta de Manguito Pro</b><small>Plan mensual (con límites cada 3 horas y por semana) y créditos (sin límites). Se paga con Yape como el resto de la tienda.</small></div></div>
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🛒</span><div><b>Venta de Manguito Pro</b><small>Solo paquetes de créditos (sin plan mensual, sin vencimiento ni límites por horas). Se paga con Yape como el resto de la tienda.</small></div></div>
             <form id="mgs-form" autocomplete="off">
               <label class="mgp-check"><input type="checkbox" id="mgs-enabled" /> Mostrar Manguito Pro a la venta en la tienda</label>
-              <p class="mgp-label">Plan mensual (30 días)</p>
-              <label class="mgp-check"><input type="checkbox" id="mgs-m-enabled" /> Vender plan mensual</label>
-              <div class="mgp-caps">
-                <label>Precio (S/)<input id="mgs-m-price" type="number" min="0" step="0.1" /></label>
-                <label>Saldo de uso al mes (US$)<input id="mgs-m-usd" type="number" min="0" step="0.5" /></label>
-                <label>Límite por semana (% del mes)<input id="mgs-m-week" type="number" min="1" max="100" step="1" /></label>
-                <label>Límite cada 3 horas (% del mes)<input id="mgs-m-window" type="number" min="1" max="100" step="0.5" /></label>
-              </div>
-              <p class="mgp-calc" id="mgs-m-calc"></p>
               <p class="mgp-label">Paquetes de créditos (sin límites de tiempo; deja vacío para no usarlo)</p>
               <div class="mgp-packs" id="mgs-packs"></div>
               <div class="mgp-caps">
@@ -1096,8 +1087,8 @@
               <p class="mgp-label">Regalar saldo a un cliente</p>
               <div class="mgp-caps">
                 <label>Celular<input id="mgs-g-phone" type="tel" placeholder="9XXXXXXXX" /></label>
-                <label>Qué regalar<select id="mgs-g-kind"><option value="credits">Créditos</option><option value="plan">30 días de plan mensual</option></select></label>
-                <label>Monto (US$)<input id="mgs-g-usd" type="number" min="0" step="0.5" placeholder="Plan: vacío = el del plan" /></label>
+                <label>Qué regalar<select id="mgs-g-kind"><option value="credits">Créditos</option></select></label>
+                <label>Monto (US$)<input id="mgs-g-usd" type="number" min="0" step="0.5" placeholder="Ej.: 5" /></label>
               </div>
               <div class="mgp-actions"><button class="btn-secondary" type="submit">Regalar</button></div>
               <p class="text-muted" id="mgs-msg2"></p>
@@ -1496,7 +1487,7 @@
         <h3>🥭 Manguito Pro en el catálogo</h3>
         <button type="button" class="modal-x" data-close-modal="mgcat-modal">✕</button>
       </div>
-      <p class="text-muted">Cómo se ve en la tienda y en mayoristas. Precios y planes se cambian en la sección <b>Manguito Pro</b>.</p>
+      <p class="text-muted">Cómo se ve en la tienda y en mayoristas. Los precios (paquetes de créditos) se cambian en la sección <b>Manguito Pro</b>.</p>
       <label>Nombre
         <input id="mgcat-name" type="text" maxlength="60" placeholder="Manguito Pro · IA con Claude" />
       </label>

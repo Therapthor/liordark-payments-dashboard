@@ -19,8 +19,8 @@ import { getKey } from "../db/manguito-keys.repository";
 // ─────────────────────────────────────────────────────────────
 // /api/store/ai — Manguito Pro para el cliente (va DESPUÉS de
 // requireCustomerSession en store.routes). Entran los celulares de la lista
-// del panel (gratis) y quien compró un plan o créditos; el resto ve los
-// planes y puede comprar.
+// del panel (gratis) y quien tiene créditos; el resto ve los paquetes y
+// puede comprar.
 // ─────────────────────────────────────────────────────────────
 
 const router = Router();
@@ -59,17 +59,17 @@ router.get("/access", (req, res) => {
     allowed, configured: isAiConfigured(), store: k ? null : publicStoreInfo(c?.phone), meter: allowed ? customerMeter(c!.id) : null,
     lapsed: !allowed && c && !k ? lapsedInfo(c.id) : null,
     // Cliente de un mayorista: no compra aquí (se lo renueva su proveedor).
-    keyUser: k ? { label: k.label, status: k.status, mode: k.mode, planEnd: wallet(c!.id).planEnd || 0, conversations: countConversations(c!.id) } : null,
+    keyUser: k ? { label: k.label, status: k.status, mode: k.mode, conversations: countConversations(c!.id) } : null,
   });
 });
 
-// Comprar plan mensual o créditos (cualquier cliente con sesión).
+// Comprar créditos (cualquier cliente con sesión). El plan mensual ya no existe.
 router.post("/buy", async (req, res) => {
   const c = customerOf(req);
   if (!c) { res.status(401).json({ message: "Inicia sesión." }); return; }
   if (c.keyId) { res.status(403).json({ message: "Tu acceso lo renueva quien te dio tu key." }); return; }
-  const kind = req.body?.kind === "plan" ? "plan" : "credits";
-  const r = await startAiPurchase(c, kind, Number(req.body?.pack) || 0);
+  if (req.body?.kind === "plan") { res.status(400).json({ message: "El plan mensual ya no existe: Manguito Pro es solo con créditos. Recarga la página y elige un paquete." }); return; }
+  const r = await startAiPurchase(c, Number(req.body?.pack) || 0);
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.json({ orderName: r.orderName, amount: r.amount });
 });
@@ -87,10 +87,8 @@ router.use((req, res, next) => {
   const c = customerOf(req);
   if (!c || !hasAiAccess(c)) {
     res.status(403).json(c?.keyId
-      ? { code: "key_expired", message: getKey(c.keyId)?.mode === "credits"
-          ? "Se acabaron tus créditos. Pídele a quien te dio tu key que te recargue 🥭"
-          : "Tu acceso a Manguito Pro venció. Pídele a quien te dio tu key que lo renueve 🥭" }
-      : { code: "no_access", message: "Elige un plan para usar Manguito Pro 🥭" });
+      ? { code: "key_expired", message: "Se acabaron tus créditos. Pídele a quien te dio tu key que te recargue 🥭" }
+      : { code: "no_access", message: "Compra créditos para usar Manguito Pro 🥭" });
     return;
   }
   next();

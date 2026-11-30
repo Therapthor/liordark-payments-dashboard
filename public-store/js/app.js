@@ -315,7 +315,7 @@
 
   // Manguito Pro como producto del catálogo (stock ilimitado: es un servicio).
   function manguitoCardHtml(info) {
-    const prices = [info.monthly ? info.monthly.priceSoles : null, ...(info.packs || []).map(p => p.priceSoles)].filter(x => x);
+    const prices = (info.packs || []).map(p => p.priceSoles).filter(x => x);
     const from = prices.length ? Math.min(...prices) : null;
     // Nombre e imagen: Configuración → Catálogo del panel.
     const name = info.name || "Manguito Pro · IA con Claude";
@@ -328,10 +328,10 @@
         </div>
         <div class="product-body">
           <span class="product-title">${escapeHtml(name)}</span>
-          <span class="product-stock"><i></i>Disponible · mensual o créditos</span>
+          <span class="product-stock"><i></i>Disponible · solo créditos</span>
           <div class="product-buy-row">
             <span class="product-price-big">${from ? `<small>Desde S/</small>${escapeHtml(String(from))}` : ""}</span>
-            <span class="product-cta" aria-hidden="true">Ver planes</span>
+            <span class="product-cta" aria-hidden="true">Ver créditos</span>
           </div>
         </div>
       </a>`;

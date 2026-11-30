@@ -62,6 +62,7 @@ import { cleanSmsPinData } from "./services/sms-pin-reset.service";
 import { cleanOldUnlockRequests } from "./db/login-unlock-requests.repository";
 import { ensureWelcomeColumn, mergeDuplicateCustomers } from "./db/customer.repository";
 import { runOneTimeRepairs } from "./services/one-time-repairs.service";
+import { runMonthlyToCreditsMigration } from "./services/manguito-creditos.service";
 import { mediaFilePath, migrateExternalProductImages } from "./services/product-media.service";
 import { localizeAvisoImages } from "./routes/avisos.routes";
 import { runPinRecovery } from "./services/pin-recovery.service";
@@ -482,6 +483,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
     }
   } catch (err: any) { console.error("⚠️ retirar combos:", err?.message); }
   runOneTimeRepairs(); // arreglos puntuales de datos (una sola vez)
+  runMonthlyToCreditsMigration(); // Manguito Pro: los planes mensuales vigentes pasan a créditos (una sola vez)
   startSupportAiMaintenance(); // Soporte IA: imágenes a los 30 días, chats olvidados
   startManguitoMaintenance(); // Manguito Pro: compactar, límite de conversaciones e imágenes viejas
   // Imágenes de productos que sigan en Cloudinary → al servidor (en segundo plano).

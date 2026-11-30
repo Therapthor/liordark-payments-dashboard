@@ -23,7 +23,7 @@ import { listReportableAccounts, reportClientProblem, requestClientCodesReset, t
 import { sendAccessCode } from "./access-recovery.service";
 import {
   costUsd, clientFor, credentialFailure, isCoolingDown, cleanBaseUrl, usageOf, newCredential, safeErr, sdk,
-  FAIL_TEXT, friendlyApiError, credentialState, type AiCredential, type Usage,
+  FAIL_TEXT, friendlyApiError, credentialState, manguitoCatalogForAi, type AiCredential, type Usage,
 } from "./manguito.service";
 import * as repo from "../db/support-ai.repository";
 import type { SupportChat, SupportMessage } from "../db/support-ai.repository";
@@ -348,6 +348,7 @@ export function storeCatalogForAi() {
     ok: true,
     tienda: "liordark.com: se compra en el catálogo y se paga con Yape; la cuenta aparece en «Mis cuentas». Se renueva desde «Mis cuentas» 1 día antes de vencer. También armas tu propio combo con descuento.",
     servicios, combos,
+    manguito_pro: manguitoCatalogForAi(false),
     mayoristas: {
       donde: "mayorista.liordark.com (registro y membresía; luego compran con saldo a precio mayorista)",
       membresia: MEMBERSHIP_PLANS.map(m => ({ plan: m.label, precio: "S/ " + m.price })),
@@ -367,6 +368,7 @@ export function wholesaleCatalogForAi() {
   });
   return {
     ...base, servicios,
+    manguito_pro: manguitoCatalogForAi(true),
     para_mayorista: "Quien escribe ya es mayorista: usa «precios_mayorista» (y «mayorista»), no los precios de la tienda. Pagan con su saldo y revenden sus perfiles/cuentas a sus clientes.",
   };
 }

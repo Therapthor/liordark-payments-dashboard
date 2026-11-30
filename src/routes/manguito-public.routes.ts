@@ -6,7 +6,7 @@ import { checkKeyGuard, recordKeyFail } from "../services/manguito-key-guard.ser
 import { clientIp } from "../services/security.service";
 
 // ─────────────────────────────────────────────────────────────
-// /api/store/ai-public — Manguito Pro SIN sesión: planes a la venta (para
+// /api/store/ai-public — Manguito Pro SIN sesión: paquetes de créditos a la venta (para
 // la tienda y la página de planes) y los links compartidos
 // (liordark.com/manguito/s/<token>): cualquiera puede leerlos; los que
 // tienen contraseña piden la contraseña primero.

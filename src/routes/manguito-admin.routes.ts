@@ -46,16 +46,16 @@ router.post("/", (req, res) => {
   res.json(view());
 });
 
-// Venta: activar en la tienda, plan mensual, paquetes de créditos, tipo de cambio.
+// Venta: activar en la tienda, paquetes de créditos, tipo de cambio.
 router.post("/store", (req, res) => {
   const err = saveStoreConfig(req.body);
   if (err) { res.status(400).json({ message: err }); return; }
   res.json(view());
 });
 
-// Regalar créditos o 30 días de plan a un cliente (por celular).
+// Regalar créditos a un cliente (por celular).
 router.post("/gift", (req, res) => {
-  const err = giftToPhone(req.body?.phone, req.body?.kind === "plan" ? "plan" : "credits", req.body?.usd);
+  const err = giftToPhone(req.body?.phone, req.body?.usd);
   if (err) { res.status(400).json({ message: err }); return; }
   res.json(view());
 });

@@ -9,8 +9,9 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 | Manguito Pro: claves de API, topes, celulares | `public/js/manguito-admin.js` (Configuración › 🥭 Manguito Pro, `#config-section-manguito`) | `routes/manguito-admin.routes.ts` → `services/manguito.service.ts` («Claves de API», `editCredential`) | `admin_settings` |
 | Manguito Pro: avisos a Soportes (sin saldo, clave rechazada, errores) | Soportes | `manguito.service.ts` → `incident()`, `reportKeyProblem`, `noteChatError` | `support_tickets` (kind `system`, sin duplicar: `createSystemIncident`) |
 | Manguito Pro: chat, modelos, compactar, memoria | `public-store/js/manguito.js`, `manguito-md.js`, `manguito-files.js`, `manguito-pdf.js` (lee PDF en el navegador con pdf.js 5.7.284, vendorizado en `js/vendor/pdfjs/`: texto + capturas de páginas con imágenes, subidas como `pdfpage`; el servidor las describe una vez en `describePdfPages`; con una clave marcada «lector» (oficial, Haiku) el servidor lee los adjuntos una vez en `digestAttachments`, guarda el resumen en `ai_messages.digest` y la respuesta solo recibe ese texto; si las claves de respuesta fallan, responde el lector con el nivel rápido) | `routes/manguito.routes.ts` (`/api/store/ai`) → `manguito.service.ts` (`runChat`, «Selector de modelo», «Compactación», «Memoria») | `ai_conversations`, `ai_messages`, `ai_usage`, `ai_uploads` |
-| Manguito Pro: planes, créditos, compra Yape, campanita | `manguito.js` («planes y compra», «saldo») | `manguito.service.ts` («Compra», `pickSource`, `sendWalletNotices`) | `ai_wallets`, `ai_purchases` |
-| Manguito Pro: keys de mayoristas / login con key | `public-wholesale/js/app.js` (MANGUITO PRO) | `services/manguito-keys.service.ts`, `routes/wholesaler.routes.ts` (`/manguito/*`) | `ai_keys` |
+| Manguito Pro: SOLO créditos (paquetes `ai_credit_packs`), compra Yape, campanita. El plan mensual (límites 3 h / semana / mes) se retiró en nov-2026 | `manguito.js` («paquetes y compra», «saldo») | `manguito.service.ts` («Compra», `pickSource` créditos → gratis, `sendWalletNotices`, `manguitoCatalogForAi`) | `ai_wallets` (`plan_*`/`window_start` ya sin uso; `plan_converted_at`), `ai_purchases` |
+| Manguito Pro: migración única mensual → créditos (al arrancar; red de seguridad por cartera en `settledWallet`). Regla: el MAYOR entre S/ pagados × días que faltan ÷ 30 × (US$ por S/ del mejor paquete) y lo no gastado del plan; avisa por campanita + correo (clientes) y campanita (mayorista de la key) | — | `services/manguito-creditos.service.ts` (`runMonthlyToCreditsMigration`, `convertWalletPlan`, `creditsForPlan`), llamada desde `index.ts` | marca `admin_settings.manguito_creditos_v1` (resumen en JSON, solo totales); filas `ai_purchases` `conversion-mensual-<cartera>-<inicio>` (kind `gift`) |
+| Manguito Pro: keys de mayoristas (cada key = un paquete de créditos a precio mayorista; sin «mensual» ni «quitar límites») / login con key | `public-wholesale/js/app.js` (MANGUITO PRO) | `services/manguito-keys.service.ts`, `routes/wholesaler.routes.ts` (`/manguito/*`) | `ai_keys` |
 | Manguito Pro: freno a quien prueba keys (4 fallos → 1 min, 10 min, 1 h, 6 h, permanente) y desbloqueo | `public/js/manguito-admin.js` (Conexiones bloqueadas) | `services/manguito-key-guard.service.ts`, `routes/manguito-public.routes.ts` (`/key-login`), `routes/manguito-admin.routes.ts` (`/key-blocks/:id`) | `ai_key_login_guard` |
 | Manguito Pro: compartir chat | `public-store/js/manguito-share.js`, `manguito/compartido.html` | `services/manguito-share.service.ts`, `routes/manguito-public.routes.ts` | `ai_shares` |
 | Cuentas y perfiles de streaming | `public/js/access.js` (Accesos) | `routes/access.routes.ts` → `services/access.service.ts` | `access_accounts`, `access_profiles` |
@@ -59,7 +60,7 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 | 1 h | `supportMaintenance` (imágenes del chat IA a 30 días, chats olvidados) |
 | 30 min | campanita de vencimientos (clientes y mayoristas), membresías por vencer |
 | 1 h | acceso web, archivar vencidas, limpiezas, `runPinRecovery` |
-| 3 h | `manguitoMaintenance` (compactar, avisos de plan/créditos) |
+| 3 h | `manguitoMaintenance` (compactar, avisos de créditos) |
 | 03:20 Lima | `runBackup("auto")` |
 | 08:00 Lima | correos de vencimiento (3 días y 1 día antes) |
 | 22:00 Lima | `runBrain("auto")` + `runRenewalCutover()` |
@@ -72,7 +73,7 @@ Para ubicarse rápido sin recorrer el repo. Se citan **nombres** de funciones y 
 - Bot: `stock` (`x-bot-key` = `DASHBOARD_API_KEY`).
 
 **Servicios clave (`src/services/`)**
-- `manguito.service.ts` — secciones: Configuración · Claves de API · Prueba de conexión · Selector de modelo · Historial · Chat (streaming) · Pausa de 1 hora · Compactación · Memoria · Mantenimiento cada 3 horas · Estado del plan · `pickSource` (plan → créditos → gratis) · Medidor · Compra · Panel · **Incidencias automáticas a Soportes** · Avisos al cliente · Mayoristas S/ 5 menos.
+- `manguito.service.ts` — secciones: Configuración · Claves de API · Prueba de conexión · Selector de modelo · Historial · Chat (streaming) · Pausa de 1 hora · Compactación · Memoria · Mantenimiento cada 3 horas · `settledWallet` · `pickSource` (créditos → gratis) · Medidor · Compra · Panel · **Incidencias automáticas a Soportes** · Avisos al cliente · Mayoristas S/ 5 menos.
 - `access.service.ts` (renovar/reemplazar, avisos a suscriptores, corte de ciclo) · `brain.service.ts` (cerebro de renovaciones).
 - Códigos: `codes-lookup.service.ts` (el más grande: un bloque por proveedor, reglas de entrega, reintentos), `codes-brain.service.ts` (salud, bandeja, vigilante cada 2 min), `code-requests.service.ts`, `codes-lanes.ts`.
 - Soporte: `support-reports.service.ts` (tickets + mensajes WhatsApp), `support-bot.service.ts` (asistente por reglas), `support-ai.service.ts` (chat de la tienda con IA: claves propias, herramientas del servidor, guardia anti-abuso, gasto).

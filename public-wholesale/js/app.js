@@ -863,10 +863,10 @@
   }
 
   // ─────────────────────────────────────────────────────────────
-  // MANGUITO PRO — keys de IA para los clientes del mayorista. Cada key se
-  // paga con su saldo (30 días). Su cliente entra en liordark.com/manguito/
-  // con la key. Puede renovarla, cambiarla o darla de baja; el historial de
-  // su cliente no se pierde.
+  // MANGUITO PRO — keys de IA para los clientes del mayorista. Cada key es un
+  // paquete de créditos que se paga con su saldo (sin vencimiento ni límites
+  // por horas). Su cliente entra en liordark.com/manguito/ con la key. Puede
+  // recargarla, cambiarla o darla de baja; el historial de su cliente no se pierde.
   // ─────────────────────────────────────────────────────────────
 
   let mgKeys = [];
@@ -884,8 +884,7 @@
   }
 
   function mgKeyMessage(k) {
-    const tail = k.planActive ? `Tu acceso mensual vence el ${mgDay(k.planEnd)}.`
-      : k.credits > 0 ? `Tienes ${mgUsd(k.credits)} de créditos, sin vencimiento.` : "";
+    const tail = k.credits > 0 ? `Tienes ${mgUsd(k.credits)} de créditos, sin vencimiento.` : "";
     return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +
       `1. Entra a ${MG_URL}\n2. Pon tu key: *${k.key}*\n\n` + tail;
   }
@@ -896,24 +895,17 @@
       : "https://api.whatsapp.com/send?text=" + encodeURIComponent(mgKeyMessage(k));
   }
 
-  // Opciones para vender: plan mensual (con límites) o paquetes de créditos.
+  // Opciones para vender: paquetes de créditos.
   function mgOptions() {
     if (!mgOffer) return [];
-    const out = [];
-    if (mgOffer.monthly) {
-      const m = mgOffer.monthly;
-      out.push({ value: "plan", title: "Mensual", price: m.priceSoles,
-        desc: `30 días · ${mgUsd(m.usd)} de uso con límites cada ${m.windowHours || 3} horas y por semana, para que le dure todo el mes.` });
-    }
-    (mgOffer.packs || []).forEach((p, i) => out.push({ value: "credits:" + i, title: `Solo créditos · ${mgUsd(p.usd)}`, price: p.priceSoles,
-      desc: `${mgUsd(p.usd)} de saldo · sin límites ni vencimiento. Puede usarlo todo de golpe y le recargas.` }));
-    return out;
+    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `${mgUsd(p.usd)} en créditos`, price: p.priceSoles,
+      desc: `${mgUsd(p.usd)} de saldo · sin vencimiento ni límites por horas. Puede usarlo todo de golpe y le recargas.` }));
   }
   function mgSelected() {
     const r = document.querySelector('input[name="mgk-kind"]:checked');
-    const v = r ? r.value : "plan";
+    const v = r ? r.value : "credits:0";
     const opt = mgOptions().find(o => o.value === v);
-    return { v, opt, body: v === "plan" ? { kind: "plan" } : { kind: "credits", pack: Number(v.split(":")[1]) || 0 } };
+    return { v, opt, body: { pack: Number(v.split(":")[1]) || 0 } };
   }
   function mgPaintPrice() {
     const { opt } = mgSelected();
@@ -923,34 +915,26 @@
   }
 
   function mgKeyCardHtml(k) {
-    const now = Date.now();
     const off = k.status !== "active";
-    const credits = !k.planActive && (k.mode === "credits" || k.credits > 0);
-    const days = Math.ceil((k.planEnd - now) / 864e5);
     let status, tone;
     if (off) { status = "Dada de baja"; tone = "tone-none"; }
-    else if (k.planActive) {
-      status = `Mensual · vence el ${mgDay(k.planEnd)} (${days} día${days === 1 ? "" : "s"})` + (k.credits > 0.003 ? ` · + ${mgUsd(k.credits)} en créditos` : "");
-      tone = days <= 3 ? "tone-soon" : "tone-ok";
-    } else if (credits && k.credits > 0.003) { status = `Créditos · le quedan ${mgUsd(k.credits)}`; tone = k.credits < 5 ? "tone-soon" : "tone-ok"; }
-    else if (k.mode === "credits") { status = "Sin créditos"; tone = "tone-over"; }
-    else { status = k.planEnd ? `Mensual vencida el ${mgDay(k.planEnd)}` : "Sin días"; tone = "tone-over"; }
+    else if (k.credits > 0.003) { status = `Créditos · le quedan ${mgUsd(k.credits)}`; tone = k.credits < 5 ? "tone-soon" : "tone-ok"; }
+    else { status = "Sin créditos"; tone = "tone-over"; }
     const seen = k.lastLoginAt ? `entró ${mgAgo(k.lastLoginAt)}` : "aún no entra";
-    const modeTag = k.planActive || (k.mode === "plan" && !credits) ? `<span class="tag tag-mango">Mensual</span>` : `<span class="tag tag-blue">Créditos</span>`;
-    const mainBtn = k.planActive ? "Renovar" : credits || k.mode === "credits" ? "Recargar" : "Renovar";
+    const modeTag = `<span class="tag tag-blue">Créditos</span>`;
+    const mainBtn = "Recargar";
     return `
       <article class="client-card mgk-card${off ? " off" : ""}" data-key-id="${k.id}">
         <div class="client-card-head">
           <span class="mgk-card-ic">${icon("key")}</span>
           <div class="client-card-id">
             <div class="client-platform">${escapeHtml(k.label || "Cliente sin nombre")}</div>
-            <div class="client-phone">${k.conversations} conversación${k.conversations === 1 ? "" : "es"} · ${seen}</div>
+            <div class="client-phone">${k.conversations} ${k.conversations === 1 ? "conversación" : "conversaciones"} · ${seen}</div>
           </div>
           ${modeTag}
           <details class="more-menu">
             <summary aria-label="Más acciones" title="Más acciones">${icon("more")}</summary>
             <div class="more-menu-list">
-              ${k.planActive ? `<button type="button" data-mgk="unlimit">${icon("swap")}Quitar límites (pasar a créditos)</button>` : ""}
               <button type="button" data-mgk="rename">${icon("user")}Cambiar nombre</button>
               <button type="button" data-mgk="change">${icon("key")}Cambiar key</button>
               ${off
@@ -960,7 +944,6 @@
           </details>
         </div>
         <div class="client-status ${tone}">${escapeHtml(status)}</div>
-        ${!off && k.planActive ? `<div class="mgk-usage"><div class="mgk-bar"><i style="width:${Math.max(2, k.usedPct)}%"></i></div><span>${k.usedPct}% usado este mes</span></div>` : ""}
         <div class="mgk-keyrow"><code>${escapeHtml(k.key)}</code><button class="btn-ghost btn-xs" type="button" data-mgk="copy">${icon("copy")}Copiar</button></div>
         <div class="client-card-actions">
           <button class="btn-primary btn-sm" type="button" data-mgk="renew">${mainBtn}</button>
@@ -977,7 +960,7 @@
     if (openId) { const d = list.querySelector(`[data-key-id="${openId}"] details.more-menu`); if (d) d.open = true; }
     if (mgOffer) {
       document.getElementById("mgk-price").textContent = `Desde ${mgMoney(mgOffer.keyPrice)} por key`;
-      document.getElementById("mgk-price-sub").textContent = "Mensual (con límites para todo el mes) o solo créditos (sin límites).";
+      document.getElementById("mgk-price-sub").textContent = "Paquetes de créditos: sin vencimiento ni límites por horas. Los recargas cuando se acaben.";
     }
     document.getElementById("mgk-new-btn").disabled = !mgOffer;
   }
@@ -1004,20 +987,18 @@
     document.getElementById("mgk-modal").hidden = false;
   }
 
-  // Ventana para crear una key o renovarla/recargarla (elige mensual o créditos).
+  // Ventana para crear una key o recargarla (elige el paquete de créditos).
   function mgOpenForm(type, key) {
     if (!mgOffer) return;
     mgModal = { type, key: key || null };
     const opts = mgOptions();
-    const pre = type === "renew" && key && key.mode === "credits" && !key.planActive
-      ? (opts.find(o => o.value.startsWith("credits")) || opts[0]).value
-      : (opts.find(o => o.value === "plan") || opts[0]).value;
+    const pre = opts[0].value;
     document.getElementById("mgk-options").innerHTML = opts.map(o => `
       <label class="mgk-opt">
         <input type="radio" name="mgk-kind" value="${o.value}"${o.value === pre ? " checked" : ""}>
         <span class="mgk-opt-body"><span class="mgk-opt-top"><b>${escapeHtml(o.title)}</b><em>${mgMoney(o.price)}</em></span><small>${escapeHtml(o.desc)}</small></span>
       </label>`).join("");
-    document.getElementById("mgk-form-title").textContent = type === "new" ? "Nueva key de Manguito Pro" : `Renovar o recargar · ${key.label || "tu cliente"}`;
+    document.getElementById("mgk-form-title").textContent = type === "new" ? "Nueva key de Manguito Pro" : `Recargar · ${key.label || "tu cliente"}`;
     document.getElementById("mgk-label-wrap").hidden = type !== "new";
     document.getElementById("mgk-step-form").hidden = false;
     document.getElementById("mgk-step-done").hidden = true;
@@ -1055,7 +1036,7 @@
           renderMgKeys();
           refreshBalance();
           close();
-          toast(r.key.planActive && body.kind === "plan" ? `Renovada hasta el ${mgDay(r.key.planEnd)}` : `Recargada: le quedan ${mgUsd(r.key.credits)}`);
+          toast(`Recargada: le quedan ${mgUsd(r.key.credits)}`);
         }
       } catch (ex) {
         err.textContent = ex.message; err.hidden = false;
@@ -1080,11 +1061,6 @@
           try { await navigator.clipboard.writeText(k.key); toast("Key copiada"); } catch { toast(k.key); }
         } else if (act === "renew") {
           mgOpenForm("renew", k);
-        } else if (act === "unlimit") {
-          if (!confirm(`¿Quitarle los límites a ${k.label || "tu cliente"}?\n\nSu plan mensual termina y lo que le queda (${mgUsd(k.planLeftUsd)}) pasa a créditos sin límites ni vencimiento. Podrá usarlo de golpe; cuando se acabe, le recargas.`)) return;
-          const r = await api(`/manguito/keys/${k.id}/unlimit`, { method: "POST" });
-          update(r.key);
-          toast(`Listo: ${mgUsd(r.movedUsd)} pasaron a créditos sin límites`);
         } else if (act === "change") {
           if (!confirm("¿Cambiar la key? La actual deja de funcionar y tu cliente tendrá que poner la nueva. Su historial se mantiene.")) return;
           const r = await api(`/manguito/keys/${k.id}/change`, { method: "POST" });
@@ -2138,7 +2114,7 @@
         <div class="catalog-card-body">
           <div class="catalog-card-title">${escapeHtml(m.name)} <span class="tag tag-mango">Nuevo · IA</span></div>
           <div class="catalog-card-price">${m.keyPrice ? "Desde S/ " + escapeHtml(Number(m.keyPrice).toFixed(2)) : ""}</div>
-          <div class="catalog-card-stock">Key para tu cliente: mensual o solo créditos · con tu saldo</div>
+          <div class="catalog-card-stock">Key para tu cliente: solo créditos · con tu saldo</div>
         </div>
         <button class="catalog-go-btn" type="button" data-page="manguito" aria-label="Crear una key de ${escapeHtml(m.name)}">Crear key</button>
       </div>`;

@@ -12,12 +12,13 @@ import { createCustomerNotification } from "../db/customer-notifications.reposit
 import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "./product-media.service";
 import { getKey, keyDisplay } from "../db/manguito-keys.repository";
+import { convertWalletPlan } from "./manguito-creditos.service";
 import {
   addMessage, listMessages, logUsage, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
   setSummary, pruneMessages, conversationsToCompact, conversationsOverLimit, oldUploads,
   deleteConversation, deleteUploadRows, getConversation, customerState, setMemory,
   bumpMessagesSinceMemory, registerPause, pausesToday, chatsSince, spentThisMonthByCustomer,
-  wallet, setWindowStart, planSpentSince, creditsSpentSince, createAiPurchase, findAiPurchase, markAiPurchasePaid,
+  wallet, creditsSpentSince, createAiPurchase, findAiPurchase, markAiPurchasePaid,
   giftAi, hasPaidAiPurchase, recentAiPurchases, outstandingBalance, cleanupPendingAiPurchases, avgCostPerMessage,
   subscribersSummary, salesThisMonth, walletsForNotices, setWalletNotice, countConversations,
   attachmentIds, setMessageDigest,
@@ -1050,11 +1051,6 @@ export async function runChat(opts: {
   prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void;
 }): Promise<void> {
   const { customerId, conversationId, signal, emit, source } = opts;
-  // Plan: la ventana de 3 horas empieza con el primer mensaje.
-  if (source.kind === "plan") {
-    const w = wallet(customerId);
-    if (!(w.windowStart > 0 && Date.now() < w.windowStart + WINDOW_MS)) setWindowStart(customerId, Date.now());
-  }
   activeChats.add(customerId);
   recentByCustomer.set(customerId, [...(recentByCustomer.get(customerId) || []).filter(t => Date.now() - t < 60e3), Date.now()]);
 
@@ -1224,7 +1220,7 @@ function maybePause(customerId: number): void {
 /** Después de cada respuesta: ¿toca pausa?; resumen y memoria con el modelo
  *  más barato, en segundo plano (no hace esperar). */
 function afterChat(customerId: number, conversationId: number, ok: boolean, source: UsageSource): void {
-  if (source === "free") maybePause(customerId); // los planes tienen su ventana de 3 h; los créditos, sin límite
+  if (source === "free") maybePause(customerId); // los créditos no tienen límite de tiempo
   if (!ok) return;
   const pending = bumpMessagesSinceMemory(customerId);
   void (async () => {
@@ -1398,14 +1394,12 @@ export function startManguitoMaintenance(): void {
 }
 
 // ═════════════════════════════════════════════════════════════
-// VENTA DE MANGUITO PRO — plan mensual o créditos (se pagan por Yape)
+// VENTA DE MANGUITO PRO — solo créditos (se pagan por Yape)
 //
-// · Plan mensual: un saldo en US$ por cada 30 días, con límites como
-//   Claude para que no se gaste todo de golpe: cada 3 horas (ventana que
-//   empieza con el primer mensaje) y por semana (% del saldo del mes).
 // · Créditos: saldo en US$ sin límites de tiempo: se puede gastar en un día
 //   y recargar. Se descuenta lo que cuesta cada respuesta.
-// · Si el plan llegó a su límite y tiene créditos, sigue con los créditos.
+// · El plan mensual (con límites de 3 horas, semana y mes) se retiró en
+//   nov-2026: los planes vigentes pasaron a créditos (manguito-creditos.service.ts).
 // · Los celulares de la lista del panel siguen gratis con sus topes.
 // El pago es un pedido web del bot (mismo Yape automático que el curso:
 // courseId «manguito-…»); al confirmarse, el bot avisa a
@@ -1413,19 +1407,13 @@ export function startManguitoMaintenance(): void {
 // ═════════════════════════════════════════════════════════════
 
 export type Source = { kind: UsageSource; left: number };
-export const WINDOW_HOURS = 3;
-const WINDOW_MS = WINDOW_HOURS * 3600e3;
-const WEEK_MS = 7 * 24 * 3600e3;
-const CYCLE_MS = 30 * 24 * 3600e3;
 const MIN_CREDITS = 0.003;
 
-const SK = { enabled: "ai_store_enabled", monthly: "ai_plan_monthly", packs: "ai_credit_packs", rate: "ai_exchange_rate", name: "ai_store_name", image: "ai_store_image" };
-export type MonthlyPlan = { enabled: boolean; priceSoles: number; usd: number; weekPct: number; windowPct: number };
+const SK = { enabled: "ai_store_enabled", packs: "ai_credit_packs", rate: "ai_exchange_rate", name: "ai_store_name", image: "ai_store_image" };
 export type CreditPack = { priceSoles: number; usd: number };
-export type StoreConfig = { enabled: boolean; rate: number; monthly: MonthlyPlan; packs: CreditPack[]; name: string; imageUrl: string };
+export type StoreConfig = { enabled: boolean; rate: number; packs: CreditPack[]; name: string; imageUrl: string };
 // Cómo sale en el catálogo de la tienda y de mayoristas (Configuración → Catálogo).
 export const DEFAULT_PRODUCT_NAME = "Manguito Pro · IA con Claude";
-const DEFAULT_MONTHLY: MonthlyPlan = { enabled: true, priceSoles: 20, usd: 50, weekPct: 25, windowPct: 4 };
 const DEFAULT_PACKS: CreditPack[] = [{ priceSoles: 20, usd: 50 }, { priceSoles: 45, usd: 100 }];
 
 function readJson<T>(key: string, def: T): T {
@@ -1433,11 +1421,10 @@ function readJson<T>(key: string, def: T): T {
 }
 
 export function storeConfig(): StoreConfig {
-  const m = { ...DEFAULT_MONTHLY, ...readJson<Partial<MonthlyPlan>>(SK.monthly, {}) };
   const packs = readJson<CreditPack[]>(SK.packs, DEFAULT_PACKS).filter(p => p && p.priceSoles > 0 && p.usd > 0).slice(0, 4);
   const image = getAdminSetting(SK.image) || "";
   return {
-    enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.75), monthly: m, packs,
+    enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.75), packs,
     name: (getAdminSetting(SK.name) || "").trim() || DEFAULT_PRODUCT_NAME,
     imageUrl: isLocalMedia(image) && mediaFilePath(image.slice(MEDIA_PREFIX.length)) ? image : "",
   };
@@ -1446,17 +1433,6 @@ export function storeConfig(): StoreConfig {
 /** Guarda la venta (panel). Devuelve un error legible o null. */
 export function saveStoreConfig(body: any): string | null {
   const n = (v: unknown) => Number(String(v ?? "").replace(",", "."));
-  if (body?.monthly) {
-    const m = body.monthly;
-    const plan: MonthlyPlan = {
-      enabled: !!m.enabled, priceSoles: n(m.priceSoles), usd: n(m.usd), weekPct: n(m.weekPct), windowPct: n(m.windowPct),
-    };
-    if (!(plan.priceSoles > 0 && plan.priceSoles <= 5000)) return "Precio del plan mensual inválido.";
-    if (!(plan.usd > 0 && plan.usd <= 1000)) return "Saldo del plan mensual inválido (US$ 0.01 a 1000).";
-    if (!(plan.weekPct > 0 && plan.weekPct <= 100)) return "El límite semanal debe ser de 1 a 100 %.";
-    if (!(plan.windowPct > 0 && plan.windowPct <= 100)) return "El límite de 3 horas debe ser de 1 a 100 %.";
-    setAdminSetting(SK.monthly, JSON.stringify(plan));
-  }
   if (Array.isArray(body?.packs)) {
     const packs: CreditPack[] = [];
     for (const p of body.packs.slice(0, 4)) {
@@ -1487,44 +1463,7 @@ export function saveStoreConfig(body: any): string | null {
   return null;
 }
 
-// ── Estado del plan ──
-
-export type Limit = { used: number; limit: number; resetsAt: number };
-export type PlanStatus = { endsAt: number; usd: number; cycle: Limit; week: Limit; window: Limit };
-
-export function planStatus(customerId: number, w: AiWallet = wallet(customerId), now = Date.now()): PlanStatus | null {
-  if (!(w.planEnd > now) || w.planUsd <= 0) return null;
-  const cfg = storeConfig().monthly;
-  const cycleStart = w.planStart + Math.floor((now - w.planStart) / CYCLE_MS) * CYCLE_MS;
-  const cycleEnd = Math.min(cycleStart + CYCLE_MS, w.planEnd);
-  const weekStart = cycleStart + Math.floor((now - cycleStart) / WEEK_MS) * WEEK_MS;
-  const weekEnd = Math.min(weekStart + WEEK_MS, cycleEnd);
-  const windowOpen = w.windowStart > 0 && now < w.windowStart + WINDOW_MS;
-  const r2 = (x: number) => Math.round(x * 10000) / 10000;
-  return {
-    endsAt: w.planEnd,
-    usd: w.planUsd,
-    cycle: { used: r2(planSpentSince(customerId, cycleStart)), limit: w.planUsd, resetsAt: cycleEnd },
-    week: { used: r2(planSpentSince(customerId, weekStart)), limit: r2(w.planUsd * cfg.weekPct / 100), resetsAt: weekEnd },
-    window: windowOpen
-      ? { used: r2(planSpentSince(customerId, Math.max(w.windowStart, cycleStart))), limit: r2(w.planUsd * cfg.windowPct / 100), resetsAt: w.windowStart + WINDOW_MS }
-      : { used: 0, limit: r2(w.planUsd * cfg.windowPct / 100), resetsAt: 0 },
-  };
-}
-
-function planBlock(p: PlanStatus): string | null {
-  const plural = p.cycle.resetsAt >= p.endsAt ? "Tu plan vence" : "Se renueva";
-  if (p.cycle.used >= p.cycle.limit) return `Usaste todo el saldo de este mes. ${plural} el ${limaDayTime(p.cycle.resetsAt)}.`;
-  if (p.week.used >= p.week.limit) return `Llegaste al límite de esta semana. Se renueva el ${limaDayTime(p.week.resetsAt)}.`;
-  if (p.window.resetsAt && p.window.used >= p.window.limit) return `☕ Llegaste al límite de estas ${WINDOW_HOURS} horas. Vuelve a las ${limaTime(p.window.resetsAt)} y sigues sin problema.`;
-  return null;
-}
-
-function planLeft(p: PlanStatus): number {
-  return Math.min(p.cycle.limit - p.cycle.used, p.week.limit - p.week.used, p.window.limit - p.window.used);
-}
-
-// ── ¿De dónde sale el próximo mensaje? plan → créditos → gratis ──
+// ── ¿De dónde sale el próximo mensaje? créditos → gratis ──
 
 type FreeCheck = { ok: true; source: Source } | { ok: false; listed: boolean; status: number; message: string };
 
@@ -1548,27 +1487,27 @@ export function pickSource(customerId: number): Pick {
   const p = pickSourceRaw(customerId);
   // Cliente de un mayorista (key): no compra aquí; se lo renueva su proveedor.
   if (customerId < 0 && !p.ok) {
-    if (p.code === "plan_limit") return { ...p, message: p.message.replace(/ Si no quieres esperar.*$/, " Si no quieres esperar, pídele a quien te dio tu key que te quite los límites.") };
-    if (getKey(-customerId)?.mode === "credits") return { ok: false, status: 402, code: "key_expired", message: "Se acabaron tus créditos. Pídele a quien te dio tu key que te recargue 🥭" };
-    return { ok: false, status: 402, code: "key_expired", message: "Tu acceso a Manguito Pro venció. Pídele a quien te dio tu key que lo renueve 🥭" };
+    return { ok: false, status: 402, code: "key_expired", message: "Se acabaron tus créditos. Pídele a quien te dio tu key que te recargue 🥭" };
   }
   return p;
 }
 
 function pickSourceRaw(customerId: number): Pick {
-  const w = wallet(customerId);
-  const plan = planStatus(customerId, w);
-  const blocked = plan ? planBlock(plan) : null;
-  if (plan && !blocked) return { ok: true, source: { kind: "plan", left: planLeft(plan) } };
+  const w = settledWallet(customerId);
   if (w.credits > MIN_CREDITS) return { ok: true, source: { kind: "credits", left: w.credits } };
   const free = freeSource(customerId);
   if (free.ok) return free;
-  const store = storeConfig();
-  const canRecharge = store.enabled && store.packs.length > 0;
-  if (blocked) return { ok: false, status: 429, code: "plan_limit", message: blocked + (canRecharge ? " Si no quieres esperar, puedes recargar créditos." : "") };
   if (free.listed) return { ok: false, status: free.status, code: "free_limit", message: free.message };
   if (hasPaidAiPurchase(customerId)) return { ok: false, status: 402, code: "no_balance", message: "Te quedaste sin saldo. Recarga para seguir conversando 🥭" };
-  return { ok: false, status: 402, code: "no_access", message: "Para usar Manguito Pro elige un plan 🥭" };
+  return { ok: false, status: 402, code: "no_access", message: "Para usar Manguito Pro compra créditos 🥭" };
+}
+
+/** Cartera al día: si alguien aún tuviera un plan mensual vigente (no debería
+ *  tras la migración), se pasa a créditos aquí mismo para que no pierda acceso. */
+function settledWallet(customerId: number) {
+  const w = wallet(customerId);
+  if (w.planEnd > Date.now() && convertWalletPlan(customerId)) return wallet(customerId);
+  return w;
 }
 
 function currentSourceKind(customerId: number): UsageSource {
@@ -1576,20 +1515,18 @@ function currentSourceKind(customerId: number): UsageSource {
   return p.ok ? p.source.kind : "free";
 }
 
-/** ¿Puede entrar al chat? Lista gratis del panel, plan vigente o créditos.
- *  Si no renueva, pierde el acceso pero sus conversaciones quedan guardadas
- *  (vuelven apenas paga). */
+/** ¿Puede entrar al chat? Lista gratis del panel o créditos.
+ *  Si se quedó sin créditos, pierde el acceso pero sus conversaciones quedan
+ *  guardadas (vuelven apenas recarga). */
 export function hasAiAccess(customer: { id: number; phone: string }): boolean {
   if (customer.id < 0) {
     // Key de mayorista: dada de baja = sin acceso (su historial queda guardado).
     const k = getKey(-customer.id);
     if (!k || k.status !== "active") return false;
-    const w = wallet(customer.id);
-    return w.credits > MIN_CREDITS || w.planEnd > Date.now();
+    return settledWallet(customer.id).credits > MIN_CREDITS;
   }
   if (isAiAllowedPhone(customer.phone)) return true;
-  const w = wallet(customer.id);
-  return w.credits > MIN_CREDITS || w.planEnd > Date.now();
+  return settledWallet(customer.id).credits > MIN_CREDITS;
 }
 
 /** Cliente que pagó antes y ya no tiene saldo: para el aviso «renueva». */
@@ -1601,16 +1538,14 @@ export function lapsedInfo(customerId: number): { planEnd: number; conversations
 // ── Medidor para el cliente ──
 
 export function customerMeter(customerId: number) {
-  const w = wallet(customerId);
+  const w = settledWallet(customerId);
   const now = Date.now();
-  const plan = planStatus(customerId, w, now);
   const c = findCustomerById(customerId);
   const listed = !!c && isAiAllowedPhone(c.phone);
   const day = creditsSpentSince(customerId, now - 24 * 3600e3);
   const avg = avgCostPerMessage(customerId) || 0.02;
   const pick = pickSource(customerId);
   return {
-    plan,
     credits: (w.credits > 0 || (customerId > 0 && hasPaidAiPurchase(customerId))) ? {
       balance: Math.round(w.credits * 10000) / 10000,
       spent24h: Math.round(day.usd * 10000) / 10000,
@@ -1633,39 +1568,33 @@ export function publicStoreInfo(phone?: string) {
     enabled: s.enabled && isAiConfigured(),
     name: s.name,
     imageUrl: s.imageUrl,
-    windowHours: WINDOW_HOURS,
     discount, // mayoristas: S/ 5 menos (precios ya descontados)
-    monthly: s.monthly.enabled ? { priceSoles: discounted(s.monthly.priceSoles, discount), basePrice: s.monthly.priceSoles, usd: s.monthly.usd, weekPct: s.monthly.weekPct, windowPct: s.monthly.windowPct } : null,
     packs: s.packs.map(p => ({ priceSoles: discounted(p.priceSoles, discount), basePrice: p.priceSoles, usd: p.usd })),
   };
 }
 
 // ── Compra ──
 
-export async function startAiPurchase(customer: { id: number; phone: string }, kind: "plan" | "credits", pack: number):
+export async function startAiPurchase(customer: { id: number; phone: string }, pack: number):
   Promise<{ ok: true; orderName: string; amount: string } | { ok: false; status: number; message: string }> {
   const s = storeConfig();
   if (!s.enabled || !isAiConfigured()) return { ok: false, status: 403, message: "Manguito Pro todavía no está a la venta." };
-  let price: number, usd: number, label: string;
-  if (kind === "plan") {
-    if (!s.monthly.enabled) return { ok: false, status: 400, message: "El plan mensual no está disponible." };
-    price = s.monthly.priceSoles; usd = s.monthly.usd; label = "Manguito Pro — Plan mensual";
-  } else {
-    const p = s.packs[pack];
-    if (!p) return { ok: false, status: 400, message: "Ese paquete ya no existe. Recarga la página." };
-    price = p.priceSoles; usd = p.usd; label = `Manguito Pro — Créditos US$ ${p.usd}`;
-  }
+  const p = s.packs[pack];
+  if (!p) return { ok: false, status: 400, message: "Ese paquete ya no existe. Recarga la página." };
+  let price = p.priceSoles;
+  const usd = p.usd;
+  let label = `Manguito Pro — Créditos US$ ${p.usd}`;
   const discount = aiDiscountFor(customer.phone);
   if (discount) { price = discounted(price, discount); label += " (mayorista)"; }
   try {
     const r = await axios.post(
       env.BOT_BASE_URL + "/api/web-orders",
-      { phone: normalizePeruPhone(customer.phone), course: { courseId: kind === "plan" ? "manguito-plan" : "manguito-creditos", price, label } },
+      { phone: normalizePeruPhone(customer.phone), course: { courseId: "manguito-creditos", price, label } },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 },
     );
     const { orderName, amount } = r.data as { orderName: string; amount: string };
     if (!orderName) throw new Error("sin pedido");
-    createAiPurchase({ customerId: customer.id, orderName, kind, amountSoles: String(amount ?? price), usd });
+    createAiPurchase({ customerId: customer.id, orderName, kind: "credits", amountSoles: String(amount ?? price), usd });
     return { ok: true, orderName, amount: String(amount) };
   } catch (err: any) {
     return { ok: false, status: err?.response?.status || 502, message: err?.response?.data?.message || "No se pudo crear el pago. Intenta de nuevo." };
@@ -1688,12 +1617,11 @@ export function onAiPurchasePaid(orderName: string, amount?: string): { ok: bool
     try {
       const c = findCustomerById(p.customerId);
       if (c?.phone) {
-        const what = p.kind === "plan" ? "tu plan mensual de Manguito Pro" : `tus créditos de Manguito Pro (US$ ${p.usd})`;
-        createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Pago recibido! Ya está activo ${what}. Entra a Manguito Pro y empieza a conversar 🥭`);
+        createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Pago recibido! Ya están cargados tus créditos de Manguito Pro (US$ ${p.usd}). Entra a Manguito Pro y empieza a conversar 🥭`);
       }
     } catch (err: any) { console.error("⚠️ aviso de compra de Manguito Pro:", safeErr(err)); }
   }
-  return { ok: r.ok, alreadyPaid: !!r.alreadyPaid, label: p ? (p.kind === "plan" ? "Plan mensual" : `Créditos US$ ${p.usd}`) : "" };
+  return { ok: r.ok, alreadyPaid: !!r.alreadyPaid, label: p ? `Créditos US$ ${p.usd}` : "" };
 }
 
 // ── Panel ──
@@ -1708,7 +1636,7 @@ export function storeAdminView() {
     // Keys de mayoristas (id negativo): «🔑 Nombre · mayorista» en vez de celular.
     purchases: recentAiPurchases(30).map(p => p.customerId < 0 ? { ...p, phone: keyDisplay(-p.customerId) } : p),
     subscribers: subscribersSummary().map(r => ({
-      phone: r.customerId < 0 ? keyDisplay(-r.customerId) : r.phone, planActive: r.planEnd > now, planEnd: r.planEnd, planUsd: r.planUsd,
+      phone: r.customerId < 0 ? keyDisplay(-r.customerId) : r.phone,
       credits: Math.round(r.credits * 100) / 100, paidSoles: r.paidSoles, giftsUsd: r.giftsUsd,
       spentUsd: Math.round(r.spentUsd * 10000) / 10000, monthUsd: Math.round(r.monthUsd * 10000) / 10000,
       lastAt: r.lastAt, wholesaler: r.customerId < 0 || aiDiscountFor(r.phone) > 0,
@@ -1716,15 +1644,15 @@ export function storeAdminView() {
   };
 }
 
-/** Regalar créditos o 30 días de plan a un cliente (por celular). */
-export function giftToPhone(phoneRaw: string, kind: "plan" | "credits", usdRaw: unknown): string | null {
+/** Regalar créditos a un cliente (por celular). */
+export function giftToPhone(phoneRaw: string, usdRaw: unknown): string | null {
   const phone = normalizePeruPhone(String(phoneRaw || ""));
   const c = findCustomerByPhone(phone);
   if (!c) return "No hay un cliente con ese celular en la tienda.";
   const usd = Number(String(usdRaw ?? "").replace(",", "."));
-  const amount = kind === "plan" ? (usd > 0 ? usd : storeConfig().monthly.usd) : usd;
+  const amount = usd;
   if (!(amount > 0 && amount <= 1000)) return "Monto inválido (US$ 0.01 a 1000).";
-  giftAi(c.id, kind, Math.round(amount * 100) / 100);
+  giftAi(c.id, Math.round(amount * 100) / 100);
   return null;
 }
 
@@ -1812,27 +1740,18 @@ export function reportOrphanAiPayment(orderName: string, amount: string): void {
     `El celular va al inicio del pedido (web-<celular>-…). Dale su saldo con «Regalar saldo» en Configuración › 🥭 Manguito Pro.`);
 }
 
-// ── Avisos al cliente (campanita): plan por vencer / vencido, créditos ──
+// ── Avisos al cliente (campanita): créditos por acabarse / acabados ──
 
 function sendWalletNotices(): void {
-  const now = Date.now();
   for (const w of walletsForNotices()) {
     if (!w.phone) continue;
     const notify = (msg: string) => createCustomerNotification(w.phone, "manguito", "MANGUITO PRO", "", msg);
-    if (w.planEnd > now && w.planEnd - now < 3 * 864e5 && w.noticeExpiring !== w.planEnd) {
-      notify(`⏰ Tu plan de Manguito Pro vence el ${limaDayTime(w.planEnd)}. Renuévalo con Yape desde Manguito Pro › Planes y recargas.`);
-      setWalletNotice(w.customerId, "notice_expiring", w.planEnd);
-    }
-    if (w.planEnd > 0 && w.planEnd <= now && now - w.planEnd < 7 * 864e5 && w.noticeExpired !== w.planEnd) {
-      notify("Tu plan de Manguito Pro venció. Tus conversaciones siguen guardadas: renuévalo con Yape y continúas donde lo dejaste 🥭");
-      setWalletNotice(w.customerId, "notice_expired", w.planEnd);
-    }
     const ref = w.lastCreditsUsd || 0;
     if (ref > 0 && w.credits > MIN_CREDITS && w.credits < ref * 0.1 && !w.noticeLow) {
       notify(`🔋 Te queda poco saldo de créditos en Manguito Pro (US$ ${w.credits.toFixed(2)}). Recarga cuando quieras.`);
       setWalletNotice(w.customerId, "notice_low", 1);
     }
-    if (ref > 0 && w.credits <= MIN_CREDITS && !w.noticeOut && w.planEnd <= now) {
+    if (ref > 0 && w.credits <= MIN_CREDITS && !w.noticeOut) {
       notify("Se acabaron tus créditos de Manguito Pro. Recarga con Yape para seguir conversando 🥭");
       setWalletNotice(w.customerId, "notice_out", 1);
     }
@@ -1848,3 +1767,16 @@ export function aiDiscountFor(phone: string | undefined): number {
   return w && w.status === "active" ? WHOLESALE_DISCOUNT : 0;
 }
 export const discounted = (price: number, discount: number) => Math.max(1, Math.round((price - discount) * 100) / 100);
+
+/** Manguito Pro para la IA de Soporte: solo créditos (precios reales del panel). */
+export function manguitoCatalogForAi(wholesale: boolean) {
+  const s = storeConfig();
+  if (!s.enabled || !isAiConfigured() || !s.packs.length) return null;
+  const d = wholesale ? WHOLESALE_DISCOUNT : 0;
+  return {
+    nombre: s.name,
+    que_es: "Chat de inteligencia artificial (Claude) en liordark.com/manguito. Se paga SOLO con créditos: no hay plan mensual. Los créditos no vencen y no tienen límite por horas ni por semana; se gastan según cuánto se use y se recargan con Yape cuando se acaban.",
+    paquetes_de_creditos: s.packs.map(p => ({ precio: "S/ " + discounted(p.priceSoles, d), creditos: "US$ " + p.usd })),
+    ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (precio mayorista) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
+  };
+}
