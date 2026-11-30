@@ -62,7 +62,8 @@ function buildSupportResolvedHeadline(platform: string, replaced: boolean): stri
  *  replaced: si Soporte usó "Reemplazar" antes de atender este reporte
  *  (ver support.routes.ts). */
 export function createCustomerNotification(
-  clientPhone: string, type: CustomerNotificationType, platform: string, accountEmail = "", customMessage = "", replaced = false
+  clientPhone: string, type: CustomerNotificationType, platform: string, accountEmail = "", customMessage = "", replaced = false,
+  opts: { noEmail?: boolean } = {}
 ): void {
   const digits = normalizePeruPhone(clientPhone);
   if (!digits || !platform) return;
@@ -79,7 +80,7 @@ export function createCustomerNotification(
     INSERT INTO customer_notifications (client_phone, type, platform, account_email, message)
     VALUES (?, ?, ?, ?, ?)
   `).run(digits, type, platform, accountEmail, message);
-  if (EMAIL_TYPES.has(type)) {
+  if (EMAIL_TYPES.has(type) && !opts.noEmail) {
     // Después de terminar lo que se está haciendo: si era parte de una
     // transacción que se deshizo, el aviso ya no existe y no se manda nada.
     const id = Number(info.lastInsertRowid);

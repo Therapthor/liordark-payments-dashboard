@@ -182,7 +182,7 @@ export function deleteSupportCredential(id: string): boolean {
 }
 
 /** Corre `fn` con la primera clave disponible; si falla por la clave (saldo, permiso, límite) pasa a la siguiente. */
-async function withCredential<T>(fn: (client: Anthropic, cred: AiCredential) => Promise<T>, canSwitch: () => boolean, only?: string): Promise<{ value: T; cred: AiCredential }> {
+export async function withCredential<T>(fn: (client: Anthropic, cred: AiCredential) => Promise<T>, canSwitch: () => boolean, only?: string): Promise<{ value: T; cred: AiCredential }> {
   const all = listSupportCredentials().filter(c => c.enabled && (!only || c.id === only));
   if (!all.length) throw new Error("Soporte IA todavía no tiene una clave de API activa.");
   const now = Date.now();

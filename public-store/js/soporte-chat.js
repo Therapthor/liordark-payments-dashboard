@@ -97,7 +97,10 @@
       el = bubble("me", fmt(m.text));
       (m.images || []).forEach(i => { if (i.url) { const im = document.createElement("img"); im.src = i.url; im.alt = "Captura enviada"; el.insertBefore(im, el.firstChild); } else el.insertAdjacentHTML("afterbegin", `<span class="sc-who">📷 (imagen eliminada)</span>`); });
     } else if (m.role === "assistant") el = bubble("bot", fmt(m.text), "🥭 Asistente");
-    else if (m.role === "admin") el = bubble("admin", fmt(m.text), "👤 Equipo Liordark");
+    else if (m.role === "admin") {
+      el = bubble("admin", fmt(m.text), "👤 Equipo Liordark");
+      (m.images || []).forEach(i => { if (i.url) { const im = document.createElement("img"); im.src = i.url; im.alt = "Imagen del equipo"; el.appendChild(im); } else el.insertAdjacentHTML("beforeend", `<span class="sc-who">📷 (imagen eliminada)</span>`); });
+    }
     else if (m.role === "system") el = bubble("sys", fmt(m.text));
     else if (m.role === "action" && m.card) addCard(m.card);
     else if (m.role === "action" && m.goto) addGo(m.goto);

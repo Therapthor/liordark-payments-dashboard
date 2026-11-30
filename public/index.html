@@ -1314,6 +1314,8 @@
                 <button type="button" class="sp-q" data-q="welcome">👋 Bienvenida</button>
                 <button type="button" class="sp-q" data-q="code">🔑 Revisar código</button>
                 <button type="button" class="sp-q" data-q="account">📋 Ver cuenta</button>
+                <button type="button" class="sp-q" data-q="renew">🔄 Renovar</button>
+                <button type="button" class="sp-q" data-q="buy">🛒 Comprar</button>
                 <button type="button" class="sp-q" data-q="bye">🙏 Despedida y cerrar</button>
                 <button type="button" class="sp-q sp-q-edit" data-q="edit" title="Editar los textos" aria-label="Editar los textos">✏️</button>
               </div>
@@ -1327,14 +1329,32 @@
                 </div>
               </form>
               <div class="sp-chat-accounts" id="chat-accounts" hidden></div>
+              <div class="sp-chat-accounts" id="chat-pick" hidden></div>
+              <div class="sca-tickets" id="chat-tickets" hidden></div>
               <div class="sca-msgs" id="chat-msgs"></div>
               <form class="sca-reply" id="chat-reply" autocomplete="off">
-                <textarea id="chat-text" rows="2" maxlength="1500" placeholder="Escribe tu respuesta al cliente…"></textarea>
-                <button class="sp-btn-ink" type="submit" id="chat-send">Enviar</button>
+                <div class="sca-previews" id="chat-previews" hidden></div>
+                <div class="sca-slash" id="chat-slash" role="listbox" hidden></div>
+                <div class="sca-reply-row">
+                  <button type="button" class="sp-q sca-attach" id="chat-attach" title="Adjuntar imagen" aria-label="Adjuntar imagen">📎</button>
+                  <input type="file" id="chat-file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+                  <textarea id="chat-text" rows="2" maxlength="1500" placeholder="Escribe tu respuesta… (Enter envía · «/» para comandos)"></textarea>
+                  <button class="sp-btn-ink" type="submit" id="chat-send">Enviar</button>
+                </div>
+                <label class="sca-polish"><input type="checkbox" id="chat-polish" checked> ✨ Corregir con IA <small>(ortografía y redacción; el cliente solo ve el texto corregido)</small></label>
               </form>
               <p class="text-muted" id="chat-note"></p>
             </div>
           </div>
+        </div>
+
+        <!-- Visor de imágenes del chat (dentro de la página) -->
+        <div class="sca-viewer" id="sca-viewer" role="dialog" aria-modal="true" aria-label="Imagen del chat" hidden>
+          <button type="button" class="sca-v-x" id="sca-v-close" aria-label="Cerrar">✕</button>
+          <button type="button" class="sca-v-nav prev" id="sca-v-prev" aria-label="Anterior">‹</button>
+          <img id="sca-v-img" alt="">
+          <button type="button" class="sca-v-nav next" id="sca-v-next" aria-label="Siguiente">›</button>
+          <span class="sca-v-count" id="sca-v-count"></span>
         </div>
 
         <!-- Desbloqueos: pedidos de clientes bloqueados (ver js/soportes.js) -->

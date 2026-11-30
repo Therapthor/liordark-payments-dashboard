@@ -263,7 +263,7 @@ export function listUnusedUploads(chatId: number): number {
   const ups = db.prepare(`SELECT id FROM ai_support_uploads WHERE chat_id = ? AND deleted = 0`).all(chatId) as { id: string }[];
   if (!ups.length) return 0;
   const used = new Set<string>();
-  for (const m of db.prepare(`SELECT images FROM ai_support_messages WHERE chat_id = ? AND role = 'customer' AND images != '[]'`).all(chatId) as { images: string }[]) {
+  for (const m of db.prepare(`SELECT images FROM ai_support_messages WHERE chat_id = ? AND role IN ('customer','admin') AND images != '[]'`).all(chatId) as { images: string }[]) {
     try { for (const id of JSON.parse(m.images)) used.add(String(id)); } catch { /* vacío */ }
   }
   return ups.filter(u => !used.has(u.id)).length;

@@ -10,11 +10,12 @@ import * as repo from "../db/support-ai.repository";
 import {
   LIMITS, GREETINGS, TOPICS, hashIp, aiAvailable, guardMessage, handleCustomerMessage, handoffChat, closeChat,
   customerView, saveChatImage, uploadPath, adminConfigView, saveSupportConfig, addSupportCredential,
-  editSupportCredential, deleteSupportCredential, testSupportConnection, adminReply,
+  editSupportCredential, deleteSupportCredential, testSupportConnection,
   adminClose, isBusy,
 } from "../services/support-ai.service";
 import {
   adminListViewFull, adminChatViewFull, chatAccounts, sendCodeToChat, getQuickReplies, saveQuickReplies, resetQuickReplies,
+  adminSend, saveAdminImage, chatCatalog, sendCardToChat, chatTickets,
 } from "../services/support-ai-admin.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
@@ -244,11 +245,44 @@ supportAiAdminRoutes.get("/chats/:id/image/:img", (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.sendFile(uploadPath(id, up.mediaType), (e: any) => { if (e && !res.headersSent) res.status(404).end(); });
 });
-supportAiAdminRoutes.post("/chats/:id/reply", (req, res) => {
+supportAiAdminRoutes.post("/chats/:id/reply", async (req, res) => {
   const chat = repo.getChat(Number(req.params.id));
   if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
-  const err = adminReply(chat, String(req.body?.text ?? ""));
-  if (err) { res.status(400).json({ message: err }); return; }
+  const r = await adminSend(chat, req.body ?? {});
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  emitDashboardEvent({ type: "support_chat", id: chat.id, kind: "message" });
+  res.json({ ...adminChatViewFull(repo.getChat(chat.id)!), polished: r.polished });
+});
+// Imagen del equipo (una por petición; ya comprimida en el navegador, máx. 700 KB). Se valida por bytes.
+supportAiAdminRoutes.post("/chats/:id/upload", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  if (chat.status === "closed") { res.status(409).json({ message: "Este chat ya está cerrado." }); return; }
+  upload.single("image")(req, res, (err: unknown) => {
+    if (err) { res.status(413).json({ message: "La imagen pesa demasiado (máx. 700 KB)." }); return; }
+    const file = (req as any).file as { buffer: Buffer } | undefined;
+    if (!file) { res.status(400).json({ message: "Falta la imagen." }); return; }
+    const r = saveAdminImage(chat, file.buffer);
+    if ("error" in r) { res.status(400).json({ message: r.error }); return; }
+    res.status(201).json({ id: r.id });
+  });
+});
+// Reportes abiertos del cliente de este chat.
+supportAiAdminRoutes.get("/chats/:id/tickets", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ tickets: chatTickets(chat) });
+});
+// Servicios del catálogo para el cuadro «Comprar».
+supportAiAdminRoutes.get("/catalog", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json({ products: chatCatalog() }); });
+// Cuadro «Comprar» / «Renovar» en el chat del cliente.
+supportAiAdminRoutes.post("/chats/:id/card", (req, res) => {
+  const chat = repo.getChat(Number(req.params.id));
+  if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
+  const r = sendCardToChat(chat, req.body ?? {});
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  emitDashboardEvent({ type: "support_chat", id: chat.id, kind: "message" });
   res.json(adminChatViewFull(repo.getChat(chat.id)!));
 });
 supportAiAdminRoutes.post("/chats/:id/close", (req, res) => {
