@@ -11,6 +11,7 @@ import {
 } from "./support-ai-admin.service";
 import { adminClose, supportConfig, withCredential, listSupportCredentials } from "./support-ai.service";
 import { costUsd, usageOf } from "./manguito.service";
+import { listBadEmails, badEmailOf } from "./bad-emails.service";
 
 // ─────────────────────────────────────────────────────────────
 // PANEL › SOPORTES — una sola bandeja, como WhatsApp Web.
@@ -86,6 +87,15 @@ function gather(): Map<string, Conv> {
   }
   for (const u of unlocks) personFor(u.phone).unlocks.push(u);
   return convs;
+}
+
+/** Conversación de la bandeja por su clave. Un cliente sin mensajes ni reportes (p. ej. con el correo mal escrito) también se puede abrir: «Avisar». */
+function findConv(key: string): Conv | null {
+  const c = gather().get(key);
+  if (c) return c;
+  const m = /^c:(\d+)$/.exec(key);
+  const cust = m ? findCustomerById(Number(m[1])) : null;
+  return cust ? { key, kind: "customer", customer: cust, wholesalerId: null, phone: last9(cust.phone), title: fmtPhone(last9(cust.phone)), chats: [], tickets: [], unlocks: [] } : null;
 }
 
 function ticketLabel(t: SupportTicket): string {
@@ -234,7 +244,7 @@ function sendModeOf(c: Conv): SendMode {
 }
 
 export function inboxDetail(key: string) {
-  const c = gather().get(key);
+  const c = findConv(key);
   if (!c) return null;
   const ex = extras([c]);
   repo.clearUnread(c.chats.filter(x => x.adminUnread > 0).map(x => x.id));
@@ -272,6 +282,9 @@ export function inboxDetail(key: string) {
     ...send,
     aiOn: aiOn() && c.kind !== "system",
     context: contextOf(c),
+    // Correos mal escritos: la lista completa dentro de «⚙️ Sistema» y, en la conversación de un cliente, su propio correo si está en esa lista.
+    ...(c.kind === "system" ? { badEmails: listBadEmails() } : {}),
+    ...(c.customer ? { badEmail: badEmailOf(c.customer.id) } : {}),
     timeline,
   };
 }
@@ -305,7 +318,7 @@ function ensureChat(c: Conv): repo.SupportChat | Fail {
 
 const isFail = (x: unknown): x is Fail => !!x && typeof x === "object" && (x as Fail).ok === false;
 
-function conv(key: string): Conv | null { return gather().get(key) ?? null; }
+function conv(key: string): Conv | null { return findConv(key); }
 
 export async function inboxSend(key: string, body: { text?: unknown; images?: unknown; polish?: unknown }):
   Promise<{ ok: true; polished: boolean; chatId?: number } | Fail> {

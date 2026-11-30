@@ -357,6 +357,9 @@ ensureColumn("customers", "email", "email TEXT NOT NULL DEFAULT ''");
 // después el admin cambie el correo).
 ensureColumn("customers", "email_verified_at", "email_verified_at TEXT");
 ensureColumn("customers", "phone_login_off", "phone_login_off INTEGER NOT NULL DEFAULT 0");
+// email_reset_at = el dueño reinició su correo (estaba mal escrito): al entrar con celular + PIN
+// la tienda le pide escribirlo de nuevo con un mensaje claro. Se borra al verificar el correo nuevo.
+ensureColumn("customers", "email_reset_at", "email_reset_at TEXT");
 db.exec(`
   CREATE TABLE IF NOT EXISTS email_codes (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -73,6 +73,7 @@
 
   let isAuthenticated = false;
   let customerHasEmail = false;
+  let emailNeedsFix = false; // el dueño reinició su correo (o el guardado es un error de dominio): se pide con mensaje claro
   // Compra que el cliente quiso hacer sin sesión: se retoma sola apenas
   // termina el registro rápido, sin que tenga que buscar el producto otra vez.
   let pendingAfterAuth = null;
@@ -413,6 +414,18 @@
     "hotmial.com": "hotmail.com", "hotmal.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.con": "hotmail.com", "hotmail.co": "hotmail.com",
     "outlok.com": "outlook.com", "outlook.con": "outlook.com", "yahoo.con": "yahoo.com", "yaho.com": "yahoo.com", "icloud.con": "icloud.com",
   };
+  // Lo obvio: «.con», «.cm», «.co»… en los correos más usados y sus nombres mal tecleados (mismo diccionario que usa el panel de Soportes).
+  (function extendEmailFixes() {
+    const bad = { gmail: ["gmial", "gamil", "gmai", "gmal", "gnail", "gmaill", "gmeil", "gmil"], hotmail: ["hotmial", "hotmal", "hotmai", "hotmaill", "hormail", "hotmil", "hotnail"],
+      outlook: ["outlok", "outllok", "outlock", "outook"], yahoo: ["yaho", "yahooo", "yahho", "yaoo", "yhoo"], icloud: ["iclod", "iclould", "icolud"] };
+    const tlds = ["con", "cm", "co", "om", "vom", "xom", "comm", "copm", "cim", "c0m", "ocm", "cpm"];
+    for (const base of Object.keys(bad)) {
+      for (const t of tlds) EMAIL_DOMAIN_FIXES[`${base}.${t}`] = `${base}.com`;
+      EMAIL_DOMAIN_FIXES[`${base}com`] = `${base}.com`;
+      for (const b of bad[base]) { EMAIL_DOMAIN_FIXES[`${b}.com`] = `${base}.com`; for (const t of tlds) EMAIL_DOMAIN_FIXES[`${b}.${t}`] = `${base}.com`; }
+    }
+    EMAIL_DOMAIN_FIXES["gmail.pe"] = "gmail.com"; EMAIL_DOMAIN_FIXES["hotmail.com.pe"] = "hotmail.com"; EMAIL_DOMAIN_FIXES["yahoo.com.pe"] = "yahoo.com";
+  })();
   function confirmEmailTypo(inputId) {
     const input = document.getElementById(inputId);
     const v = input.value.trim().toLowerCase().replace(/\s+/g, "");
@@ -710,6 +723,7 @@
       currentPhone = me.phone || "";
       // hasEmail = correo verificado con código (el único que sirve para entrar y comprar).
       customerHasEmail = !!me.hasEmail;
+      emailNeedsFix = !customerHasEmail && (!!me.emailReset || !!EMAIL_DOMAIN_FIXES[String(me.storedEmail || "").split("@")[1] || ""]);
       // Códigos: el botón solo aparece si tiene alguna cuenta con códigos.
       await refreshCodesAvailability();
     } catch (err) {
@@ -736,7 +750,7 @@
       afterEmailSaved = saleCode ? () => openSaleLink(saleCode)
         : buy ? () => { switchPage("catalog"); buy(); }
         : null;
-      openEmailReminderModal("legacy");
+      openEmailReminderModal(emailNeedsFix ? "fix" : "legacy");
       return;
     }
 
@@ -1794,7 +1808,7 @@
 
   function closeEmailReminderModal(saved) {
     // El cliente antiguo no puede cerrarla sin confirmar su correo.
-    if (emailModalMode === "legacy" && saved !== true) return;
+    if (isForcedEmailMode(emailModalMode) && saved !== true) return;
     document.getElementById("email-reminder-modal").hidden = true;
     clearInterval(cooldownTimers.email);
     if (saved !== true) afterEmailSaved = null; // cerró sin guardar: no se sigue con la compra
@@ -1806,11 +1820,14 @@
   const EMAIL_MODAL_TEXT = {
     reminder: { icon: "🔔", title: "Recordatorio de vencimiento", text: "Confirma tu correo con un código de 4 dígitos y te avisamos cuando tus cuentas estén por vencer." },
     required: { icon: "✉️", title: "Antes de pagar: confirma tu correo", text: "Te enviamos un código de 4 dígitos. Ahí te llegan tus datos de acceso, los cambios de tu cuenta y los recordatorios." },
+    fix:      { icon: "✉️", title: "Revisa tu correo", text: "Tu correo estaba mal escrito. Escríbelo de nuevo para recibir tus avisos." },
     legacy:   { icon: "✉️", title: "Confirma tu correo", text: "Desde ahora entras con tu correo y un código de 4 dígitos, no con celular y PIN. Confirma tu correo para seguir; tu celular sigue uniendo tus cuentas." },
     change:   { icon: "✉️", title: "Cambiar correo", text: "Escribe tu correo nuevo y te enviamos un código. Tu correo cambia cuando lo confirmes." },
   };
   let afterEmailSaved = null;
   let emailModalMode = "reminder";
+  // «legacy» y «fix» no se pueden cerrar: el cliente debe confirmar su correo para seguir.
+  const isForcedEmailMode = (m) => m === "legacy" || m === "fix";
   let emailTarget = "";
 
   /** Corre la compra solo si el cliente ya tiene correo verificado; si no, lo pide primero. */
@@ -1834,8 +1851,8 @@
     document.getElementById("email-reminder-icon").textContent = t.icon;
     document.getElementById("email-reminder-title").textContent = t.title;
     document.getElementById("email-reminder-text").textContent = t.text;
-    document.getElementById("email-reminder-close").hidden = mode === "legacy";
-    document.getElementById("email-reminder-logout").hidden = mode !== "legacy";
+    document.getElementById("email-reminder-close").hidden = isForcedEmailMode(mode);
+    document.getElementById("email-reminder-logout").hidden = !isForcedEmailMode(mode);
     setFormError("email-reminder-error", "");
     setFormError("email-code-error", "");
     document.getElementById("email-step-input").hidden = false;
@@ -1878,6 +1895,7 @@
     try {
       const r = await api("/auth/email/verify", { method: "POST", body: { code } });
       customerHasEmail = true;
+      emailNeedsFix = false;
       updateDashboardNotifyBtn();
       closeEmailReminderModal(true);
       updateEmailBanner();
@@ -1920,7 +1938,8 @@
     });
 
     document.getElementById("email-reminder-save").addEventListener("click", async () => {
-      const email = document.getElementById("email-reminder-input").value.trim();
+      // «gmail.con» → ofrece corregirlo antes de enviar el código.
+      const email = confirmEmailTypo("email-reminder-input");
       if (!isValidEmail(email)) {
         setFormError("email-reminder-error", "Escribe un correo válido.");
         return;

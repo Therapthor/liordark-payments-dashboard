@@ -1,7 +1,8 @@
 import fs from "fs";
+import crypto from "crypto";
 import { Resend } from "resend";
 import { env } from "../config/env";
-import { db } from "../db/db";
+import { db, ensureColumn } from "../db/db";
 import { alertEmailFailure } from "./system-alerts.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -13,7 +14,10 @@ import { alertEmailFailure } from "./system-alerts.service";
 //     (límite, 5xx, red) se reintentan 2 veces.
 //   · Cada resultado final queda en email_log (tipo + si salió o falló, SIN
 //     direcciones) para el diagnóstico de Configuración › Correos. En los
-//     logs tampoco se escriben direcciones.
+//     logs tampoco se escriben direcciones. Solo cuando Resend RECHAZA la
+//     dirección se guarda una huella con llave (to_hash, HMAC): no se puede
+//     leer, pero permite reconocer a qué cliente pertenece comparándola con su
+//     correo actual (Soportes › «Ver correos mal escritos»).
 //   · Los logs nunca llevan direcciones ni asuntos (el correo de acceso lleva el
 //     código en el asunto). Pruebas locales: fuera de producción y sin clave,
 //     EMAIL_OUTBOX_FILE guarda cada correo (JSON por línea) en vez de enviarlo.
@@ -38,6 +42,32 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_email_log_created ON email_log(created_at);
 `);
+ensureColumn("email_log", "to_hash", "to_hash TEXT NOT NULL DEFAULT ''");
+
+/** Huella con llave de una dirección (no se puede revertir sin la llave del servidor). */
+export function emailHash(email: string): string {
+  const e = String(email || "").trim().toLowerCase();
+  if (!e) return "";
+  return crypto.createHmac("sha256", "email-log:" + env.SESSION_SECRET).update(e).digest("hex").slice(0, 32);
+}
+
+/** Correos que Resend rechazó por dirección inválida (últimos `days` días), por huella: cuántos, de qué tipo y cuándo. */
+export function rejectedAddressLog(days: number): Map<string, { lastAt: string; total: number; kinds: Map<string, number> }> {
+  const out = new Map<string, { lastAt: string; total: number; kinds: Map<string, number> }>();
+  const rows = db.prepare(`
+    SELECT to_hash, kind, COUNT(*) AS n, MAX(created_at) AS last FROM email_log
+    WHERE ok = 0 AND to_hash != '' AND reason LIKE 'rejected:validation%' AND created_at >= datetime('now', ?)
+    GROUP BY to_hash, kind
+  `).all(`-${Math.floor(days)} days`) as { to_hash: string; kind: string; n: number; last: string }[];
+  for (const r of rows) {
+    const cur = out.get(r.to_hash) ?? { lastAt: "", total: 0, kinds: new Map<string, number>() };
+    cur.total += r.n;
+    if (r.last > cur.lastAt) cur.lastAt = r.last;
+    cur.kinds.set(r.kind, (cur.kinds.get(r.kind) ?? 0) + r.n);
+    out.set(r.to_hash, cur);
+  }
+  return out;
+}
 
 export type EmailKind =
   | "purchase" | "welcome" | "pin_reset" | "reminder_3d" | "reminder_1d"
@@ -55,8 +85,10 @@ export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
 
 export type SendEmailOptions = { kind?: EmailKind; text?: string };
 
-function logResult(kind: EmailKind, ok: boolean, reason = ""): void {
-  try { db.prepare(`INSERT INTO email_log (kind, ok, reason) VALUES (?, ?, ?)`).run(kind, ok ? 1 : 0, reason); }
+function logResult(kind: EmailKind, ok: boolean, reason = "", to = ""): void {
+  // La huella solo se guarda cuando Resend rechazó la dirección (para avisarle al cliente).
+  const hash = !ok && /^rejected:/.test(reason) ? emailHash(to) : "";
+  try { db.prepare(`INSERT INTO email_log (kind, ok, reason, to_hash) VALUES (?, ?, ?, ?)`).run(kind, ok ? 1 : 0, reason, hash); }
   catch { /* el registro nunca debe romper un envío */ }
 }
 
@@ -64,7 +96,7 @@ export const isEmailConfigured = (): boolean => !!resend;
 
 /** Correos de los últimos 7 días por tipo — solo totales. */
 export function emailStatsLast7Days(): { configured: boolean; rows: { kind: string; label: string; sent: number; failed: number }[]; sent: number; failed: number } {
-  try { db.prepare(`DELETE FROM email_log WHERE created_at < datetime('now', '-30 days')`).run(); } catch { /* no crítico */ }
+  try { db.prepare(`DELETE FROM email_log WHERE created_at < datetime('now', '-60 days')`).run(); } catch { /* no crítico */ }
   const rows = db.prepare(`
     SELECT kind, SUM(ok) AS sent, SUM(1 - ok) AS failed FROM email_log
     WHERE created_at >= datetime('now', '-7 days') GROUP BY kind ORDER BY (SUM(ok) + SUM(1 - ok)) DESC
@@ -151,7 +183,7 @@ async function deliver(to: string, subject: string, html: string, kind: EmailKin
     await sleep(attempt === 0 ? 2000 : 5000);
   }
   console.error(`⚠️ Correo «${kind}» no salió (${last.reason})`);
-  logResult(kind, false, last.reason);
+  logResult(kind, false, last.reason, to);
   alertEmailFailure(EMAIL_KIND_LABELS[kind] || kind, last.reason);
   return false;
 }

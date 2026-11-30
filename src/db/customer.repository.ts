@@ -28,6 +28,8 @@ export type Customer = {
   emailVerified:   boolean;
   /** Ya no entra con celular + PIN (solo con su correo). */
   phoneLoginOff:   boolean;
+  /** El dueño reinició su correo (estaba mal escrito): hay que pedírselo de nuevo al entrar. */
+  emailResetAt:    string | null;
 };
 
 function toCustomer(row: any): Customer {
@@ -45,6 +47,7 @@ function toCustomer(row: any): Customer {
     createdAt:       row.created_at,
     emailVerified:   !!row.email_verified_at && !!row.email,
     phoneLoginOff:   !!row.phone_login_off,
+    emailResetAt:    row.email_reset_at ?? null,
   };
 }
 
@@ -209,9 +212,14 @@ export function setCustomerEmail(id: number, email: string): Customer | null {
   return findCustomerById(id);
 }
 
+/** Admin: el correo estaba mal escrito. Lo borra y deja al cliente con celular + PIN; la tienda le pedirá escribirlo de nuevo. */
+export function resetCustomerEmail(id: number): void {
+  db.prepare(`UPDATE customers SET email = '', email_verified_at = NULL, phone_login_off = 0, email_reset_at = datetime('now') WHERE id = ?`).run(id);
+}
+
 /** El código llegó bien: el correo queda verificado y el celular + PIN deja de servir para entrar. */
 export function markCustomerEmailVerified(id: number, email: string): Customer | null {
-  db.prepare(`UPDATE customers SET email = ?, email_verified_at = datetime('now'), phone_login_off = 1, failed_login_count = 0, locked_until = NULL WHERE id = ?`)
+  db.prepare(`UPDATE customers SET email = ?, email_verified_at = datetime('now'), phone_login_off = 1, email_reset_at = NULL, failed_login_count = 0, locked_until = NULL WHERE id = ?`)
     .run(email.trim().toLowerCase(), id);
   return findCustomerById(id);
 }

@@ -2718,3 +2718,28 @@ button.mp-kpi:active { transform: scale(0.98); }
   .sx-composer .sca-polish small { display: none; }
   .sx-head-actions .btn-secondary { padding: 0 10px; font-size: 12px; }
 }
+
+/* ── Soportes › correos mal escritos (lista dentro de la incidencia y etiqueta en la cabecera) ── */
+.sx-bad-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 1px solid #F0CF85; border-radius: 999px; background: var(--sp-accent-soft); color: var(--sp-accent-ink); font: 800 13px var(--mp-font); cursor: pointer; }
+.sx-bad-toggle:hover { background: #FFEDB8; }
+.sx-bad-list { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 8px; }
+.sx-bad-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--sp-line); border-radius: 14px; background: #fff; }
+.sx-bad-row.done { background: var(--sp-ok-soft); border-color: #CFE8D8; }
+.sx-bad-info { display: grid; gap: 2px; min-width: 0; }
+.sx-bad-phone { font: 800 14px var(--mp-font); letter-spacing: .02em; }
+.sx-bad-mail { font: 600 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--sp-ink); overflow-wrap: anywhere; background: none; padding: 0; }
+.sx-bad-mark { background: #FFD9CC; color: var(--sp-danger); border-radius: 4px; padding: 0 2px; font-weight: 800; text-decoration: underline wavy var(--sp-danger); text-underline-offset: 3px; }
+.sx-bad-sug { font-size: 13px; color: var(--sp-ok); overflow-wrap: anywhere; }
+.sx-bad-info small { font-size: 12px; color: var(--sp-muted); }
+.sx-bad-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 5px; }
+.sx-bad-empty { margin: 0; font-size: 13px; color: var(--sp-muted); }
+.sx-badbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 14px; background: #FFF1EA; border-bottom: 1px solid #F6D5C6; font-size: 13px; }
+.sx-badbar[hidden] { display: none; }
+.sx-bad-tag { font: 800 12.5px var(--mp-font); color: var(--sp-danger); }
+.sx-badbar .sx-bad-mail { flex: 1 1 140px; min-width: 0; font-size: 12.5px; }
+.sx-badbar .sp-btn-sm, .sx-badbar .btn-secondary.btn-sm, .sx-bad-row .sp-btn-sm, .sx-bad-row .btn-secondary.btn-sm { min-height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 999px; }
+@media (max-width: 760px) {
+  .sx-bad-row { grid-template-columns: 1fr; }
+  .sx-bad-btns { justify-content: flex-start; }
+  .sx-badbar { padding: 7px 12px; }
+}

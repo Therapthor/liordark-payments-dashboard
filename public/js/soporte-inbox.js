@@ -59,6 +59,11 @@
   let quick = {};
   const tkAcc = new Set();        // reportes con «Ver cuenta» abierto
   const tkReply = new Map();      // reportes con el formulario de respuesta abierto → borrador
+  // Correos mal escritos: lista desplegada en la incidencia del sistema; los reiniciados se quedan marcados mientras la pantalla siga abierta.
+  let badOpen = false, polishRestore = false;
+  const badDone = new Map();      // clienteId → fila reiniciada
+  const badSeen = new Map();      // clienteId → última fila vista (para seguir mostrándola como «Reiniciado»)
+  const badBusy = new Set();
   const STATE = { waiting: ["Te espera", "st-waiting"], ai: ["Con la IA", "st-ai"], human: ["En curso", "st-human"], closed: ["Cerrado", "st-closed"] };
   const isMobile = () => !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
   const viewVisible = () => { const v = $("view-soportes"); return !!v && !v.hidden; };
@@ -116,6 +121,98 @@
     $("chat-info").innerHTML = `<span class="sx-head-name">${esc(d.title)}${d.wholesaler ? ` <span class="sx-tag">Mayorista</span>` : ""}</span>
       <small>${showPhone ? esc(d.phone) + (sub ? " · " : "") : ""}${esc(sub)}${d.kind !== "system" ? ` · <span class="sx-st ${cls}">${label}</span>` : ""}</small>`;
     $("sx-accounts-btn").hidden = !d.canTools;
+    renderBadBar(d);
+  }
+
+  // ───────────── Correos mal escritos ─────────────
+  const BAD_INCIDENT = /direcciones mal escritas/i;
+  const markMail = r => {
+    const [a, b] = r.bad || [0, 0], e = r.email || "";
+    return `${esc(e.slice(0, a))}<mark class="sx-bad-mark">${esc(e.slice(a, b))}</mark>${esc(e.slice(b))}`;
+  };
+  const fmtFull = p => { const d = String(p || "").replace(/\D/g, ""); return d.length === 11 && d.startsWith("51") ? `+51 ${d.slice(2, 5)} ${d.slice(5, 8)} ${d.slice(8)}` : String(p || ""); };
+  const fmtWhen = iso => { const d = parse(iso); return d ? `${ddmm(d)} ${hhmm(d)}` : ""; };
+  function badRowById(id) {
+    id = Number(id);
+    const list = [...((detail && detail.badEmails) || []), ...(detail && detail.badEmail ? [detail.badEmail] : [])];
+    return list.find(r => r.customerId === id) || badSeen.get(id) || null;
+  }
+  function badRowHtml(r, done) {
+    const kinds = r.kinds && r.kinds.length ? r.kinds.map(k => esc(k.label) + (k.count > 1 ? ` ×${k.count}` : "")).join(" · ") : "";
+    const fail = r.source === "registro"
+      ? `Falló: ${kinds || "correo"}${r.lastAt ? ` · ${esc(fmtWhen(r.lastAt))}` : ""}`
+      : "Se ve mal escrito (aún sin envío fallido registrado)";
+    return `<li class="sx-bad-row${done ? " done" : ""}" data-bad="${r.customerId}">
+      <div class="sx-bad-info">
+        <b class="sx-bad-phone">${esc(fmtFull(r.phone))}</b>
+        <code class="sx-bad-mail">${markMail(r)}</code>
+        ${r.suggestion ? `<span class="sx-bad-sug">¿<b>${esc(r.suggestion)}</b>?</span>` : ""}
+        <small>${fail}</small>
+      </div>
+      <div class="sx-bad-btns">${done
+        ? `<span class="sp-pill is-done">✓ Reiniciado</span>`
+        : `<button type="button" class="sp-btn-ink sp-btn-sm" data-bad-act="notify" data-id="${r.customerId}">💬 Avisar</button>
+           <button type="button" class="btn-secondary btn-sm" data-bad-act="reset" data-id="${r.customerId}"${badBusy.has(r.customerId) ? " disabled" : ""}>🔄 Reiniciar correo</button>`}</div>
+    </li>`;
+  }
+  function badBlockHtml(d) {
+    const live = (d && d.badEmails) || [];
+    live.forEach(r => badSeen.set(r.customerId, r));
+    const liveIds = new Set(live.map(r => r.customerId));
+    const doneRows = [...badDone.keys()].filter(id => !liveIds.has(id)).map(id => badSeen.get(id)).filter(Boolean);
+    const items = live.map(r => badRowHtml(r, badDone.has(r.customerId))).concat(doneRows.map(r => badRowHtml(r, true))).join("");
+    return `<button type="button" class="sx-bad-toggle" data-bad-act="toggle" aria-expanded="${badOpen}">📋 Ver correos mal escritos (${live.length}) <span class="sx-bad-caret">${badOpen ? "▴" : "▾"}</span></button>
+      ${badOpen ? (items ? `<ul class="sx-bad-list">${items}</ul>` : `<p class="sx-bad-empty">No hay correos mal escritos por ahora 🎉</p>`) : ""}`;
+  }
+  function renderBadBar(d) {
+    const bar = $("sx-badbar"), r = d && d.badEmail;
+    bar.hidden = !r;
+    if (!r) { bar.innerHTML = ""; return; }
+    bar.innerHTML = `<span class="sx-bad-tag">⚠️ Correo mal escrito</span>
+      <code class="sx-bad-mail">${markMail(r)}</code>
+      <span class="sx-bad-btns"><button type="button" class="sp-btn-ink sp-btn-sm" data-bad-act="notify" data-id="${r.customerId}">💬 Avisar</button>
+      <button type="button" class="btn-secondary btn-sm" data-bad-act="reset" data-id="${r.customerId}">🔄 Reiniciar correo</button></span>`;
+  }
+  function restorePolish() {
+    if (!polishRestore) return;
+    polishRestore = false;
+    try { $("chat-polish").checked = localStorage.getItem("sia_polish") !== "0"; } catch { $("chat-polish").checked = true; }
+  }
+  async function badNotify(r) {
+    if (!r) return;
+    if (openKey !== r.key) await openConv(r.key);
+    if (!detail || !detail.canSend) { note("⚠️ " + ((detail && detail.hint) || "No se le puede escribir a esta persona.")); return; }
+    const ask = r.suggestion ? ` ¿Es «${r.suggestion}»?` : "";
+    const msg = `Hola 👋 Tu correo «${r.email}» parece mal escrito y no te llegan nuestros avisos.${ask} Entra a liordark.com y te pediremos escribirlo de nuevo, o respóndeme por aquí con tu correo correcto.`;
+    const ta = $("chat-text");
+    ta.value = ta.value.trim() ? ta.value.trim() + "\n" + msg : msg;
+    autosize();
+    // La corrección con IA podría «arreglar» el correo dentro del texto: queda apagada solo para este mensaje.
+    if ($("chat-polish").checked) { $("chat-polish").checked = false; polishRestore = true; }
+    note("✏️ Revisa el mensaje y envíalo con Enter. (Corrección con IA apagada para este mensaje.)");
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* sin selección */ }
+  }
+  async function badReset(r, btn) {
+    if (!r || badBusy.has(r.customerId)) return;
+    if (!confirm(`¿Reiniciar el correo del cliente ${fmtFull(r.phone)}?\n\nSe borra «${r.email}» y la próxima vez que entre a liordark.com se le pedirá escribirlo de nuevo. Le dejamos un aviso en su campanita.`)) return;
+    badBusy.add(r.customerId); if (btn) btn.disabled = true;
+    try {
+      await call("POST", `/inbox/bad-emails/${r.customerId}/reset`, {});
+      badSeen.set(r.customerId, r); badDone.set(r.customerId, r);
+      if (actions() && actions().toast) actions().toast("🔄 Correo reiniciado. Le dejamos un aviso en su campanita.");
+      tlSig = ""; headSig = "";
+      await pollDetail(true);
+      if (detail) renderTimeline(detail, false);
+      loadList();
+    } catch (err) { note("⚠️ " + err.message); if (btn) btn.disabled = false; }
+    badBusy.delete(r.customerId);
+  }
+  function badAction(act, id, btn) {
+    if (act === "toggle") { badOpen = !badOpen; tlSig = ""; if (detail) renderTimeline(detail, false); return; }
+    const r = badRowById(id);
+    if (act === "notify") badNotify(r);
+    else if (act === "reset") badReset(r, btn);
   }
 
   const CTX_SRC = { pase: "Resumen de la IA al pasar con una persona", resumen: "Resumen pedido por ti", reporte: "Del último reporte", tema: "Tema del chat" };
@@ -171,6 +268,7 @@
       return `<div class="sx-card sx-sysinc${open ? "" : " done"}" data-tk="${t.id}">
         <div class="sx-card-top"><b>⚠️ ${esc(t.platformTag)}</b>${open ? `<span class="sp-pill is-new">Abierta</span>` : `<span class="sp-pill is-done">Resuelto</span>`}</div>
         <p class="sx-card-text">${esc(t.problem)}</p>
+        ${BAD_INCIDENT.test(t.problem) && detail && detail.key === "sys" ? badBlockHtml(detail) : ""}
         ${t.details ? `<button type="button" class="sx-link" data-tk-act="acc" data-id="${t.id}" aria-expanded="${tkAcc.has(t.id)}">Ver detalle ${tkAcc.has(t.id) ? "▴" : "▾"}</button>${tkAcc.has(t.id) ? `<pre class="soporte-details">${esc(t.details)}</pre>` : ""}` : ""}
         ${open ? `<div class="sx-card-actions"><button class="sp-btn-ink sp-btn-sm" type="button" data-tk-act="sys-solve" data-id="${t.id}">Marcar resuelto</button></div>` : ""}
         <time>${esc(when)}</time>
@@ -229,7 +327,8 @@
 
   function renderTimeline(d, scrollBottom) {
     const box = $("chat-msgs");
-    const sig = JSON.stringify(d.timeline) + "|" + [...tkAcc].join(",") + "|" + [...tkReply.keys()].join(",");
+    const sig = JSON.stringify(d.timeline) + "|" + [...tkAcc].join(",") + "|" + [...tkReply.keys()].join(",")
+      + "|" + (d.badEmails ? badOpen + JSON.stringify(d.badEmails) + [...badDone.keys()].join(",") + [...badBusy].join(",") : "");
     if (sig === tlSig && !scrollBottom) return;
     // No pisar lo que se está escribiendo en el formulario de un reporte.
     if (!scrollBottom && box.querySelector("textarea:focus")) return;
@@ -273,7 +372,7 @@
   async function openConv(key) {
     if (openKey !== key) {
       openKey = key; detail = null; headSig = ""; tlSig = "";
-      tkAcc.clear(); tkReply.clear();
+      tkAcc.clear(); tkReply.clear(); badDone.clear(); badSeen.clear(); badBusy.clear(); badOpen = false; restorePolish();
       accountsOpen = false; $("chat-accounts").hidden = true; $("chat-quick-edit").hidden = true; pickKind = ""; $("chat-pick").hidden = true;
       clearPending(); $("chat-text").value = ""; autosize(); hideSlash(); $("chat-note").textContent = ""; delete $("chat-note").dataset.keep;
     }
@@ -331,6 +430,7 @@
       const d = await call("POST", `/inbox/${enc(key)}/send`, { text, images: ids, polish });
       if (key !== openKey) return;
       t.value = ""; autosize(); clearPending(); hideSlash();
+      restorePolish();
       note(d.polished ? "✨ Corregido con IA (toca «ver original» en tu mensaje)." : "");
       applyDetail(d, true);
       loadList();
@@ -641,6 +741,7 @@
     $("chat-back").addEventListener("click", closeConv);
     // Cabecera y contexto
     $("sx-accounts-btn").addEventListener("click", () => toggleAccounts());
+    $("sx-badbar").addEventListener("click", e => { const bb = e.target.closest("[data-bad-act]"); if (bb) badAction(bb.dataset.badAct, bb.dataset.id, bb); });
     $("sx-more").addEventListener("click", e => {
       if (!detail || !window.MP || !window.MP.menu) return;
       const d = detail, items = [];
@@ -668,6 +769,7 @@
     const msgs = $("chat-msgs");
     msgs.addEventListener("click", e => {
       const im = e.target.closest("img[data-full]"); if (im) { openViewer(im.dataset.full); return; }
+      const bb = e.target.closest("[data-bad-act]"); if (bb) { badAction(bb.dataset.badAct, bb.dataset.id, bb); return; }
       const tb = e.target.closest("[data-tk-act]");
       if (tb) { const card = tb.closest("[data-tk]"); ticketAction(tb.dataset.tkAct, tb.dataset.id || (card && card.dataset.tk), tb); return; }
       const ub = e.target.closest("[data-unlock-act]");

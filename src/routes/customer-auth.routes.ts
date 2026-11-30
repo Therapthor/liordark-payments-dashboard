@@ -564,6 +564,8 @@ router.get("/me", (req, res) => {
     hasEmail: customer.emailVerified,
     emailVerified: customer.emailVerified,
     storedEmail: customer.email && !customer.emailVerified ? customer.email : "",
+    // El dueño reinició su correo (estaba mal escrito): la tienda lo pide de nuevo con un mensaje claro.
+    emailReset: !!customer.emailResetAt && !customer.emailVerified,
   });
 });
 

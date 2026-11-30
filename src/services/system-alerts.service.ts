@@ -54,7 +54,7 @@ export function alertEmailFailure(kindLabel: string, reason: string): void {
   }
   if (/validation_error/i.test(name)) {
     return systemAlert("CORREOS", "Correos: direcciones mal escritas",
-      `Motivo exacto: ${name}. Resend no acepta la dirección (el cliente la escribió mal, ej. «gmail.con»). No es una falla del sistema: ese cliente debe corregir su correo en «Mis cuentas».\nÚltimo que falló: ${kindLabel}.`);
+      `Motivo exacto: ${name}. Resend no acepta la dirección (el cliente la escribió mal, ej. «gmail.con»). No es una falla del sistema: toca «📋 Ver correos mal escritos» aquí abajo para avisarle al cliente o reiniciar su correo (la lista sale en vivo del panel, aquí no se guardan direcciones).\nÚltimo que falló: ${kindLabel}.`);
   }
   systemAlert("CORREOS", `Correos: Resend rechazó correos (${scrub(name)})`,
     `Motivo exacto: ${scrub(name)}.\nÚltimo que falló: ${kindLabel}.\nRevisa tu cuenta de Resend (dominio verificado, plan y clave): ${RESEND_BILLING}.`);

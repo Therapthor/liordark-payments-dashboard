@@ -20,6 +20,7 @@ import {
 import {
   listInbox, inboxDetail, inboxSend, inboxUpload, inboxAccounts, inboxSendCode, inboxCard, inboxClose, inboxSummarize,
 } from "../services/support-inbox.service";
+import { listBadEmails, resetBadEmail } from "../services/bad-emails.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
 // ─────────────────────────────────────────────────────────────
@@ -398,6 +399,20 @@ supportAiAdminRoutes.get("/inbox", (req, res) => {
   const filter = (["all", "waiting", "closed"] as const).find(x => x === f) || "all";
   res.setHeader("Cache-Control", "no-store");
   res.json(listInbox(filter, String(req.query.q || "").slice(0, 60)));
+});
+// Correos mal escritos (Resend los rechazó por dirección inválida, últimos 60 días) para avisar al cliente o reiniciarlos.
+// Va ANTES de /inbox/:key para que «bad-emails» no se tome como clave de conversación.
+supportAiAdminRoutes.get("/inbox/bad-emails", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ rows: listBadEmails() });
+});
+supportAiAdminRoutes.post("/inbox/bad-emails/:customerId/reset", (req, res) => {
+  const id = Number(req.params.customerId);
+  if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ message: "Cliente no válido." }); return; }
+  const r = resetBadEmail(id);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  live();
+  res.json({ ok: true, key: r.key, rows: listBadEmails() });
 });
 supportAiAdminRoutes.get("/inbox/:key", (req, res) => {
   const d = inboxDetail(keyOf(req));
