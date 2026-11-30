@@ -78,6 +78,9 @@ router.get("/catalog", (_req, res) => {
       hasProfiles: p.hasProfiles,
       keywords:    p.keywords.split(",").map(k => k.trim().toLowerCase()).filter(Boolean),
       available,
+      // Sin stock = el bot tampoco vende ni reserva (igual que la tienda).
+      // CANVA/GEMINI/YOUTUBE se activan a mano: siempre disponibles.
+      inStock: /canva|gemini|youtube/i.test(p.platform) || available > 0,
     };
   });
 
