@@ -113,7 +113,7 @@
   }
 
   // ───────────── Soportes › 💬 Chats ─────────────
-  let tab = "reports", filter = "active", openId = null, lastMsgId = 0, listTimer = null, detailTimer = null, detailBusy = false;
+  let pollTick = 0, tab = "reports", filter = "active", openId = null, lastMsgId = 0, listTimer = null, detailTimer = null, detailBusy = false;
   const STATUS = {
     waiting: ["🙋 Esperando persona", "soporte-badge-new"], human: ["👤 Con una persona", "soporte-badge-review"],
     active: ["🤖 Con la IA", "soporte-badge-review"], closed: ["Cerrado", "soporte-badge-done"],
@@ -127,9 +127,15 @@
     if (window.LiordarkSoportes && window.LiordarkSoportes.refreshBadge) window.LiordarkSoportes.refreshBadge();
   }
 
+  // Quién escribe: mayorista (si el chat es de uno), celular o «sin sesión».
+  function whoOf(c) {
+    const wn = c.kind === "wholesaler" ? (c.wholesalerName || c.wholesaler || "") : (c.wholesaler || "");
+    return wn || c.kind === "wholesaler" ? `🏪 Mayorista ${esc(wn)}` : c.loggedIn && c.phone ? `📱 ${esc(c.phone)}` : "👤 Sin sesión";
+  }
+
   function rowHtml(c) {
     const [label, cls] = STATUS[c.status] || STATUS.active;
-    const who = c.loggedIn && c.phone ? `📱 ${esc(c.phone)}` : "👤 Sin sesión";
+    const who = whoOf(c);
     return `<button type="button" class="sca-row${c.unread ? " unread" : ""}${c.id === openId ? " on" : ""}" data-chat="${c.id}">
       <div class="sca-row-top"><b>#${c.id} · ${esc(TOPICS[c.topic] || "General")}</b><span class="soporte-badge ${cls}">${label}</span></div>
       <div class="sca-row-sub">${who} · ${esc(fmtDT(c.createdAt))} · ${c.msgCount} msj</div>
@@ -150,12 +156,15 @@
   }
 
   function msgHtml(m) {
-    const imgs = (m.images || []).map(i => i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener"><img src="${esc(i.url)}" alt="Captura del cliente" loading="lazy"></a>` : `<em>(imagen eliminada tras 30 días)</em>`).join("");
+    const imgs = (m.images || []).map(i => i.url
+      ? `<img class="sca-img" src="${esc(i.url)}" data-full="${esc(i.url)}" alt="${m.role === "customer" ? "Captura del cliente" : "Imagen enviada"}" loading="lazy" tabindex="0" role="button" title="Ver en grande">`
+      : `<em>(imagen eliminada tras 30 días)</em>`).join("");
     const t = fmtDT(m.at);
     if (m.role === "action") return `<div class="sca-m action">🛠 ${esc(m.text)} <small>${esc(t)}</small></div>`;
     if (m.role === "system") return `<div class="sca-m sys">${esc(m.text)} <small>${esc(t)}</small></div>`;
     const who = m.role === "customer" ? "Cliente" : m.role === "admin" ? "Equipo" : "🤖 IA" + (m.model ? ` (${esc(m.model)})` : "");
-    return `<div class="sca-m ${m.role}"><span class="sca-who">${who} · ${esc(t)}</span>${imgs}${m.text ? `<p>${esc(m.text).replace(/\n/g, "<br>")}</p>` : ""}</div>`;
+    const pol = m.polished ? `<details class="sca-orig"><summary>✨ corregido · ver original</summary><p>${esc(m.original).replace(/\n/g, "<br>")}</p></details>` : "";
+    return `<div class="sca-m ${m.role}"><span class="sca-who">${who} · ${esc(t)}</span>${imgs}${m.text ? `<p>${esc(m.text).replace(/\n/g, "<br>")}</p>` : ""}${pol}</div>`;
   }
   function renderDetail(d, keepScroll) {
     const box = $("chat-msgs");
@@ -164,7 +173,7 @@
     lastMsgId = d.messages.length ? d.messages[d.messages.length - 1].id : 0;
     if (!keepScroll || atBottom) box.scrollTop = box.scrollHeight;
     const [label] = STATUS[d.status] || STATUS.active;
-    $("chat-info").innerHTML = `<b>#${d.id} · ${esc(TOPICS[d.topic] || "General")}</b> · ${label}<br><small>${d.loggedIn && d.phone ? "📱 " + esc(d.phone) : "👤 Sin sesión"} · ${d.msgCount} mensajes · ${d.imageCount} imágenes · ${usd(d.costUsd)}${d.status === "closed" ? " · Motivo: " + esc(d.closeReason || "—") : d.handoffReason ? " · Pide persona: " + esc(d.handoffReason) : ""}</small>`;
+    $("chat-info").innerHTML = `<b>#${d.id} · ${esc(TOPICS[d.topic] || "General")}</b> · ${label}<br><small>${whoOf(d)} · ${d.msgCount} mensajes · ${d.imageCount} imágenes · ${usd(d.costUsd)}${d.status === "closed" ? " · Motivo: " + esc(d.closeReason || "—") : d.handoffReason ? " · Pide persona: " + esc(d.handoffReason) : ""}</small>`;
     const closed = d.status === "closed";
     chatData = d;
     setToolsState(d);
@@ -174,12 +183,15 @@
   }
   async function openChat(id) {
     openId = id;
-    accountsOpen = false; $("chat-accounts").hidden = true; $("chat-quick-edit").hidden = true;
+    accountsOpen = false; $("chat-accounts").hidden = true; $("chat-quick-edit").hidden = true; pickKind = ""; $("chat-pick").hidden = true;
+    clearPending(); $("chat-text").value = ""; hideSlash();
+    $("chat-tickets").hidden = true; $("chat-tickets").innerHTML = ""; ticketList = [];
     $("chat-detail").hidden = false;
     document.querySelector(".sca-grid").classList.add("detail-open");
     $("chat-msgs").innerHTML = `<p class="feed-empty">Cargando…</p>`;
     try { renderDetail(await call("GET", "/chats/" + id)); } catch (err) { $("chat-msgs").innerHTML = `<p class="feed-empty">${esc(err.message)}</p>`; }
     document.querySelectorAll(".sca-row").forEach(r => r.classList.toggle("on", Number(r.dataset.chat) === id));
+    loadTickets();
     clearInterval(detailTimer);
     detailTimer = setInterval(pollDetail, 3000);
     $("chat-text").focus();
@@ -191,6 +203,7 @@
       const d = await call("GET", "/chats/" + openId);
       const last = d.messages.length ? d.messages[d.messages.length - 1].id : 0;
       if (last !== lastMsgId || !$("chat-info").innerHTML.includes(STATUS[d.status][0])) renderDetail(d, true);
+      if (++pollTick % 5 === 0) loadTickets();
     } catch { /* reintenta */ } finally { detailBusy = false; }
   }
   function closeDetail() {
@@ -199,14 +212,38 @@
     document.querySelector(".sca-grid").classList.remove("detail-open");
     loadList();
   }
+  let sending = false;
   async function sendReply(e) {
-    e.preventDefault();
+    if (e) e.preventDefault();
     const t = $("chat-text"), text = t.value.trim();
-    if (!text || !openId) return;
-    $("chat-send").disabled = true;
-    try { renderDetail(await call("POST", `/chats/${openId}/reply`, { text })); t.value = ""; loadList(); }
-    catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
-    $("chat-send").disabled = false;
+    if ((!text && !pending.length) || !openId || sending) return;
+    sending = true; $("chat-send").disabled = true;
+    const id = openId, polish = $("chat-polish").checked;
+    try {
+      const ids = [];
+      for (let i = 0; i < pending.length; i++) {
+        $("chat-note").textContent = `Subiendo imagen ${i + 1} de ${pending.length}…`;
+        ids.push((await uploadImage(id, pending[i].blob)).id);
+      }
+      $("chat-note").textContent = polish && text ? "✨ Corrigiendo con IA…" : "Enviando…";
+      const d = await call("POST", `/chats/${id}/reply`, { text, images: ids, polish });
+      if (id !== openId) return;
+      t.value = ""; clearPending(); hideSlash();
+      renderDetail(d);
+      if (d.polished) $("chat-note").textContent = "✨ Corregido con IA (pasa el cursor o toca «ver original» en tu mensaje).";
+      loadList();
+    } catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
+    sending = false; $("chat-send").disabled = false;
+    t.focus();
+  }
+  async function uploadImage(chatId, blob) {
+    const fd = new FormData();
+    fd.append("image", blob, "imagen");
+    const res = await fetch(`/api/support-ai/chats/${chatId}/upload`, { method: "POST", credentials: "include", body: fd });
+    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || "No se pudo subir la imagen.");
+    return data;
   }
   async function closeCurrent() {
     if (!openId || !confirm("¿Cerrar este chat? El cliente ya no podrá escribir en él.")) return;
@@ -230,13 +267,18 @@
   // ───────────── Respuestas rápidas y herramientas del chat ─────────────
   let chatData = null, accountsOpen = false, quick = {};
   const NO_LOGIN = "El cliente no inició sesión en este chat: no se pueden ver sus cuentas.";
+  const NO_WHOLESALER = "Este chat es de un mayorista: ese comando no aplica (puedes responder, enviar imágenes y cerrar).";
+  const isWholesaler = d => !!d && (d.kind === "wholesaler" || !!d.wholesaler);
 
   function setToolsState(d) {
-    const can = !!d.canTools && d.status !== "closed";
-    document.querySelectorAll('#chat-quick [data-q="code"], #chat-quick [data-q="account"]').forEach(b => {
+    const can = !!d.canTools && !isWholesaler(d) && d.status !== "closed";
+    document.querySelectorAll('#chat-quick [data-q="code"], #chat-quick [data-q="account"], #chat-quick [data-q="renew"]').forEach(b => {
       b.disabled = !can;
-      b.title = !d.canTools ? NO_LOGIN : d.status === "closed" ? "Chat cerrado" : "";
+      b.title = isWholesaler(d) ? NO_WHOLESALER : !d.canTools ? NO_LOGIN : d.status === "closed" ? "Chat cerrado" : "";
     });
+    const buy = document.querySelector('#chat-quick [data-q="buy"]');
+    if (buy) { buy.disabled = d.status === "closed" || isWholesaler(d); buy.title = isWholesaler(d) ? NO_WHOLESALER : ""; }
+    if (d.status === "closed") { pickKind = ""; $("chat-pick").hidden = true; }
     const bye = document.querySelector('#chat-quick [data-q="bye"]');
     if (bye) bye.disabled = d.status === "closed";
     const welcome = document.querySelector('#chat-quick [data-q="welcome"]');
@@ -297,12 +339,14 @@
       await toggleAccounts();
     } else if (kind === "code") {
       await toggleAccounts(true);
+    } else if (kind === "renew" || kind === "buy") {
+      await togglePick(kind);
     } else if (kind === "bye") {
       if (!quick.bye) await loadQuick();
       if (!confirm("¿Enviar la despedida y cerrar este chat?")) return;
       try {
         const text = ta.value.trim() || quick.bye;
-        await call("POST", `/chats/${openId}/reply`, { text });
+        await call("POST", `/chats/${openId}/reply`, { text, polish: false });
         ta.value = "";
         renderDetail(await call("POST", `/chats/${openId}/close`, {}));
         loadList();
@@ -312,6 +356,241 @@
       f.hidden = !f.hidden;
       if (!f.hidden) { await loadQuick(); f.querySelectorAll("[data-qe]").forEach(t => { t.value = quick[t.dataset.qe] || ""; }); }
     }
+  }
+
+
+  // ───────────── Imágenes: adjuntar, pegar, arrastrar, visor ─────────────
+  const MAX_IMG = 6, MAX_BYTES = 700 * 1024 - 2048, MAX_SIDE = 1600;
+  const OK_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+  let pending = [];   // { blob, url, name }
+  const NOT_IMG = "Solo se aceptan imágenes JPG, PNG, WebP o GIF.";
+
+  function loadBitmap(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(NOT_IMG)); };
+      img.src = url;
+    });
+  }
+  const toBlob = (canvas, type, q) => new Promise(r => canvas.toBlob(r, type, q));
+
+  // Reduce a ~1600 px y a menos de 700 KB (nginx deja pasar ~1 MB por petición).
+  async function prepareImage(file) {
+    if (!OK_TYPES.includes(file.type)) throw new Error(NOT_IMG);
+    if (file.type === "image/gif") {
+      if (file.size > MAX_BYTES) throw new Error("El GIF pesa más de 700 KB: usa una imagen más pequeña.");
+      return file;
+    }
+    const img = await loadBitmap(file);
+    const w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h) throw new Error(NOT_IMG);
+    if (file.size <= MAX_BYTES && Math.max(w, h) <= MAX_SIDE) return file;
+    let scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+    for (let round = 0; round < 6; round++) {
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      for (const q of [0.86, 0.72, 0.58]) {
+        const b = await toBlob(c, "image/jpeg", q);
+        if (b && b.size <= MAX_BYTES) return b;
+      }
+      scale *= 0.75;
+    }
+    throw new Error("No se pudo reducir esa imagen. Prueba con otra.");
+  }
+
+  function renderPreviews() {
+    const box = $("chat-previews");
+    box.hidden = !pending.length;
+    box.innerHTML = pending.map((p, i) => `<span class="sca-prev"><img src="${esc(p.url)}" alt="Vista previa"><button type="button" data-rm="${i}" aria-label="Quitar imagen" title="Quitar">✕</button></span>`).join("");
+  }
+  function clearPending() {
+    pending.forEach(p => URL.revokeObjectURL(p.url));
+    pending = []; renderPreviews();
+  }
+  async function addFiles(files) {
+    if (!openId || !chatData || chatData.status === "closed") return;
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    const bad = list.filter(f => !OK_TYPES.includes(f.type));
+    const good = list.filter(f => OK_TYPES.includes(f.type));
+    let note = bad.length ? `⚠️ ${bad.length === 1 ? "Ese archivo no es una imagen" : "Algunos archivos no son imágenes"}. ${NOT_IMG}` : "";
+    for (const f of good) {
+      if (pending.length >= MAX_IMG) { note = `⚠️ Máximo ${MAX_IMG} imágenes por mensaje.`; break; }
+      try {
+        $("chat-note").textContent = "Preparando imagen…";
+        const blob = await prepareImage(f);
+        pending.push({ blob, url: URL.createObjectURL(blob) });
+        renderPreviews();
+      } catch (err) { note = "⚠️ " + err.message; }
+    }
+    $("chat-note").textContent = note;
+  }
+  function imageFilesOf(dt) {
+    if (!dt) return [];
+    const out = [];
+    if (dt.files && dt.files.length) for (const f of dt.files) out.push(f);
+    else if (dt.items) for (const it of dt.items) { if (it.kind === "file") { const f = it.getAsFile(); if (f) out.push(f); } }
+    return out;
+  }
+
+  // Visor dentro de la página
+  let viewerList = [], viewerAt = 0;
+  function showViewer() {
+    const src = viewerList[viewerAt];
+    $("sca-v-img").src = src;
+    $("sca-v-count").textContent = viewerList.length > 1 ? `${viewerAt + 1} / ${viewerList.length}` : "";
+    $("sca-v-prev").hidden = $("sca-v-next").hidden = viewerList.length < 2;
+  }
+  function openViewer(src) {
+    viewerList = Array.from($("chat-msgs").querySelectorAll("img[data-full]")).map(i => i.dataset.full);
+    viewerAt = Math.max(0, viewerList.indexOf(src));
+    $("sca-viewer").hidden = false; showViewer(); $("sca-v-close").focus();
+  }
+  function closeViewer() { $("sca-viewer").hidden = true; $("sca-v-img").removeAttribute("src"); }
+  function stepViewer(d) { if (viewerList.length > 1) { viewerAt = (viewerAt + d + viewerList.length) % viewerList.length; showViewer(); } }
+
+  // ───────────── Comandos «/» ─────────────
+  const COMMANDS = [
+    { cmd: "codigo", q: "code", label: "🔑 Códigos de las cuentas del cliente" },
+    { cmd: "cuenta", q: "account", label: "📋 Ver las cuentas del cliente" },
+    { cmd: "bienvenida", q: "welcome", label: "👋 Texto de bienvenida" },
+    { cmd: "despedida", q: "bye", label: "🙏 Despedida y cerrar el chat" },
+    { cmd: "renovar", q: "renew", label: "🔄 Cuadro «Renovar» para el cliente" },
+    { cmd: "comprar", q: "buy", label: "🛒 Cuadro «Comprar» de un servicio" },
+  ];
+  let slashItems = [], slashAt = 0;
+  const strip = x => x.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  function slashQuery() { const m = /^\/([a-záéíóúñ]*)$/i.exec($("chat-text").value); return m ? strip(m[1]) : null; }
+  function hideSlash() { $("chat-slash").hidden = true; slashItems = []; }
+  function updateSlash() {
+    const q = slashQuery();
+    if (q === null) { hideSlash(); return; }
+    slashItems = COMMANDS.filter(c => c.cmd.startsWith(q));
+    if (!slashItems.length) { hideSlash(); return; }
+    slashAt = Math.min(slashAt, slashItems.length - 1);
+    const box = $("chat-slash");
+    box.hidden = false;
+    box.innerHTML = slashItems.map((c, i) => `<button type="button" role="option" class="sca-slash-item${i === slashAt ? " on" : ""}" data-cmd="${c.cmd}"><b>/${c.cmd}</b><span>${esc(c.label)}</span></button>`).join("");
+  }
+  function runCommand(cmd) {
+    const c = COMMANDS.find(x => x.cmd === cmd); if (!c) return;
+    $("chat-text").value = ""; hideSlash();
+    const btn = document.querySelector(`#chat-quick [data-q="${c.q}"]`);
+    if (btn && btn.disabled) { $("chat-note").textContent = btn.title || "No disponible en este chat."; return; }
+    quickAction(c.q);
+  }
+
+  // ───────────── Cuadros «Comprar» / «Renovar» ─────────────
+  let pickKind = "";
+  async function togglePick(kind) {
+    const box = $("chat-pick");
+    if (pickKind === kind) { pickKind = ""; box.hidden = true; return; }
+    pickKind = kind; box.hidden = false;
+    box.innerHTML = `<p class="feed-empty">Cargando…</p>`;
+    const id = openId;
+    try {
+      let rows = "";
+      if (kind === "buy") {
+        const d = await call("GET", "/catalog");
+        rows = d.products.map(p => `<div class="sp-acc-row"><div class="sp-acc-main"><b>${esc(p.title)}</b><small>S/ ${esc(p.price)}</small></div><button type="button" class="sp-btn-ink sp-btn-sm" data-card="buy" data-platform="${esc(p.platform)}">🛒 Enviar cuadro</button></div>`).join("");
+      } else {
+        if (!chatData || !chatData.canTools) { box.hidden = true; pickKind = ""; $("chat-note").textContent = NO_LOGIN; return; }
+        const d = await call("GET", `/chats/${id}/accounts`);
+        rows = d.active.map(a => `<div class="sp-acc-row"><div class="sp-acc-main"><b>${esc(a.platformTag || a.platform)}</b><span>${esc(a.email)}</span><small>Vence ${esc(fmtDay(a.expiresAt))}</small></div><button type="button" class="sp-btn-ink sp-btn-sm" data-card="renew" data-platform="${esc(a.platform)}" data-email="${esc(a.email)}">🔄 Enviar cuadro</button></div>`).join("");
+      }
+      if (id !== openId || pickKind !== kind) return;
+      box.innerHTML = `<div class="sp-acc-head"><b>${kind === "buy" ? "Elige el servicio que verá el cliente para comprar" : "Elige la cuenta que verá el cliente para renovar"}</b><button type="button" class="sp-link" data-pick-close>Cerrar ✕</button></div>
+        ${rows || `<p class="sp-acc-none">No hay nada que mostrar.</p>`}<p class="sp-acc-msg" id="chat-pick-msg"></p>`;
+    } catch (err) { box.innerHTML = `<p class="feed-empty">${esc(err.message)}</p>`; }
+  }
+  async function sendCard(btn) {
+    if (!openId) return;
+    btn.disabled = true;
+    const msgEl = $("chat-pick-msg");
+    try {
+      const d = await call("POST", `/chats/${openId}/card`, { card: btn.dataset.card, platform: btn.dataset.platform, email: btn.dataset.email });
+      renderDetail(d, true);
+      if (msgEl) msgEl.textContent = "✅ Cuadro enviado al chat del cliente.";
+      loadList();
+    } catch (err) { if (msgEl) msgEl.textContent = "⚠️ " + err.message; }
+    btn.disabled = false;
+  }
+
+  // ───────────── Reportes abiertos del cliente, dentro del chat ─────────────
+  let ticketList = [];
+  const apiSupport = async (method, path, body) => {
+    const res = await fetch("/api/support" + path, { method, credentials: "include", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || "No se pudo completar.");
+    return data;
+  };
+  const TK_CONFIRM = {
+    solved: "¿Avisarle que su problema ya está solucionado y cerrar el reporte?",
+    "reset-codes": "¿Restablecer las consultas de códigos de hoy de esta cuenta? Podrá volver a pedir su código.",
+  };
+  function ticketHtml(t) {
+    const codes = t.kind === "codes";
+    const pill = t.status === "pending" ? `<span class="sp-pill is-new">Nuevo</span>` : `<span class="sp-pill is-review">En revisión</span>`;
+    const replies = (t.replies || []).slice(-2).map(r => `<div class="sca-tk-r">Tú: ${esc(r.text)}</div>`).join("");
+    return `<article class="sca-tk" data-tk="${t.id}">
+      <div class="sca-tk-top"><b>${codes ? "🔑" : "📺"} ${esc(t.platformTag)}</b>${pill}<span class="sca-tk-prob">${esc(t.problem || "Sin suscripción")}</span></div>
+      <small class="sca-tk-mail">${esc(t.accountEmail)}</small>
+      ${replies}
+      <div class="sca-tk-actions">
+        ${t.status === "pending" ? `<button type="button" class="btn-secondary btn-sm" data-tk-act="review">🔎 En revisión</button>` : ""}
+        ${codes ? `<button type="button" class="btn-secondary btn-sm" data-tk-act="reset-codes">🔑 Restablecer códigos</button>` : `<button type="button" class="btn-secondary btn-sm" data-tk-act="replace">🔁 Reemplazar</button>`}
+        <button type="button" class="btn-secondary btn-sm" data-tk-act="solved">🎉 Listo</button>
+        <button type="button" class="btn-secondary btn-sm" data-tk-act="reply">💬 Responder</button>
+      </div>
+      <form class="sca-tk-form" data-tk-form hidden><textarea rows="2" maxlength="600" placeholder="Mensaje sobre este reporte…"></textarea>
+        <span><button type="button" class="btn-secondary btn-sm" data-tk-act="reply-cancel">Cancelar</button> <button type="submit" class="sp-btn-ink sp-btn-sm">Enviar</button></span></form>
+    </article>`;
+  }
+  function renderTickets() {
+    const box = $("chat-tickets");
+    // No pisar lo que se está escribiendo.
+    if (box.querySelector("textarea:focus")) return;
+    const drafts = new Map();
+    box.querySelectorAll("[data-tk]").forEach(a => { const f = a.querySelector("[data-tk-form]"); if (f && !f.hidden) drafts.set(a.dataset.tk, f.querySelector("textarea").value); });
+    box.hidden = !ticketList.length;
+    box.innerHTML = ticketList.length ? `<div class="sca-tk-head"><b>⚠️ Reportes abiertos de este cliente (${ticketList.length})</b></div>` + ticketList.map(ticketHtml).join("") : "";
+    drafts.forEach((v, id) => { const f = box.querySelector(`[data-tk="${id}"] [data-tk-form]`); if (f) { f.hidden = false; f.querySelector("textarea").value = v; } });
+  }
+  async function loadTickets() {
+    const id = openId;
+    if (!id) return;
+    try {
+      const d = await call("GET", `/chats/${id}/tickets`, undefined, true);
+      if (id !== openId) return;
+      ticketList = d.tickets || [];
+      renderTickets();
+    } catch { /* sin red: se reintenta */ }
+  }
+  function refreshReports() { loadTickets(); if (window.LiordarkSoportes && window.LiordarkSoportes.load) window.LiordarkSoportes.load(); }
+  async function ticketAction(t, act, article) {
+    const form = article.querySelector("[data-tk-form]");
+    if (act === "reply") { form.hidden = !form.hidden; if (!form.hidden) form.querySelector("textarea").focus(); return; }
+    if (act === "reply-cancel") { form.querySelector("textarea").value = ""; form.hidden = true; return; }
+    if (act === "replace") {
+      if (!window.LiordarkReplace) return;
+      window.LiordarkReplace.open({
+        info: `${t.platformTag} · ${t.accountEmail} · cliente`, phone: t.clientPhone,
+        optionsUrl: `/api/support/tickets/${t.id}/replace-options`, replaceUrl: `/api/support/tickets/${t.id}/replace`,
+        after: refreshReports, ticket: t,
+      });
+      return;
+    }
+    if (TK_CONFIRM[act] && !confirm(TK_CONFIRM[act])) return;
+    try {
+      await apiSupport("POST", `/tickets/${t.id}/${act}`);
+      $("chat-note").textContent = act === "review" ? "🔎 Le avisamos que su cuenta está en revisión." : act === "solved" ? "🎉 Le avisamos que su problema está solucionado." : "🔑 Límite de códigos restablecido.";
+    } catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
+    refreshReports();
   }
 
   function initChats() {
@@ -325,7 +604,83 @@
     $("chats-list").addEventListener("click", e => { const r = e.target.closest("[data-chat]"); if (r) openChat(Number(r.dataset.chat)); });
     $("chat-back").addEventListener("click", closeDetail);
     $("chat-reply").addEventListener("submit", sendReply);
-    $("chat-text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendReply(e); });
+    // Enter envía (Shift+Enter = salto de línea). En celular Enter es salto de línea y se usa el botón Enviar.
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    $("chat-text").addEventListener("keydown", e => {
+      if (!$("chat-slash").hidden && slashItems.length) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); slashAt = (slashAt + (e.key === "ArrowDown" ? 1 : -1) + slashItems.length) % slashItems.length; updateSlash(); return; }
+        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runCommand(slashItems[slashAt].cmd); return; }
+        if (e.key === "Escape") { e.preventDefault(); hideSlash(); return; }
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); sendReply(); }
+    });
+    $("chat-text").addEventListener("input", () => { slashAt = 0; updateSlash(); });
+    $("chat-slash").addEventListener("mousedown", e => e.preventDefault());
+    $("chat-slash").addEventListener("click", e => { const b = e.target.closest("[data-cmd]"); if (b) runCommand(b.dataset.cmd); });
+    // Interruptor «Corregir con IA» (se recuerda en este navegador).
+    try { $("chat-polish").checked = localStorage.getItem("sia_polish") !== "0"; } catch { /* sin almacenamiento */ }
+    $("chat-polish").addEventListener("change", () => { try { localStorage.setItem("sia_polish", $("chat-polish").checked ? "1" : "0"); } catch { /* sin almacenamiento */ } });
+    // Imágenes: 📎, pegar y arrastrar.
+    $("chat-attach").addEventListener("click", () => $("chat-file").click());
+    $("chat-file").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+    $("chat-previews").addEventListener("click", e => {
+      const b = e.target.closest("[data-rm]"); if (!b) return;
+      const [p] = pending.splice(Number(b.dataset.rm), 1); if (p) URL.revokeObjectURL(p.url);
+      renderPreviews();
+    });
+    const detail = $("chat-detail");
+    detail.addEventListener("paste", e => {
+      const files = imageFilesOf(e.clipboardData).filter(f => f.type.startsWith("image/"));
+      if (!files.length) return;
+      e.preventDefault(); addFiles(files);
+    });
+    let dragDepth = 0;
+    const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    detail.addEventListener("dragenter", e => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; detail.classList.add("drag"); } });
+    detail.addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
+    detail.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) detail.classList.remove("drag"); });
+    detail.addEventListener("drop", e => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); dragDepth = 0; detail.classList.remove("drag");
+      addFiles(imageFilesOf(e.dataTransfer));
+    });
+    // Visor (se pasa al final de la página para que quede por encima del menú lateral)
+    document.body.appendChild($("sca-viewer"));
+    $("chat-msgs").addEventListener("click", e => { const im = e.target.closest("img[data-full]"); if (im) openViewer(im.dataset.full); });
+    $("chat-msgs").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("img[data-full]")) { e.preventDefault(); openViewer(e.target.dataset.full); } });
+    $("sca-v-close").addEventListener("click", closeViewer);
+    $("sca-v-prev").addEventListener("click", () => stepViewer(-1));
+    $("sca-v-next").addEventListener("click", () => stepViewer(1));
+    $("sca-viewer").addEventListener("click", e => { if (e.target === $("sca-viewer") || e.target.id === "sca-v-count") closeViewer(); });
+    document.addEventListener("keydown", e => {
+      if ($("sca-viewer").hidden) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeViewer(); }
+      else if (e.key === "ArrowLeft") stepViewer(-1);
+      else if (e.key === "ArrowRight") stepViewer(1);
+    }, true);
+    // Cuadros comprar/renovar y reportes
+    $("chat-pick").addEventListener("click", e => {
+      if (e.target.closest("[data-pick-close]")) { pickKind = ""; $("chat-pick").hidden = true; return; }
+      const b = e.target.closest("[data-card]"); if (b) sendCard(b);
+    });
+    $("chat-tickets").addEventListener("click", e => {
+      const b = e.target.closest("[data-tk-act]"); if (!b) return;
+      const art = b.closest("[data-tk]"), t = ticketList.find(x => String(x.id) === art.dataset.tk);
+      if (t) ticketAction(t, b.dataset.tkAct, art);
+    });
+    $("chat-tickets").addEventListener("submit", async e => {
+      const f = e.target.closest("[data-tk-form]"); if (!f) return;
+      e.preventDefault();
+      const art = f.closest("[data-tk]"), ta = f.querySelector("textarea"), text = ta.value.trim();
+      if (!text) return;
+      const send = f.querySelector('button[type="submit"]'); send.disabled = true;
+      try {
+        await apiSupport("POST", `/tickets/${art.dataset.tk}/reply`, { text });
+        ta.value = ""; f.hidden = true; $("chat-note").textContent = "💬 Respuesta enviada a su campanita y correo.";
+        refreshReports();
+      } catch (err) { $("chat-note").textContent = "⚠️ " + err.message; }
+      send.disabled = false;
+    });
     $("chat-close").addEventListener("click", closeCurrent);
     $("chat-quick").addEventListener("click", e => { const b = e.target.closest("[data-q]"); if (b && !b.disabled) quickAction(b.dataset.q); });
     $("chat-accounts").addEventListener("click", e => {

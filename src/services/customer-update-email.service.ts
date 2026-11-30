@@ -103,6 +103,27 @@ export async function emailCustomerUpdate(clientPhone: string, type: UpdateEmail
   }
 }
 
+/** «Tienes una respuesta de Soporte»: el equipo contestó en el chat de la tienda. Nunca lanza error. */
+export async function emailSupportChatReply(clientPhone: string, text: string): Promise<void> {
+  try {
+    const to = findCustomerByPhone(clientPhone)?.email?.trim();
+    const clean = String(text || "").trim().slice(0, 1500);
+    if (!to || !clean) return;
+    const html = mangoEmail({
+      preheader: "El equipo de Liordark te respondió en el chat de Soporte.",
+      kicker: "Soporte",
+      title: "Tienes una respuesta de Soporte",
+      intro: "Esto te escribió el equipo de Liordark:",
+      body: infoBox(`<tr><td style="padding: 6px 0 0;">${para(esc(clean).replace(/\n/g, "<br>"))}</td></tr>`),
+      cta: { label: "Abrir liordark.com", url: STORE_URL },
+      footnote: "Entra a «Soporte» en la tienda para seguir la conversación.",
+    });
+    await sendEmail(to, "💬 Tienes una respuesta de Soporte", html, { kind: "support_update" });
+  } catch (err: any) {
+    console.error("⚠️ correo de respuesta del chat de Soporte:", err?.message);
+  }
+}
+
 // ── Compra: datos de acceso con el PIN del perfil ──
 
 export type DeliveredAccount = {

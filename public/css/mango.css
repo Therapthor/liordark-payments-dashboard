@@ -2620,3 +2620,56 @@ button.mp-kpi:active { transform: scale(0.98); }
 .tg-switches { display: grid; gap: 8px; margin: 4px 0 12px; }
 #config-section-telegram .sec-pw-row input[type="password"] { flex: 1 1 220px; min-width: 0; }
 #config-section-telegram .mgp-check input { width: 18px; height: 18px; flex: none; }
+
+/* ── Soportes › 💬 Chats: como WhatsApp (imágenes, visor, comandos, reportes dentro del chat) ── */
+.sca-detail { position: relative; }
+.sca-detail.drag::after { content: "Suelta la imagen aquí para adjuntarla"; position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; text-align: center; padding: 20px; border-radius: inherit; background: rgba(255, 247, 232, .92); border: 2.5px dashed #E8A317; font-weight: 800; color: #6a4a12; pointer-events: none; }
+.sca-reply { flex-direction: column; align-items: stretch; position: relative; gap: 6px; }
+.sca-reply-row { display: flex; gap: 8px; align-items: flex-end; }
+.sca-reply-row textarea { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border-radius: 16px; border: 1.5px solid var(--sp-line, #F3E2C4); resize: vertical; max-height: 40vh; box-sizing: border-box; }
+.sca-attach { width: 44px; min-width: 44px; height: 44px; padding: 0; font-size: 18px; flex: none; }
+.sca-polish { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 800; cursor: pointer; }
+.sca-polish small { font-weight: 500; opacity: .7; }
+.sca-polish input { width: 18px; height: 18px; flex: none; accent-color: #1F6B44; }
+.sca-previews { display: flex; flex-wrap: wrap; gap: 8px; }
+.sca-previews[hidden], .sca-slash[hidden], .sca-tickets[hidden], .sca-viewer[hidden], #chat-pick[hidden] { display: none; }
+.sca-prev { position: relative; display: inline-block; }
+.sca-prev img { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; border: 1px solid var(--sp-line, #F3E2C4); display: block; }
+.sca-prev button { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 0; background: #2b1b0e; color: #fff; font-size: 11px; line-height: 22px; cursor: pointer; }
+.sca-slash { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 4px; z-index: 6; display: grid; gap: 2px; padding: 6px; background: #fff; border: 1px solid var(--sp-line, #F3E2C4); border-radius: 16px; box-shadow: 0 10px 28px -14px rgba(43, 27, 14, .45); }
+.sca-slash-item { display: flex; gap: 10px; align-items: baseline; text-align: left; font: inherit; font-size: 13.5px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; }
+.sca-slash-item b { min-width: 92px; }
+.sca-slash-item span { opacity: .75; }
+.sca-slash-item.on, .sca-slash-item:hover { background: #FFF0DC; }
+.sca-m img.sca-img { cursor: zoom-in; }
+.sca-m.admin img { background: #fff; }
+.sca-orig { margin-top: 4px; font-size: 12px; opacity: .85; }
+.sca-orig summary { cursor: pointer; font-weight: 800; }
+.sca-orig p { margin: 4px 0 0; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, .18); }
+.sp .sca-m.admin .sca-orig p { background: rgba(255, 255, 255, .16); }
+.sca-viewer { position: fixed; inset: 0; z-index: 100000; display: flex; align-items: center; justify-content: center; background: rgba(18, 12, 6, .88); }
+.sca-viewer img { max-width: 92vw; max-height: 88vh; border-radius: 12px; background: #fff; object-fit: contain; }
+.sca-v-x, .sca-v-nav { position: absolute; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .16); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.sca-v-x { top: 14px; right: 14px; width: 44px; height: 44px; font-size: 20px; }
+.sca-v-nav { top: 50%; transform: translateY(-50%); width: 48px; height: 48px; font-size: 30px; line-height: 1; }
+.sca-v-nav[hidden] { display: none; }
+.sca-v-nav.prev { left: 12px; } .sca-v-nav.next { right: 12px; }
+.sca-v-x:hover, .sca-v-nav:hover { background: rgba(255, 255, 255, .3); }
+.sca-v-count { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: #fff; font-size: 13px; font-weight: 800; }
+.sca-tickets { display: grid; gap: 8px; padding: 10px; border-radius: 18px; background: #FFF6E6; border: 1px solid #F5D38A; }
+.sca-tk-head { font-size: 13px; }
+.sca-tk { display: grid; gap: 4px; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1px solid var(--sp-line, #F3E2C4); }
+.sca-tk-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; }
+.sca-tk-prob { font-size: 12.5px; color: var(--sp-muted, #8A6E4B); }
+.sca-tk-mail { color: var(--sp-muted, #8A6E4B); overflow-wrap: anywhere; }
+.sca-tk-r { font-size: 12.5px; padding: 4px 8px; border-radius: 8px; background: #F6EFE4; }
+.sca-tk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sca-tk-form { display: grid; gap: 6px; }
+.sca-tk-form[hidden] { display: none; }
+.sca-tk-form textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border-radius: 12px; border: 1.5px solid var(--sp-line, #F3E2C4); resize: vertical; }
+.sca-tk-form span { display: flex; justify-content: flex-end; gap: 6px; }
+@media (max-width: 899px) {
+  .sca-v-nav { width: 42px; height: 42px; font-size: 26px; }
+  .sca-slash-item b { min-width: 84px; }
+  .sca-polish small { display: none; }
+}
