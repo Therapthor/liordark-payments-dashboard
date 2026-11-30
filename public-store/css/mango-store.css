@@ -309,6 +309,18 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
 .product-stock i { width: 7px; height: 7px; border-radius: 50%; background: var(--leaf); flex-shrink: 0; }
 .product-stock-out { color: var(--chip-ink); }
 .product-stock-out i { background: var(--mango-deep); }
+/* «Subiendo stock»: reloj con agujas que giran suave y continuo */
+.stock-clock { flex-shrink: 0; display: block; overflow: visible; }
+.stock-clock .clock-face { fill: var(--mango-light, #FFE08A); stroke: var(--chip-ink); stroke-width: 2; }
+.stock-clock .clock-tick, .stock-clock .clock-hour, .stock-clock .clock-min { stroke: var(--chip-ink); stroke-linecap: round; }
+.stock-clock .clock-tick { stroke-width: 1.6; opacity: .55; }
+.stock-clock .clock-hour { stroke-width: 2.2; }
+.stock-clock .clock-min { stroke-width: 1.7; }
+.stock-clock .clock-dot { fill: var(--chip-ink); }
+.stock-clock .clock-hour, .stock-clock .clock-min { transform-box: view-box; transform-origin: 12px 12px; animation: stock-clock-spin 2.4s linear infinite; }
+.stock-clock .clock-hour { animation-duration: 9.6s; }
+@keyframes stock-clock-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .stock-clock .clock-hour, .stock-clock .clock-min { animation: none; } }
 .product-buy-row {
   margin-top: auto; padding-top: 8px;
   display: flex; flex-direction: column; align-items: stretch; gap: 8px;
@@ -322,7 +334,8 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
   font-family: var(--font-display); font-weight: 700; font-size: 14px;
 }
 .product-card:hover .product-cta { background: var(--leaf-hover); }
-.product-cta-reserve, .product-card:hover .product-cta-reserve { background: var(--chip-bg); color: var(--ink); }
+.product-cta-soon, .product-card:hover .product-cta-soon { background: var(--soft); color: var(--muted-2); box-shadow: none; cursor: not-allowed; }
+.product-card-outofstock .product-img-wrap img, .product-card-outofstock .product-img-fallback { filter: saturate(.55); }
 
 #catalog-empty, #dashboard-active-empty, #codes-empty {
   text-align: center; color: var(--muted-2); font-size: 14px; font-weight: 600;
@@ -415,6 +428,8 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
   background: var(--chip-bg); color: var(--chip-ink); font-weight: 700; font-size: 13px;
   border-radius: 14px; padding: 10px 12px; margin: 12px 0 0;
 }
+.detail-reserve-note:not([hidden]) { display: flex; align-items: center; gap: 10px; }
+.detail-reserve-note .stock-clock { width: 26px; height: 26px; }
 .detail-footer, #product-detail-modal .detail-footer {
   position: sticky; bottom: -22px; z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -430,6 +445,7 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
   background: var(--leaf); box-shadow: 0 10px 20px -14px rgba(31,107,68,.9);
 }
 #detail-buy-btn:hover { background: var(--leaf-hover); }
+#product-detail-modal #detail-buy-btn.is-soon, #product-detail-modal #detail-buy-btn.is-soon:hover { background: var(--soft); color: var(--muted-2); opacity: 1; cursor: not-allowed; box-shadow: none; }
 
 /* Checkout */
 #checkout-modal .modal-card { padding: 0; overflow-x: hidden; overflow-y: auto; }

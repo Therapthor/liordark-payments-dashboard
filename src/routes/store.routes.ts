@@ -87,6 +87,14 @@ function availableFor(platform: string, stock: Map<string, number>): number {
   return stock.get(platform.trim().toUpperCase()) ?? 0;
 }
 
+// Sin stock = no se vende ni se reserva: la tienda muestra «Subiendo stock»
+// y el servidor rechaza la compra nueva por si alguien tenía la página
+// abierta. Las renovaciones y los productos que no usan stock (CANVA, GEMINI,
+// YOUTUBE: ver availableFor) no pasan por acá.
+function noStockMessage(title: string): string {
+  return "Estamos subiendo stock de " + title + ". Vuelve en un rato.";
+}
+
 // ─────────────────────────────────────────────────────────────
 // COMBO ARMADO POR EL CLIENTE ("¿Quieres armar tu combo? ¡Hazlo!") —
 // descuento por cantidad de productos distintos, no por catálogo fijo.
@@ -521,12 +529,24 @@ router.get("/tracking", (_req, res) => {
   res.json({ tiktokPixelId: tiktokPixelId() });
 });
 
+// GET /api/store/stock — SOLO «hay / no hay» por producto (nunca cantidades,
+// ni cuentas): la tienda lo consulta cada pocos segundos para pasar una tarjeta
+// a «Subiendo stock» (o devolverla a «Comprar») sin recargar la página.
+router.get("/stock", (_req, res) => {
+  const available = availabilityByPlatform();
+  const products: Record<string, boolean> = {};
+  for (const p of listCatalogProducts(true)) products[p.platform] = availableFor(p.platform, available) > 0;
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ products });
+});
+
 // GET /api/store/catalog — productos + combos activos, con disponibilidad
 // real (mismo dato que ya usa el bot) para que la web no venda algo que
-// no se puede entregar. PÚBLICO a propósito — liordark.com ahora abre
+// no se puede entregar. Solo un booleano `inStock`, nunca la cantidad. PÚBLICO a propósito — liordark.com ahora abre
 // directo en el catálogo, sin pedir sesión; recién se exige login al
 // intentar comprar (ver /checkout, /checkout de combo, etc. abajo).
 router.get("/catalog", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const available = availabilityByPlatform();
 
   const products = listCatalogProducts(true).map(p => {
@@ -537,7 +557,7 @@ router.get("/catalog", (_req, res) => {
         price: money(plans[0]!.price),
         plans: plans.map(pl => ({ months: pl.months, label: pl.label, price: money(pl.price) })),
       } : {}),
-      available: availableFor(p.platform, available),
+      inStock: availableFor(p.platform, available) > 0,
     };
   });
 
@@ -900,18 +920,18 @@ router.post("/checkout", async (req, res) => {
     return res.status(400).json({ message: "Falta la contraseña para activar " + platform + "." });
   }
 
-  // Defensa por si algo saltea la validación del navegador (ej. una
-  // pestaña vieja que no recargó el catálogo) — para combos, nunca vender
-  // sin stock real (serían varias plataformas a la vez, no se maneja
-  // reserva parcial acá). Un perfil SUELTO sin stock SÍ se deja pasar a
-  // propósito — el cliente paga como reserva y la orden queda pendiente
-  // hasta que el bot revalide stock solo (misma cola que ya usa
-  // WhatsApp — ver startAutoRevalidateNoStockJob en el repo del bot).
+  // Sin stock no se vende ni se reserva (defensa por si alguien tenía la
+  // página abierta con el producto aún «Comprar»). Un pago YA hecho cuyo
+  // stock se agotó después sigue como siempre: queda pendiente de cuenta
+  // (lo maneja el bot, no esta ruta). CANVA/GEMINI/YOUTUBE no usan stock.
   const available = availabilityByPlatform();
   let customComboTotalPrice = 0;
 
   if (platform) {
-    // sin guard de stock — reserva permitida
+    if (availableFor(platform, available) <= 0) {
+      const prod = listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase());
+      return res.status(409).json({ message: noStockMessage(prod?.title || platform), noStock: true });
+    }
   } else if (comboId) {
     const combo = listCombos(true).find(c => c.id === comboId);
     if (!combo) {
@@ -919,7 +939,7 @@ router.post("/checkout", async (req, res) => {
     }
     const inStock = combo.items.every(i => availableFor(i.platform, available) >= i.quantity);
     if (!inStock) {
-      return res.status(409).json({ message: "Sin stock disponible ahora mismo para este combo." });
+      return res.status(409).json({ message: "Estamos subiendo stock de " + combo.name + ". Vuelve en un rato.", noStock: true });
     }
   } else if (customComboPlatforms) {
     if (customComboPlatforms.length < MIN_CUSTOM_COMBO_ITEMS) {
@@ -942,7 +962,7 @@ router.post("/checkout", async (req, res) => {
         return res.status(404).json({ message: "Producto no encontrado: " + plat });
       }
       if (availableFor(plat, available) <= 0) {
-        return res.status(409).json({ message: "Sin stock disponible ahora mismo para " + product.title + "." });
+        return res.status(409).json({ message: noStockMessage(product.title), noStock: true });
       }
       sum += parseFloat(product.price);
     }

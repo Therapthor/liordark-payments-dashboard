@@ -737,6 +737,7 @@
     refreshEmailStatus();
     startNotifPolling();
     initVisibilityResync();
+    startStockPolling();
     await loadCatalog();
 
     // Cliente antiguo (celular + PIN) sin correo verificado: antes de seguir
@@ -814,6 +815,7 @@
     updateDashboardNotifyBtn();
     updateEmailBanner();
     switchPage("catalog");
+    startStockPolling();
     await loadCatalog();
     // Llegó por liordark.com/codigos o /soporte sin sesión: primero inicia
     // sesión y después cae directo en esa sección.
@@ -1147,9 +1149,16 @@
       : fallback;
   }
 
-  function isOutOfStock(p, kind) {
-    return kind === "combo" ? p.inStock === false : (p.available ?? 0) <= 0;
+  // El servidor manda solo un booleano `inStock` (nunca cantidades).
+  function isOutOfStock(p) {
+    return p.inStock === false;
   }
+
+  // Reloj que da vueltitas (CSS: .stock-clock; sin giro con prefers-reduced-motion).
+  const CLOCK_SVG = '<svg class="stock-clock" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">'
+    + '<circle class="clock-face" cx="12" cy="12" r="9.5"/><line class="clock-tick" x1="12" y1="3.6" x2="12" y2="5.2"/>'
+    + '<line class="clock-hour" x1="12" y1="12" x2="12" y2="7.6"/><line class="clock-min" x1="12" y1="12" x2="12" y2="5.4"/>'
+    + '<circle class="clock-dot" cx="12" cy="12" r="1.2"/></svg>';
 
   // Precio como píldora flotante bajo el nombre, sin botón propio: toda
   // la card es clicable (role=button) y abre el mismo modal de detalle,
@@ -1170,11 +1179,11 @@
     // (celular + PIN) se pide recién al tocar Comprar (ver requireAuth).
     // El «botón» es solo la cara visible: la card entera abre el detalle.
     const stockHtml = outOfStock
-      ? '<span class="product-stock product-stock-out"><i></i>Agotado · se reserva</span>'
+      ? `<span class="product-stock product-stock-out">${CLOCK_SVG}Subiendo stock</span>`
       : '<span class="product-stock"><i></i>Disponible</span>';
 
     return `
-      <div class="product-card${cardClass ? " " + cardClass : ""}" ${detailAttr} role="button" tabindex="0" aria-label="${escapeHtml(title)} · S/ ${escapeHtml(p.price)}">
+      <div class="product-card${cardClass ? " " + cardClass : ""}" ${detailAttr} role="button" tabindex="0" aria-label="${escapeHtml(title)} · S/ ${escapeHtml(p.price)}${outOfStock ? " · Subiendo stock" : ""}">
         <div class="product-img-wrap">
           ${productImgHtml(p, kind)}
           ${overlayBadge}
@@ -1184,10 +1193,32 @@
           ${stockHtml}
           <div class="product-buy-row">
             <span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>
-            <span class="product-cta${outOfStock ? " product-cta-reserve" : ""}" aria-hidden="true">${outOfStock ? "Reservar" : "Comprar"}</span>
+            <span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>
           </div>
         </div>
       </div>`;
+  }
+
+  // «Subiendo stock» al día sin recargar: cada STOCK_POLL_MS (solo con la
+  // pestaña visible y en el catálogo) se pregunta /stock — solo «hay / no
+  // hay» por producto. Si algo cambió se repinta el catálogo y la ficha abierta.
+  const STOCK_POLL_MS = 20000;
+  let stockPollTimer = null;
+  async function refreshStock() {
+    if (document.visibilityState !== "visible" || !cachedProducts.length) return;
+    try {
+      const { products } = await api("/stock");
+      let changed = false;
+      for (const p of cachedProducts) {
+        if (p.platform in products && (products[p.platform] === false) !== (p.inStock === false)) changed = true;
+      }
+      if (changed) { await loadCatalog(); if (openDetailRepaint) openDetailRepaint(); }
+    } catch { /* red momentánea: se vuelve a intentar */ }
+  }
+  function startStockPolling() {
+    if (stockPollTimer) return;
+    stockPollTimer = setInterval(refreshStock, STOCK_POLL_MS);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshStock(); });
   }
 
   async function loadCatalog() {
@@ -1675,7 +1706,6 @@
     adTrack("ViewContent", adContent(kind === "combo" ? "combo-" + id : id, title, item.price));
     const needsCanvaEmail = kind === "platform" && isManualActivationPlatform(item.platform);
     const needsPassword   = kind === "platform" && requiresPasswordPlatform(item.platform);
-    const outOfStock = isOutOfStock(item, kind);
 
     document.getElementById("detail-img-wrap").innerHTML = productImgHtml(item, kind, true);
     document.getElementById("detail-title").textContent = title;
@@ -1712,15 +1742,24 @@
     document.getElementById("detail-canva-password-input").value = "";
     setFormError("detail-canva-password-error", "");
 
-    // Sin stock: se puede pagar igual para reservar — el pedido queda
-    // pendiente y se entrega automático apenas el admin cargue stock
-    // nuevo de esa plataforma (el bot revisa cada pocos minutos).
-    document.getElementById("detail-reserve-note").hidden = !outOfStock;
-
+    // Sin stock: nada de comprar ni reservar. La ficha muestra «Subiendo
+    // stock» con el reloj y el botón queda desactivado; se repinta solo si
+    // el stock cambia mientras está abierta (ver refreshStock).
+    const noteEl = document.getElementById("detail-reserve-note");
     const buyBtn = document.getElementById("detail-buy-btn");
-    buyBtn.disabled = false;
-    buyBtn.textContent = outOfStock ? "Reservar" : "Comprar";
+    const paintStock = () => {
+      const cur = kind === "combo" ? cachedCombos.find(c => c.id === id) : cachedProducts.find(p => p.platform === id);
+      const out = !!cur && isOutOfStock(cur, kind);
+      noteEl.hidden = !out;
+      if (out) noteEl.innerHTML = CLOCK_SVG + "<span><b>Subiendo stock.</b> Vuelve en un rato: apenas esté listo podrás comprarlo.</span>";
+      buyBtn.disabled = out;
+      buyBtn.textContent = out ? "Subiendo stock" : "Comprar";
+      buyBtn.classList.toggle("is-soon", out);
+    };
+    paintStock();
+    openDetailRepaint = paintStock;
     buyBtn.onclick = () => {
+      if (isOutOfStock(kind === "combo" ? cachedCombos.find(c => c.id === id) || item : cachedProducts.find(p => p.platform === id) || item, kind)) return;
       let clientEmail;
       let clientPassword;
       if (needsCanvaEmail) {
@@ -1741,14 +1780,17 @@
       const months = selectedPlan ? selectedPlan.months : undefined;
       const label = selectedPlan ? title + " · " + selectedPlan.label : title;
       adTrack("AddToCart", adContent(kind === "combo" ? "combo-" + id : id, label, selectedPlan ? selectedPlan.price : item.price));
-      requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: outOfStock, platformLabel: label })),
+      requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label })),
         { label, price: selectedPlan ? selectedPlan.price : item.price });
     };
 
     document.getElementById("product-detail-modal").hidden = false;
   }
 
+  let openDetailRepaint = null;
+
   function closeProductDetail() {
+    openDetailRepaint = null;
     afterModalClose();
     const modal = document.getElementById("product-detail-modal");
     modal.classList.add("closing");

@@ -2078,6 +2078,13 @@
     return Number(p.wholesalePrice);
   }
 
+  // Reloj que da vueltitas para «Subiendo stock» (CSS: .stock-clock; sin giro
+  // con prefers-reduced-motion).
+  const CLOCK_SVG = '<svg class="stock-clock" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">'
+    + '<circle class="clock-face" cx="12" cy="12" r="9.5"/><line class="clock-tick" x1="12" y1="3.6" x2="12" y2="5.2"/>'
+    + '<line class="clock-hour" x1="12" y1="12" x2="12" y2="7.6"/><line class="clock-min" x1="12" y1="12" x2="12" y2="5.4"/>'
+    + '<circle class="clock-dot" cx="12" cy="12" r="1.2"/></svg>';
+
   function cartQtyFor(platform) {
     const item = cartItems.find(i => i.platform === platform);
     return item ? item.qty : 0;
@@ -2089,8 +2096,13 @@
     // CANVA/GEMINI se activan a mano con el correo del cliente — una
     // unidad a la vez (cada una es un correo distinto), nunca "disponibles".
     const maxQty = p.requiresEmail ? 1 : p.freeStock;
-    const stockText = p.requiresEmail ? "Activación por correo" : `${p.freeStock} disponible${p.freeStock === 1 ? "" : "s"}`;
-    const stepper = qty > 0
+    const soon = p.inStock === false;
+    const stockText = soon
+      ? `<span class="stock-soon">${CLOCK_SVG}Subiendo stock</span>`
+      : p.requiresEmail ? "Activación por correo" : `${p.freeStock} disponible${p.freeStock === 1 ? "" : "s"}`;
+    const stepper = soon
+      ? `<button class="catalog-add-btn is-soon" type="button" disabled aria-label="Subiendo stock: no se puede comprar ahora">${CLOCK_SVG}</button>`
+      : qty > 0
       ? `<div class="catalog-qty-stepper">
            <button class="qty-btn" data-act="dec" data-platform="${escapeHtml(p.platform)}" type="button" aria-label="Quitar uno">−</button>
            <span class="qty-value">${qty}</span>
@@ -2098,7 +2110,7 @@
          </div>`
       : `<button class="catalog-add-btn" data-act="inc" data-platform="${escapeHtml(p.platform)}" type="button" aria-label="Agregar al carrito">${icon("plus")}</button>`;
     return `
-      <div class="catalog-card">
+      <div class="catalog-card${soon ? " is-soon" : ""}">
         <div class="catalog-card-img">${img}</div>
         <div class="catalog-card-body">
           <div class="catalog-card-title">${escapeHtml(p.title)}</div>
@@ -2222,13 +2234,34 @@
     if (changed && previous && options.some(p => p.platform === previous)) select.value = previous;
   }
 
+  // Si un producto del carrito se quedó sin stock («Subiendo stock»), sale del
+  // carrito; y la cantidad nunca pasa de lo que hay.
+  function dropSoldOutFromCart() {
+    cartItems = cartItems.filter(i => { const c = catalogItem(i.platform); return !c || c.inStock !== false; });
+    cartItems.forEach(i => { const c = catalogItem(i.platform); if (c && !c.requiresEmail && i.qty > c.freeStock) i.qty = c.freeStock; });
+  }
+
+  // El stock se actualiza solo: mientras «Comprar» está a la vista se vuelve
+  // a pedir el catálogo cada 20 s (las tarjetas que no cambian no se tocan).
+  let comprarPollTimer = null;
+  function startComprarPolling() {
+    if (comprarPollTimer) return;
+    comprarPollTimer = setInterval(() => {
+      const page = document.getElementById("page-comprar");
+      if (document.visibilityState !== "visible" || !page || page.hidden) return;
+      loadComprar();
+    }, 20000);
+  }
+
   async function loadComprar() {
+    startComprarPolling();
     const grid = document.getElementById("catalog-grid");
     // «Cargando…» solo la primera vez: después se deja lo que ya se ve
     // y se actualiza en su sitio cuando llegan los datos.
     if (!grid.querySelector(".catalog-card")) grid.innerHTML = `<p class="muted small">Cargando…</p>`;
     try {
       await Promise.all([fetchCatalog(), fetchManguito()]);
+      dropSoldOutFromCart();
       renderComprarGrid();
       renderFullOrderPlatformOptions();
     } catch (err) {
@@ -2273,7 +2306,7 @@
       const product = catalogItem(platform);
       if (!product) return;
       let item = cartItems.find(i => i.platform === platform);
-      const maxQty = product.requiresEmail ? 1 : product.freeStock;
+      const maxQty = product.inStock === false ? 0 : product.requiresEmail ? 1 : product.freeStock;
       if (btn.dataset.act === "inc") {
         // Solo se agrega al carrito si de verdad hay stock para sumar —
         // antes se creaba el item en 0 igual, y quedaba un "×0" fantasma.
@@ -2383,6 +2416,8 @@
         renderFullOrderPlatformOptions();
       } catch (err) {
         setFormError("cart-checkout-error", err.message);
+        // Si fue por stock, el catálogo se pone al día (la tarjeta pasa a «Subiendo stock»).
+        fetchCatalog().then(() => { dropSoldOutFromCart(); renderComprarGrid(); }).catch(() => {});
       } finally {
         submitBtn.disabled = false;
       }
