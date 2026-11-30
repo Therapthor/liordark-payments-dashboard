@@ -18,7 +18,7 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     // En consultas de fondo (contador) no se recarga la página: antes de iniciar sesión daría un bucle.
-    if (res.status === 401) { if (!quiet) location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (!quiet && window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || "No se pudo completar.");
     return data;

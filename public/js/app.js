@@ -1839,6 +1839,10 @@
   async function boot() {
     if (booted) return;
     booted = true;
+    // Desde aquí un 401 sí significa «la sesión venció» y se recarga para pedir
+    // la clave. Antes de entrar, un 401 solo se ignora (no hay bucle de recargas).
+    window.LiordarkBooted = true;
+    document.dispatchEvent(new Event("liordark:booted"));
 
     initTabs();
     initConfigSubnav();

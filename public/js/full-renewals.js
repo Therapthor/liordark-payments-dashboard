@@ -268,5 +268,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => { init(); initPending(); });
+  // Al iniciar sesión sin recargar, se vuelven a pedir los datos que fallaron con 401.
+  document.addEventListener("liordark:booted", () => { loadSummary(); loadPending(); });
   window.LiordarkFullRenewals = { load: () => { load(); loadSummary(); }, loadPending };
 })();

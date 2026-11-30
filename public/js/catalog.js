@@ -83,7 +83,7 @@
       }
     }
     if (!res) throw new Error("Sin conexión con el panel. Revisa tu internet e inténtalo de nuevo.");
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     if (res.status === 413) throw new Error("La imagen pesa demasiado para subirla. Prueba con otra más liviana.");
     if ([502, 503, 504].includes(res.status)) throw new Error("El panel se estaba actualizando. Espera unos segundos y vuelve a intentar.");
     const data = await res.json().catch(() => ({}));
@@ -143,7 +143,7 @@
       headers: { "Content-Type": "application/json" },
       ...options,
     });
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     if (res.status === 204) return {};
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.message || "Error de red");
@@ -260,7 +260,7 @@
             imageUrl: document.getElementById("mgcat-image-url").value.trim(),
           }),
         });
-        if (res.status === 401) { location.reload(); return; }
+        if (res.status === 401) { if (window.LiordarkBooted) location.reload(); return; }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data?.message || "No se pudo guardar.");
         manguitoStore = data.store || manguitoStore;

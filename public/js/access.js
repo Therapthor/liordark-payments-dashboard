@@ -11,7 +11,7 @@
       headers: { "Content-Type": "application/json" },
       ...options,
     });
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data?.message || "Error de red");

@@ -30,7 +30,7 @@
 
   async function api(path, options = {}) {
     const res = await fetch("/api/avisos" + path, { credentials: "include", ...options });
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.message || "No se pudo conectar. Intenta de nuevo.");
     return data;

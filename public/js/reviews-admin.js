@@ -15,7 +15,7 @@
       headers: options.body ? { "Content-Type": "application/json" } : {},
       ...options,
     });
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.message || "No se pudo conectar. Intenta de nuevo.");
     return data;
@@ -140,6 +140,8 @@
   });
 
   window.LiordarkReviews = { load, refresh };
-  // Contador de pendientes desde el inicio (para verlo sin entrar a la sección).
-  setTimeout(refresh, 2500);
+  // Contador de pendientes desde el inicio (para verlo sin entrar a la sección),
+  // solo con sesión iniciada: antes de entrar daba 401 y recargaba la página.
+  if (window.LiordarkBooted) setTimeout(refresh, 500);
+  else document.addEventListener("liordark:booted", () => setTimeout(refresh, 500), { once: true });
 })();

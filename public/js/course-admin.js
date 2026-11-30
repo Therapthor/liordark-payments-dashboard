@@ -23,7 +23,7 @@ window.LiordarkCourse = (() => {
       headers: { "Content-Type": "application/json" },
       ...options,
     });
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(out.message || "Error de red");
     return out;

@@ -14,7 +14,7 @@
       ...options,
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) { location.reload(); throw new Error("No autenticado"); }
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
     if (!res.ok) throw new Error(data?.message || "Error de red");
     return data;
   }
