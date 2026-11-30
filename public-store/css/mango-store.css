@@ -1342,3 +1342,10 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 /* Ayuda bajo el código: qué hacer si no llega */
 .code-help { margin: 14px auto 0; max-width: 360px; font-size: 12.5px; line-height: 1.5; color: #7A6F63; text-align: center; }
 .btn-link-inline { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: #1D1A17; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* Soporte: un solo canal (el chat). */
+.sp-chat-card { display: grid; gap: 14px; }
+.sp-chat-txt h2 { margin: 0 0 4px; font-size: 19px; }
+.sp-chat-txt p { margin: 0; font-size: 14px; color: var(--muted); }
+.sp-chat-btn { width: 100%; padding: 16px 18px; font-size: 17px; }
+@media (min-width: 640px) { .sp-chat-card { grid-template-columns: 1fr auto; align-items: center; } .sp-chat-btn { width: auto; min-width: 280px; } }

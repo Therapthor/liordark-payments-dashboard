@@ -3,11 +3,31 @@
 // Cualquier elemento con data-support="tema" también lo abre.
 // Servidor: routes/support-ai.routes.ts (/api/store/support-ai). Las respuestas de la IA llegan en
 // streaming; si una persona del panel responde, el chat lo consulta cada ~3 s.
+// Imágenes: 📎, pegar (Ctrl+V / «Pegar» en el celular) o arrastrar y soltar; solo imágenes.
+// El mismo archivo sirve al portal de mayoristas (mayorista.liordark.com): se configura con
+// atributos data-* de la etiqueta <script> o con window.LIORDARK_SUPPORT:
+//   data-api="/api/wholesaler/support-ai"  data-key="ld_support_chat_w"  data-title="Mensaje directo a Manguito"
+//   data-launcher="💬 Mensaje a Manguito"  data-manual="1" (el botón flotante se muestra con LiordarkSupport.showLauncher())
 (function () {
   "use strict";
-  const API = "/api/store/support-ai";
+  const SCRIPT = document.currentScript;
+  const DS = (SCRIPT && SCRIPT.dataset) || {};
+  const OPT = Object.assign({}, window.LIORDARK_SUPPORT || {});
+  const cfg = (k, def) => (OPT[k] != null ? OPT[k] : DS[k] != null && DS[k] !== "" ? DS[k] : def);
+  const API = cfg("api", "/api/store/support-ai");
+  const LS_KEY = cfg("key", "ld_support_chat");
+  const TITLE = cfg("title", "Soporte Liordark");
+  const SUBTITLE = cfg("sub", "Asistente con IA");
+  const LAUNCHER_TXT = cfg("launcher", "💬 Soporte");
+  const WHO_BOT = cfg("whoBot", "🥭 Asistente");
+  const WHO_ADMIN = cfg("whoAdmin", "👤 Equipo Liordark");
+  const MANUAL = !!cfg("manual", "");
   const POLL_MS = 3000, POLL_HIDDEN_MS = 12000;
-  const MAX_IMG_BYTES = 350 * 1024;
+  const MAX_IMG_BYTES = 350 * 1024;   // objetivo al comprimir (el servidor acepta hasta 700 KB; nginx ~1 MB)
+  const MAX_SEND_BYTES = 690 * 1024;
+  const MAX_PENDING = 6;              // el servidor igual limita a 6 por chat
+  const IMG_EXT = /\.(jpe?g|png|webp|gif|heic|heif|bmp|avif)$/i;
+  let uploading = 0;
   let root = null, st = null, launcher = null, pollTimer = null, sending = false, topicNow = "general";
   let pending = []; // imágenes subidas que aún no se envían: { id, url }
   const seen = new Set();
@@ -36,10 +56,10 @@
     root = document.createElement("div");
     root.className = "sc-root"; root.hidden = true;
     root.innerHTML = `
-      <section class="sc-win" role="dialog" aria-modal="true" aria-label="Soporte Liordark">
+      <section class="sc-win" role="dialog" aria-modal="true" aria-label="Soporte">
         <header class="sc-head">
           <div class="sc-avatar" aria-hidden="true">🥭</div>
-          <div class="sc-title"><b>Soporte Liordark</b><span id="sc-sub">Asistente con IA</span></div>
+          <div class="sc-title"><b id="sc-ttl"></b><span id="sc-sub"></span></div>
           <button class="sc-x" id="sc-close" type="button" aria-label="Cerrar">✕</button>
         </header>
         <div class="sc-msgs" id="sc-msgs" aria-live="polite"></div>
@@ -47,32 +67,56 @@
         <div class="sc-prev" id="sc-prev" hidden></div>
         <form class="sc-form" id="sc-form">
           <button class="sc-ico" id="sc-attach" type="button" aria-label="Adjuntar captura" title="Adjuntar captura">📎</button>
-          <input type="file" id="sc-file" accept="image/png,image/jpeg,image/webp" hidden>
+          <input type="file" id="sc-file" accept="image/*" multiple hidden>
           <textarea id="sc-text" rows="1" maxlength="1500" placeholder="Escribe tu mensaje…" enterkeyhint="send"></textarea>
           <button class="sc-send" id="sc-send" type="submit" aria-label="Enviar">➤</button>
         </form>
+        <div class="sc-drop" id="sc-drop" hidden>📷 Suelta la imagen aquí</div>
         <div class="sc-end" id="sc-end" hidden><p id="sc-end-msg"></p><button class="sc-go sc-wide" id="sc-new" type="button">Abrir un chat nuevo</button></div>
       </section>`;
     document.body.appendChild(root);
     const $ = id => root.querySelector("#" + id);
+    $("sc-ttl").textContent = TITLE; $("sc-sub").textContent = SUBTITLE;
+    root.firstElementChild.setAttribute("aria-label", TITLE);
     $("sc-close").addEventListener("click", hide);
     root.addEventListener("click", e => { if (e.target === root && window.innerWidth < 640) hide(); });
     $("sc-form").addEventListener("submit", e => { e.preventDefault(); send(); });
-    $("sc-text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+    // Enter envía; Shift+Enter hace salto de línea (y no se envía a media composición de teclado).
+    $("sc-text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
+    // Pegar (Ctrl+V, o mantener presionado › Pegar en el celular) y arrastrar y soltar.
+    root.addEventListener("paste", onPaste);
+    const win = root.firstElementChild; let dragDepth = 0;
+    const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    const dropOff = () => { dragDepth = 0; $("sc-drop").hidden = true; };
+    win.addEventListener("dragenter", e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; if (st && st.status !== "closed") $("sc-drop").hidden = false; });
+    win.addEventListener("dragover", e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+    win.addEventListener("dragleave", e => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropOff(); });
+    win.addEventListener("drop", e => { if (!hasFiles(e)) return; e.preventDefault(); dropOff(); addFiles(e.dataTransfer.files); });
     $("sc-text").addEventListener("input", autosize);
     $("sc-attach").addEventListener("click", () => $("sc-file").click());
-    $("sc-file").addEventListener("change", onFile);
+    $("sc-file").addEventListener("change", e => { const f = e.target.files; addFiles(f); e.target.value = ""; });
     $("sc-human").addEventListener("click", askHuman);
     $("sc-new").addEventListener("click", () => start(topicNow, true));
     $("sc-prev").addEventListener("click", e => { const b = e.target.closest("[data-rm]"); if (b) { pending = pending.filter(p => p.id !== b.dataset.rm); renderPrev(); } });
     $("sc-msgs").addEventListener("click", e => {
-      const img = e.target.closest("img");
-      if (img) { const z = document.createElement("div"); z.className = "sc-zoom"; z.innerHTML = `<img alt="Captura">`; z.firstChild.src = img.src; z.addEventListener("click", () => z.remove()); document.body.appendChild(z); return; }
+      const img = e.target.closest(".sc-m img");
+      if (img) { zoom(img.src); return; }
       const go = e.target.closest("[data-goto]");
       if (go) { hide(); if (window.LiordarkStore && window.LiordarkStore.goto) window.LiordarkStore.goto(go.dataset.goto); else location.hash = "#" + go.dataset.goto; }
     });
     if (window.visualViewport) window.visualViewport.addEventListener("resize", () => { if (window.innerWidth < 640 && root && !root.hidden) root.firstElementChild.style.height = window.visualViewport.height + "px"; });
-    document.addEventListener("keydown", e => { if (e.key === "Escape" && root && !root.hidden) hide(); });
+    document.addEventListener("keydown", e => {
+      if (e.key !== "Escape") return;
+      const z = document.querySelector(".sc-zoom");
+      if (z) { z.remove(); return; }
+      if (root && !root.hidden) hide();
+    });
+  }
+  // Imagen en grande dentro de la página (toca para cerrar).
+  function zoom(src) {
+    const z = document.createElement("div"); z.className = "sc-zoom"; z.setAttribute("role", "dialog"); z.setAttribute("aria-label", "Imagen ampliada");
+    z.innerHTML = `<img alt="Imagen ampliada"><button type="button" class="sc-zoom-x" aria-label="Cerrar">✕</button>`;
+    z.firstChild.src = src; z.addEventListener("click", () => z.remove()); document.body.appendChild(z);
   }
   const q = id => root.querySelector("#" + id);
   function autosize() { const t = q("sc-text"); t.style.height = "auto"; t.style.height = Math.min(110, t.scrollHeight) + "px"; }
@@ -93,16 +137,23 @@
     if (m.id && seen.has(m.id)) return null;
     if (m.id) seen.add(m.id);
     let el;
-    if (m.role === "customer") {
-      el = bubble("me", fmt(m.text));
-      (m.images || []).forEach(i => { if (i.url) { const im = document.createElement("img"); im.src = i.url; im.alt = "Captura enviada"; el.insertBefore(im, el.firstChild); } else el.insertAdjacentHTML("afterbegin", `<span class="sc-who">📷 (imagen eliminada)</span>`); });
-    } else if (m.role === "assistant") el = bubble("bot", fmt(m.text), "🥭 Asistente");
-    else if (m.role === "admin") el = bubble("admin", fmt(m.text), "👤 Equipo Liordark");
+    if (m.role === "customer") { el = bubble("me", fmt(m.text)); attachImages(el, m.images); }
+    else if (m.role === "assistant") { el = bubble("bot", fmt(m.text), WHO_BOT); attachImages(el, m.images); }
+    else if (m.role === "admin") { el = bubble("admin", fmt(m.text), WHO_ADMIN); attachImages(el, m.images); }
     else if (m.role === "system") el = bubble("sys", fmt(m.text));
     else if (m.role === "action" && m.card) addCard(m.card);
     else if (m.role === "action" && m.goto) addGo(m.goto);
     if (m.id) st.last = Math.max(st.last || 0, m.id);
     return el;
+  }
+  // Imágenes de un mensaje (del cliente o de la persona del panel), arriba del texto.
+  function attachImages(el, images) {
+    const p = el.querySelector("p");
+    (images || []).forEach(i => {
+      if (i.url) { const im = document.createElement("img"); im.src = i.url; im.alt = "Imagen del chat"; im.loading = "lazy"; el.insertBefore(im, p); im.addEventListener("load", scrollDown, { once: true }); }
+      else el.insertBefore(Object.assign(document.createElement("span"), { className: "sc-who", textContent: "📷 (imagen eliminada)" }), p);
+    });
+    if (p && !p.textContent.trim() && (images || []).length) p.remove();
   }
   function addGo(goto) {
     const d = document.createElement("div");
@@ -192,14 +243,14 @@
   }
   function renderPrev() {
     const p = q("sc-prev");
-    p.hidden = !pending.length;
-    p.innerHTML = pending.map(i => `<div><img src="${esc(i.url)}" alt="Captura lista"><button type="button" data-rm="${esc(i.id)}" aria-label="Quitar">✕</button></div>`).join("");
+    p.hidden = !pending.length && !uploading;
+    p.innerHTML = pending.map(i => `<div><img src="${esc(i.url)}" alt="Captura lista"><button type="button" data-rm="${esc(i.id)}" aria-label="Quitar">✕</button></div>`).join("") + (uploading ? `<div class="sc-up" aria-label="Subiendo"><span class="sc-spin"></span></div>` : "");
   }
   function applyStatus(status, reason) {
     st.status = status;
     const sub = q("sc-sub");
     const closed = status === "closed";
-    sub.textContent = closed ? "Chat cerrado" : status === "waiting" ? "Esperando a una persona…" : status === "human" ? "Te atiende una persona" : "Asistente con IA";
+    sub.textContent = closed ? "Chat cerrado" : status === "waiting" ? "Esperando a una persona…" : status === "human" ? "Te atiende una persona" : SUBTITLE;
     q("sc-form").hidden = closed;
     q("sc-bar").hidden = closed || status !== "active";
     q("sc-end").hidden = !closed;
@@ -221,16 +272,16 @@
     topicNow = topic || "general";
     try {
       if (!forceNew) {
-        const chat = lsGet("ld_support_chat") || "";
+        const chat = lsGet(LS_KEY) || "";
         const s = await api("GET", "/status" + (chat ? "?chat=" + encodeURIComponent(chat) : ""));
         st = { token: s.chat ? s.chat.token : null, last: 0, status: "active" };
-        if (s.chat) { lsSet("ld_support_chat", s.chat.token); renderAll(s.chat); if (s.chat.status !== "closed" || !forceNew) return; }
+        if (s.chat) { lsSet(LS_KEY, s.chat.token); renderAll(s.chat); if (s.chat.status !== "closed" || !forceNew) return; }
         else if (s.cooldownMs > 0) { st.token = null; plainNotice(`Cerramos tu último chat por mal uso. Podrás abrir otro en ${Math.max(1, Math.ceil(s.cooldownMs / 60000))} min. 🙏`); return; }
       }
-      const prev = lsGet("ld_support_chat");
+      const prev = lsGet(LS_KEY);
       const v = await api("POST", "/start", { topic: topicNow, chat: forceNew ? "" : prev || "" });
       st = { token: v.token, last: 0, status: v.status };
-      lsSet("ld_support_chat", v.token);
+      lsSet(LS_KEY, v.token);
       renderAll(v);
     } catch (err) {
       st = st || { token: null, last: 0, status: "closed" };
@@ -245,6 +296,7 @@
   // ── Enviar ──
   async function send() {
     if (sending || !st || !st.token || st.status === "closed") return;
+    if (uploading) { bubble("sys", "Espera un momento: se está subiendo la imagen…"); return; }
     const t = q("sc-text");
     const text = t.value.trim();
     const imgs = pending.slice();
@@ -252,8 +304,8 @@
     sending = true; q("sc-send").disabled = true; t.value = ""; autosize(); pending = []; renderPrev();
     // El mensaje del cliente se pinta al instante; el id real llega con «saved».
     const el = bubble("me", fmt(text));
-    imgs.forEach(i => { const im = document.createElement("img"); im.src = i.url; im.alt = "Captura enviada"; el.insertBefore(im, el.firstChild); });
-    let cur = null, errMsg = "";
+    attachImages(el, imgs);
+    let cur = null, errMsg = "", needRefresh = false;
     try {
       const res = await fetch(`${API}/chats/${st.token}/message`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, images: imgs.map(i => i.id) }) });
       if (!res.ok || !(res.headers.get("content-type") || "").includes("ndjson")) {
@@ -269,10 +321,10 @@
       const handle = ev => {
         if (ev.type === "saved") { if (ev.role === "customer") seen.add(ev.id); else { seen.add(ev.id); cur = null; } st.last = Math.max(st.last, ev.id); }
         else if (ev.type === "typing") { if (!cur) typing(true); }
-        else if (ev.type === "text") { typing(false); if (!cur) cur = bubble("bot", "", "🥭 Asistente"); cur.dataset.raw = (cur.dataset.raw || "") + ev.text; cur.querySelector("p").innerHTML = fmt(cur.dataset.raw); scrollDown(); }
+        else if (ev.type === "text") { typing(false); if (!cur) cur = bubble("bot", "", WHO_BOT); cur.dataset.raw = (cur.dataset.raw || "") + ev.text; cur.querySelector("p").innerHTML = fmt(cur.dataset.raw); scrollDown(); }
         else if (ev.type === "bubble_end") { cur = null; }
         else if (ev.type === "action") { if (ev.card) addCard(ev.card); else if (ev.goto) addGo(ev.goto); if (ev.id) seen.add(ev.id); }
-        else if (ev.type === "status") { applyStatus(ev.status, ev.reason === "abuse" ? "abuse" : ""); if (ev.status === "waiting" || ev.status === "closed") refresh(); }
+        else if (ev.type === "status") { applyStatus(ev.status, ev.reason === "abuse" ? "abuse" : ""); if (ev.status === "waiting" || ev.status === "closed") needRefresh = true; }
         else if (ev.type === "error") bubble("sys", esc(ev.message));
       };
       for (;;) {
@@ -281,20 +333,25 @@
         let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { try { handle(JSON.parse(line)); } catch { /* línea rota */ } } }
       }
     } catch { bubble("sys", "Se cortó la conexión. Revisa tu internet; tu mensaje quedó guardado."); }
-    finally { typing(false); sending = false; q("sc-send").disabled = false; if (isOpen() && st.status !== "closed") q("sc-text").focus(); }
+    finally {
+      typing(false); sending = false; q("sc-send").disabled = false;
+      if (needRefresh) await refresh(true); // trae el aviso de «esperando a una persona» / cierre sin esperar al sondeo
+      if (isOpen() && st.status !== "closed") q("sc-text").focus();
+    }
   }
 
   // Trae lo que falta (respuestas de la persona del panel, avisos de cierre).
-  async function refresh() {
+  // full = desde el principio (los avisos del sistema pueden tener un número menor que la última respuesta; `seen` evita repetir).
+  async function refresh(full) {
     if (!st || !st.token || sending) return;
     try {
-      const v = await api("GET", `/chats/${st.token}?after=${st.last || 0}`);
+      const v = await api("GET", `/chats/${st.token}?after=${full ? 0 : st.last || 0}`);
       const fresh = v.messages.filter(m => !seen.has(m.id));
       fresh.forEach(addMessage);
       if (fresh.some(m => m.role === "admin" || m.role === "system") && !isOpen()) setUnread(true);
       if (v.status !== st.status || (v.status === "closed" && q("sc-end").hidden)) applyStatus(v.status, v.closeReason);
     } catch (err) {
-      if (err.status === 401 || err.status === 404) { st.status = "closed"; lsSet("ld_support_chat", null); }
+      if (err.status === 401 || err.status === 404) { st.status = "closed"; lsSet(LS_KEY, null); }
     }
   }
   function schedulePoll() {
@@ -316,7 +373,7 @@
   // ── Imágenes: se achican en el navegador (≤ ~350 KB) y se suben una por una ──
   async function shrink(file) {
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null);
-    if (!bmp) throw new Error("No se pudo leer esa imagen.");
+    if (!bmp) throw new Error(/hei[cf]/i.test(file.type + " " + file.name) ? "Tu navegador no puede leer fotos HEIC. Envíala como JPG o toma una captura de pantalla." : "No se pudo leer esa imagen.");
     let max = 1400, quality = 0.82, blob = null;
     for (let i = 0; i < 8; i++) {
       const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -326,21 +383,38 @@
       if (blob && blob.size <= MAX_IMG_BYTES) return blob;
       quality = Math.max(0.5, quality - 0.1); max = Math.round(max * 0.8);
     }
-    if (blob && blob.size <= 690 * 1024) return blob;
+    if (blob && blob.size <= MAX_SEND_BYTES) return blob;
     throw new Error("La imagen es muy pesada.");
   }
-  async function onFile(e) {
-    const f = e.target.files && e.target.files[0]; e.target.value = "";
-    if (!f || !st || !st.token || st.status === "closed") return;
-    if (!/^image\//.test(f.type)) { bubble("sys", "Solo puedes adjuntar imágenes (capturas)."); return; }
-    q("sc-attach").disabled = true;
-    try {
-      const blob = await shrink(f);
-      const fd = new FormData(); fd.append("image", blob, "captura.jpg");
-      const r = await api("POST", `/chats/${st.token}/upload`, fd);
-      pending.push({ id: r.id, url: URL.createObjectURL(blob) }); renderPrev();
-    } catch (err) { bubble("sys", esc(err.message || "No se pudo subir la imagen.")); }
-    q("sc-attach").disabled = false;
+  const isImageFile = f => /^image\//i.test(f.type || "") || (!f.type && IMG_EXT.test(f.name || ""));
+  // Archivos que llegan por 📎, pegar o arrastrar: solo imágenes; lo demás se avisa y no se sube.
+  async function addFiles(list) {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    if (!st || !st.token || st.status === "closed") { bubble("sys", "Abre un chat para enviar imágenes."); return; }
+    const imgs = files.filter(isImageFile);
+    if (imgs.length < files.length) bubble("sys", imgs.length ? "Solo puedes enviar imágenes (JPG, PNG o WebP): los otros archivos no se subieron." : "Solo puedes enviar imágenes (JPG, PNG o WebP). Ese archivo no se subió.");
+    for (const f of imgs) {
+      if (pending.length + uploading >= MAX_PENDING) { bubble("sys", `Máximo ${MAX_PENDING} imágenes por mensaje.`); break; }
+      uploading++; renderPrev(); q("sc-attach").disabled = true;
+      try {
+        const blob = await shrink(f);
+        const fd = new FormData(); fd.append("image", blob, "captura.jpg");
+        const r = await api("POST", `/chats/${st.token}/upload`, fd);
+        pending.push({ id: r.id, url: URL.createObjectURL(blob) });
+      } catch (err) { bubble("sys", esc(err.message || "No se pudo subir la imagen.")); }
+      uploading--; renderPrev(); q("sc-attach").disabled = uploading > 0;
+    }
+  }
+  function onPaste(e) {
+    const cd = e.clipboardData; if (!cd) return;
+    const files = Array.from(cd.files || []);
+    if (!files.length) { // algunos navegadores solo traen items
+      for (const it of Array.from(cd.items || [])) if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
+    }
+    if (!files.length) return; // texto normal: se pega como siempre
+    e.preventDefault();
+    addFiles(files);
   }
 
   // ── API pública ──
@@ -351,20 +425,34 @@
     schedulePoll();
   }
   function ensureLauncher() {
-    if (document.body.hasAttribute("data-no-support-launcher")) return;
+    if (launcher || document.body.hasAttribute("data-no-support-launcher")) return;
     launcher = document.createElement("button");
     launcher.type = "button"; launcher.className = "sc-launcher"; launcher.setAttribute("aria-label", "Abrir soporte");
-    launcher.innerHTML = "💬 Soporte";
+    launcher.textContent = LAUNCHER_TXT;
     launcher.addEventListener("click", () => open("general"));
     document.body.appendChild(launcher);
   }
-  document.addEventListener("click", e => { const b = e.target.closest("[data-support]"); if (b) { e.preventDefault(); open(b.getAttribute("data-support") || "general"); } });
-  window.LiordarkSupport = { open, close: hide };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ensureLauncher); else ensureLauncher();
+  // Cualquier elemento con data-support="tema" abre el chat (en el portal de mayoristas, donde data-support ya se usa, es data-support-chat).
+  const TRIGGER = MANUAL ? "data-support-chat" : "data-support";
+  document.addEventListener("click", e => { const b = e.target.closest("[" + TRIGGER + "]"); if (b) { e.preventDefault(); open(b.getAttribute(TRIGGER) || "general"); } });
   // Si quedó un chat guardado (ej. esperando a una persona), se vigila en segundo plano para avisar.
-  document.addEventListener("DOMContentLoaded", async () => {
-    const chat = lsGet("ld_support_chat");
-    if (!chat) return;
-    try { const s = await api("GET", "/status?chat=" + encodeURIComponent(chat)); if (s.chat && s.chat.status !== "closed" && (s.chat.status === "waiting" || s.chat.status === "human")) { build(); st = { token: s.chat.token, last: 0, status: s.chat.status }; renderAll(s.chat); schedulePoll(); } else if (!s.chat || s.chat.status === "closed") lsSet("ld_support_chat", null); } catch { /* sin red */ }
-  });
+  let watched = false;
+  async function watchStored() {
+    if (watched) return; watched = true;
+    const chat = lsGet(LS_KEY);
+    if (!chat && !MANUAL) return;
+    try {
+      const s = await api("GET", "/status?chat=" + encodeURIComponent(chat || ""));
+      if (s.chat && s.chat.status !== "closed" && (s.chat.status === "waiting" || s.chat.status === "human")) { if (!root) build(); st = { token: s.chat.token, last: 0, status: s.chat.status }; lsSet(LS_KEY, s.chat.token); renderAll(s.chat); schedulePoll(); }
+      else if (!s.chat || s.chat.status === "closed") lsSet(LS_KEY, null);
+    } catch { /* sin red o sin sesión */ }
+  }
+  // Portal de mayoristas: el botón flotante solo existe con sesión (el portal lo muestra al entrar y lo quita al salir).
+  function showLauncher() { ensureLauncher(); if (launcher) launcher.hidden = false; watched = false; watchStored(); }
+  function hideLauncher() { if (launcher) launcher.hidden = true; hide(); clearTimeout(pollTimer); st = null; watched = false; if (root) { root.remove(); root = null; } seen.clear(); pending = []; }
+  window.LiordarkSupport = { open, close: hide, showLauncher, hideLauncher };
+  if (!MANUAL) {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ensureLauncher); else ensureLauncher();
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchStored); else watchStored();
+  }
 })();

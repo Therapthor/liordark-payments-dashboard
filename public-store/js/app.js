@@ -2540,10 +2540,9 @@
   }
 
   // ─────────────────────────────────────────────────────────────
-  // SOPORTE — sección propia (ya no es un chat): el cliente elige su
-  // cuenta y qué le pasa (sin escribir mensajes), y sigue el estado de sus
-  // reportes. Todo llega al panel › Soportes. El chat de Soporte con IA atiende
-  // problemas con la página web.
+  // SOPORTE — un solo canal: el chat con IA (soporte-chat.js). Esta sección
+  // tiene el botón para abrirlo y «Mis reportes» (solo lectura, con sus
+  // respuestas) para ver el estado de los reportes anteriores.
   // ─────────────────────────────────────────────────────────────
 
   const SUPPORT_STATUS = {
@@ -2551,96 +2550,14 @@
     seen:     { label: "En revisión", cls: "seen" },
     attended: { label: "Resuelto",    cls: "done" },
   };
-  let spAccounts = [], spReasons = [], spCodes = [], spPick = null, spReason = null;
 
   function spDate(sql) {
     if (!sql) return "";
     const d = new Date(String(sql).replace(" ", "T") + "Z");
     return d.toLocaleString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   }
-  function spMsg(kind, html) {
-    document.getElementById("sp-msg").innerHTML = html ? `<div class="sp-note ${kind}">${html}</div>` : "";
-  }
-
-  async function loadSupportPage() {
-    spPick = null; spReason = null;
-    document.getElementById("sp-reason-wrap").hidden = true;
-    spMsg("", "");
-    const box = document.getElementById("sp-accounts");
-    box.innerHTML = `<p class="muted">Cargando tus cuentas…</p>`;
-    try {
-      const [acc, codes] = await Promise.all([
-        api("/support/accounts"),
-        hasCodesAccounts ? api("/codes").catch(() => ({ accounts: [] })) : Promise.resolve({ accounts: [] }),
-      ]);
-      spAccounts = acc.accounts || [];
-      spReasons = acc.reasons || [];
-      spCodes = codes.accounts || [];
-    } catch (err) {
-      box.innerHTML = `<p class="muted">${escapeHtml(err.message || "No se pudo cargar tus cuentas.")}</p>`;
-      return;
-    }
-    renderSupportAccounts();
-    loadSupportTickets();
-  }
-
-  function renderSupportAccounts() {
-    const box = document.getElementById("sp-accounts");
-    if (!spAccounts.length) {
-      box.innerHTML = `<p class="muted">No tienes cuentas activas para reportar.</p>`;
-      return;
-    }
-    box.innerHTML = spAccounts.map((a, i) => {
-      const st = a.reported ? SUPPORT_STATUS[a.reportStatus] || SUPPORT_STATUS.pending : null;
-      return `<button type="button" class="sp-account${a.reported ? " in-support" : ""}${spPick === i ? " picked" : ""}" data-sp-acc="${i}"${a.reported ? " disabled" : ""}>
-          ${platformChip(a.platform, "sm")}
-          <span class="sp-account-text"><b>${escapeHtml(a.platformTag)}</b><span>${escapeHtml(a.email)}${a.profileName ? " · " + escapeHtml(a.profileName) : ""}</span></span>
-          ${st ? `<span class="sp-chip ${st.cls}">🛠 En soporte · ${st.label}</span>` : ""}
-        </button>`;
-    }).join("");
-  }
-
-  /** Cuenta de «Códigos» que corresponde a la elegida (para «sin intentos»). */
-  function spCodesAccountFor(a) {
-    const mail = String(a.email || "").toLowerCase();
-    return spCodes.find(c => String(c.email || "").toLowerCase() === mail) || null;
-  }
-
-  function renderSupportReasons() {
-    const a = spAccounts[spPick];
-    const codes = a ? spCodesAccountFor(a) : null;
-    const extra = codes && !codes.openUrl && codes.remaining <= 0 && !codes.resetRequested
-      ? [{ id: "codes-reset", label: "Se acabaron mis intentos de códigos de hoy" }] : [];
-    document.getElementById("sp-reasons").innerHTML = spReasons.concat(extra).map(r =>
-      `<button type="button" class="sp-reason${spReason === r.id ? " picked" : ""}" data-sp-reason="${escapeHtml(r.id)}">${escapeHtml(r.label)}</button>`
-    ).join("");
-    const tip = document.getElementById("sp-reason-tip");
-    tip.innerHTML = spReason === "code" && codes
-      ? `💡 Esta cuenta tiene <b>Códigos</b>: pídelo ahí primero. Si igual no llega, envía el reporte.`
-      : "";
-    document.getElementById("sp-send").disabled = !spReason;
-  }
-
-  async function sendSupportReport() {
-    const a = spAccounts[spPick];
-    if (!a || !spReason) return;
-    const btn = document.getElementById("sp-send");
-    btn.disabled = true;
-    try {
-      if (spReason === "codes-reset") {
-        const codes = spCodesAccountFor(a);
-        await requestCodesReset(codes.accountId);
-      } else {
-        await api("/support/reports", { method: "POST", body: { platform: a.platform, email: a.email, reason: spReason } });
-      }
-      const done = `✅ ¡Listo! Tu reporte de <b>${escapeHtml(a.platformTag)}</b> ya nos llegó. Síguelo aquí abajo en «Mis reportes»; te avisamos en la campanita 🔔${customerHasEmail ? " y por correo" : ""} apenas haya novedades.`;
-      await loadSupportPage();
-      spMsg("ok", done);
-    } catch (err) {
-      spMsg("bad", escapeHtml(err.message || "No se pudo enviar el reporte."));
-      btn.disabled = false;
-    }
-  }
+  // Un solo canal: el chat. Aquí solo se lista «Mis reportes» (lectura).
+  function loadSupportPage() { loadSupportTickets(); }
 
   async function loadSupportTickets() {
     const box = document.getElementById("sp-tickets");
@@ -2672,25 +2589,10 @@
   }
 
   function initSupportPage() {
-    const page = document.getElementById("page-support");
-    page.addEventListener("click", (e) => {
-      const acc = e.target.closest("[data-sp-acc]");
-      if (acc && !acc.disabled) {
-        spPick = Number(acc.dataset.spAcc);
-        spReason = null;
-        spMsg("", "");
-        renderSupportAccounts();
-        document.getElementById("sp-reason-wrap").hidden = false;
-        renderSupportReasons();
-        document.getElementById("sp-reason-wrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
-        return;
-      }
-      const reason = e.target.closest("[data-sp-reason]");
-      if (reason) { spReason = reason.dataset.spReason; renderSupportReasons(); return; }
+    document.getElementById("page-support").addEventListener("click", (e) => {
       const go = e.target.closest("[data-sp-go]");
-      if (go) { switchPage(go.dataset.spGo); return; }
+      if (go) switchPage(go.dataset.spGo);
     });
-    document.getElementById("sp-send").addEventListener("click", sendSupportReport);
   }
 
   // ─────────────────────────────────────────────────────────────

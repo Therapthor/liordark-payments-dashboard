@@ -8,7 +8,7 @@ import { clientIp } from "../services/security.service";
 import { loginRateLimit } from "../utils/rate-limit.util";
 import * as repo from "../db/support-ai.repository";
 import {
-  LIMITS, GREETINGS, TOPICS, hashIp, aiAvailable, guardMessage, handleCustomerMessage, handoffChat, closeChat,
+  LIMITS, GREETINGS, WHOLESALE_GREETING, TOPICS, hashIp, aiAvailable, guardMessage, handleCustomerMessage, handoffChat, closeChat,
   customerView, saveChatImage, uploadPath, adminConfigView, saveSupportConfig, addSupportCredential,
   editSupportCredential, deleteSupportCredential, testSupportConnection, adminReply,
   adminClose, isBusy,
@@ -51,6 +51,7 @@ function claimIfLoggedIn(req: any, chat: repo.SupportChat): repo.SupportChat {
 /** Chat del que habla la petición: su token, y si tiene dueño, la sesión de ese dueño. */
 function chatOf(req: any, res: any): repo.SupportChat | null {
   let chat = repo.getChatByToken(String(req.params.token || ""));
+  if (chat?.wholesalerId) chat = null; // los chats de mayoristas solo se abren desde su portal
   if (!chat) { res.status(404).json({ message: "Ese chat ya no existe." }); return null; }
   chat = claimIfLoggedIn(req, chat);
   if (chat.customerId) {
@@ -63,7 +64,7 @@ function chatOf(req: any, res: any): repo.SupportChat | null {
 /** Chat sin sesión que el navegador dice tener (por su código): solo si de verdad es de ese tipo. */
 function ownAnonChat(token: string, allowClosed: boolean): repo.SupportChat | null {
   const ch = token ? repo.getChatByToken(token) : null;
-  return ch && !ch.customerId && (allowClosed || ch.status !== "closed") ? ch : null;
+  return ch && !ch.customerId && !ch.wholesalerId && (allowClosed || ch.status !== "closed") ? ch : null;
 }
 
 const who = (req: any, c: Customer | null) => ({ customerId: c?.id ?? null, ipHash: hashIp(clientIp(req)) });
@@ -116,9 +117,8 @@ supportAiPublicRoutes.get("/chats/:token", (req, res) => {
   res.json(customerView(chat, Math.max(0, Math.floor(Number(req.query.after) || 0))));
 });
 
-supportAiPublicRoutes.post("/chats/:token/upload", loginRateLimit("sai-up", 80, 3600e3), (req, res) => {
-  const chat = chatOf(req, res);
-  if (!chat) return;
+// Subida de una imagen al chat (tienda y mayoristas): `base` es la ruta pública de sus imágenes.
+function handleUpload(chat: repo.SupportChat, req: any, res: any, base: string): void {
   if (chat.status === "closed") { res.status(409).json({ message: "Este chat ya está cerrado." }); return; }
   upload.single("image")(req, res, (err: unknown) => {
     if (err) { res.status(413).json({ message: "La imagen pesa demasiado." }); return; }
@@ -129,25 +129,31 @@ supportAiPublicRoutes.post("/chats/:token/upload", loginRateLimit("sai-up", 80, 
     if (fresh.imageCount + pending >= LIMITS.maxImages) { res.status(400).json({ message: `Máximo ${LIMITS.maxImages} imágenes por chat.` }); return; }
     const r = saveChatImage(fresh, file.buffer);
     if ("error" in r) { res.status(400).json({ message: r.error }); return; }
-    res.status(201).json({ id: r.id, url: `/api/store/support-ai/chats/${chat.token}/image/${r.id}` });
+    res.status(201).json({ id: r.id, url: `${base}/chats/${chat.token}/image/${r.id}` });
   });
-});
-
-supportAiPublicRoutes.get("/chats/:token/image/:id", (req, res) => {
+}
+supportAiPublicRoutes.post("/chats/:token/upload", loginRateLimit("sai-up", 80, 3600e3), (req, res) => {
   const chat = chatOf(req, res);
   if (!chat) return;
+  handleUpload(chat, req, res, "/api/store/support-ai");
+});
+
+function serveChatImage(chat: repo.SupportChat, req: any, res: any): void {
   const id = String(req.params.id);
   const up = /^[a-f0-9]{24}$/.test(id) ? repo.getUpload(id) : null;
   if (!up || up.chatId !== chat.id || up.deleted) { res.status(404).end(); return; }
   res.setHeader("Cache-Control", "private, max-age=3600");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.sendFile(uploadPath(id, up.mediaType), (e: any) => { if (e && !res.headersSent) res.status(404).end(); });
+}
+supportAiPublicRoutes.get("/chats/:token/image/:id", (req, res) => {
+  const chat = chatOf(req, res);
+  if (!chat) return;
+  serveChatImage(chat, req, res);
 });
 
 // Mensaje del cliente → respuesta en streaming (una línea JSON por evento).
-supportAiPublicRoutes.post("/chats/:token/message", async (req, res) => {
-  const chat = chatOf(req, res);
-  if (!chat) return;
+async function streamMessage(chat: repo.SupportChat, req: any, res: any): Promise<void> {
   const text = typeof req.body?.text === "string" ? req.body.text : "";
   const rawImages: unknown[] = Array.isArray(req.body?.images) ? req.body.images.slice(0, LIMITS.maxImages + 1) : [];
   const images = [...new Set(rawImages.map(String))];
@@ -172,28 +178,86 @@ supportAiPublicRoutes.post("/chats/:token/message", async (req, res) => {
   }
   emit({ type: "done" });
   if (!res.writableEnded) res.end();
-});
-
-// «Hablar con una persona».
-supportAiPublicRoutes.post("/chats/:token/handoff", (req, res) => {
+}
+supportAiPublicRoutes.post("/chats/:token/message", async (req, res) => {
   const chat = chatOf(req, res);
   if (!chat) return;
+  await streamMessage(chat, req, res);
+});
+
+// «Hablar con una persona» y «terminar el chat» (tienda y mayoristas).
+function doHandoff(chat: repo.SupportChat, req: any, res: any): void {
   if (chat.status === "closed") { res.status(409).json({ message: "Este chat ya está cerrado." }); return; }
   if (isBusy(chat.id)) { res.status(429).json({ message: "Espera un momento…" }); return; }
   if (chat.status === "active") {
-    repo.addMessage({ chatId: chat.id, role: "action", text: "El cliente pidió hablar con una persona", meta: { tool: "handoff_button" } });
-    handoffChat(chat, "El cliente pidió hablar con una persona");
+    repo.addMessage({ chatId: chat.id, role: "action", text: chat.wholesalerId ? "El mayorista pidió hablar con una persona" : "El cliente pidió hablar con una persona", meta: { tool: "handoff_button" } });
+    handoffChat(chat, chat.wholesalerId ? "El mayorista pidió hablar con una persona" : "El cliente pidió hablar con una persona");
   }
   res.json(customerView(repo.getChat(chat.id)!, Math.max(0, Math.floor(Number(req.body?.after) || 0))));
+}
+function doClose(chat: repo.SupportChat, req: any, res: any): void {
+  if (isBusy(chat.id)) { res.status(429).json({ message: "Espera un momento…" }); return; }
+  closeChat(chat, { reason: chat.wholesalerId ? "El mayorista terminó el chat" : "El cliente terminó el chat", by: "customer", abuse: false, say: "Chat terminado. ¡Gracias por escribirnos! 🙌" });
+  res.json(customerView(repo.getChat(chat.id)!, Math.max(0, Math.floor(Number(req.body?.after) || 0))));
+}
+supportAiPublicRoutes.post("/chats/:token/handoff", (req, res) => { const chat = chatOf(req, res); if (chat) doHandoff(chat, req, res); });
+supportAiPublicRoutes.post("/chats/:token/close", (req, res) => { const chat = chatOf(req, res); if (chat) doClose(chat, req, res); });
+
+// ── Mayoristas (mayorista.liordark.com) ──
+// Se montan en wholesaler.routes.ts → /api/wholesaler/support-ai/… con la sesión de mayorista
+// (req.wholesalerId). Mismos endpoints que la tienda; cada chat es solo de su mayorista y la IA
+// no tiene herramientas de cuentas de clientes.
+
+export const supportAiWholesaleRoutes = Router();
+const WBASE = "/api/wholesaler/support-ai";
+const wIdOf = (req: any): number => Number((req as { wholesalerId?: number }).wholesalerId) || 0;
+
+function wChatOf(req: any, res: any): repo.SupportChat | null {
+  const chat = repo.getChatByToken(String(req.params.token || ""));
+  if (!chat || !chat.wholesalerId || chat.wholesalerId !== wIdOf(req)) { res.status(404).json({ message: "Ese chat ya no existe." }); return null; }
+  return chat;
+}
+
+supportAiWholesaleRoutes.get("/status", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const wid = wIdOf(req);
+  const open = repo.openChatForWholesaler(wid);
+  res.json({
+    loggedIn: true, humanOnly: !aiAvailable().ok, cooldownMs: repo.cooldownLeftMsWholesaler(wid, LIMITS.cooldownMs),
+    chat: open ? { token: open.token, ...customerView(open) } : null,
+  });
 });
 
-supportAiPublicRoutes.post("/chats/:token/close", (req, res) => {
-  const chat = chatOf(req, res);
-  if (!chat) return;
-  if (isBusy(chat.id)) { res.status(429).json({ message: "Espera un momento…" }); return; }
-  closeChat(chat, { reason: "El cliente terminó el chat", by: "customer", abuse: false, say: "Chat terminado. ¡Gracias por escribirnos! 🙌" });
-  res.json(customerView(repo.getChat(chat.id)!, Math.max(0, Math.floor(Number(req.body?.after) || 0))));
+supportAiWholesaleRoutes.post("/start", loginRateLimit("sai-wstart", 40, 3600e3), (req, res) => {
+  const wid = wIdOf(req);
+  const open = repo.openChatForWholesaler(wid);
+  if (open) { res.json({ token: open.token, ...customerView(open) }); return; }
+  const cd = repo.cooldownLeftMsWholesaler(wid, LIMITS.cooldownMs);
+  if (cd > 0) { res.status(429).json({ message: cooldownText(cd), cooldownMs: cd }); return; }
+  if (repo.countChatsSinceWholesaler(wid, 24) >= LIMITS.chatsPerDay * 2) {
+    res.status(429).json({ message: "Hoy ya abriste varios chats. Vuelve a intentar mañana. 🙏" });
+    return;
+  }
+  const chat = repo.createChat(null, hashIp(clientIp(req)), "general", wid);
+  repo.addMessage({ chatId: chat.id, role: "assistant", text: WHOLESALE_GREETING, meta: { greeting: true } });
+  res.status(201).json({ token: chat.token, ...customerView(chat) });
 });
+
+supportAiWholesaleRoutes.get("/chats/:token", (req, res) => {
+  const chat = wChatOf(req, res);
+  if (!chat) return;
+  repo.touchPoll(chat.id);
+  res.setHeader("Cache-Control", "no-store");
+  res.json(customerView(chat, Math.max(0, Math.floor(Number(req.query.after) || 0))));
+});
+supportAiWholesaleRoutes.post("/chats/:token/upload", loginRateLimit("sai-wup", 80, 3600e3), (req, res) => {
+  const chat = wChatOf(req, res);
+  if (chat) handleUpload(chat, req, res, WBASE);
+});
+supportAiWholesaleRoutes.get("/chats/:token/image/:id", (req, res) => { const chat = wChatOf(req, res); if (chat) serveChatImage(chat, req, res); });
+supportAiWholesaleRoutes.post("/chats/:token/message", async (req, res) => { const chat = wChatOf(req, res); if (chat) await streamMessage(chat, req, res); });
+supportAiWholesaleRoutes.post("/chats/:token/handoff", (req, res) => { const chat = wChatOf(req, res); if (chat) doHandoff(chat, req, res); });
+supportAiWholesaleRoutes.post("/chats/:token/close", (req, res) => { const chat = wChatOf(req, res); if (chat) doClose(chat, req, res); });
 
 // ── Panel ──
 

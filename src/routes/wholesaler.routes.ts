@@ -35,6 +35,7 @@ import { listPaymentMethods } from "../db/payment-method.repository";
 import { renewAccount, limaTodayISO, addDaysISO } from "../services/access.service";
 import { insertApprovedOrder } from "../db/orders.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
+import { supportAiWholesaleRoutes } from "./support-ai.routes";
 
 // CANVA, GEMINI AI PRO y YOUTUBE PREMIUM se activan a mano — no tienen
 // stock de perfiles, así que el catálogo mayorista las muestra siempre
@@ -98,6 +99,9 @@ const router = Router();
 function wid(req: any): number {
   return (req as RequestWithWholesaler).wholesalerId;
 }
+
+// Chat de soporte con IA (antes del control de membresía: quien no la pagó también puede pedir ayuda).
+router.use("/support-ai", supportAiWholesaleRoutes);
 
 // ── MEMBRESÍA ──
 // Sin membresía vigente el mayorista solo puede ver su estado y pagarla

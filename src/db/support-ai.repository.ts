@@ -75,9 +75,16 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ai_support_usage_created ON ai_support_usage(created_at);
 `);
 
+// Chats de mayoristas (mayorista.liordark.com): columna nueva en bases ya creadas.
+{
+  const cols = (db.prepare(`PRAGMA table_info(ai_support_chats)`).all() as { name: string }[]).map(c => c.name);
+  if (!cols.includes("wholesaler_id")) db.exec(`ALTER TABLE ai_support_chats ADD COLUMN wholesaler_id INTEGER`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_ai_support_chats_wholesaler ON ai_support_chats(wholesaler_id, created_at)`);
+}
+
 export type SupportChatStatus = "active" | "waiting" | "human" | "closed";
 export type SupportChat = {
-  id: number; token: string; customerId: number | null; ipHash: string; status: SupportChatStatus; topic: string;
+  id: number; token: string; customerId: number | null; wholesalerId: number | null; ipHash: string; status: SupportChatStatus; topic: string;
   closeReason: string; closedBy: string; abuse: boolean; handoffReason: string; msgCount: number; imageCount: number;
   strikes: number; flood: number; recoverySent: number; lastMsgMs: number; lastPollMs: number; adminUnread: number;
   costUsd: number; createdAt: string; updatedAt: string; closedAt: string | null;
@@ -89,7 +96,7 @@ export type SupportMessage = {
 
 function toChat(r: any): SupportChat {
   return {
-    id: r.id, token: r.token, customerId: r.customer_id ?? null, ipHash: r.ip_hash, status: r.status, topic: r.topic,
+    id: r.id, token: r.token, customerId: r.customer_id ?? null, wholesalerId: r.wholesaler_id ?? null, ipHash: r.ip_hash, status: r.status, topic: r.topic,
     closeReason: r.close_reason, closedBy: r.closed_by, abuse: !!r.abuse, handoffReason: r.handoff_reason,
     msgCount: r.msg_count, imageCount: r.image_count, strikes: r.strikes, flood: r.flood, recoverySent: r.recovery_sent,
     lastMsgMs: r.last_msg_ms, lastPollMs: r.last_poll_ms, adminUnread: r.admin_unread, costUsd: r.cost_usd,
@@ -103,10 +110,10 @@ function toMessage(r: any): SupportMessage {
   return { id: r.id, chatId: r.chat_id, role: r.role, text: r.text, images, meta, createdAt: r.created_at };
 }
 
-export function createChat(customerId: number | null, ipHash: string, topic: string): SupportChat {
+export function createChat(customerId: number | null, ipHash: string, topic: string, wholesalerId: number | null = null): SupportChat {
   const token = crypto.randomBytes(16).toString("hex");
-  const info = db.prepare(`INSERT INTO ai_support_chats (token, customer_id, ip_hash, topic) VALUES (?, ?, ?, ?)`)
-    .run(token, customerId, ipHash, topic.slice(0, 20));
+  const info = db.prepare(`INSERT INTO ai_support_chats (token, customer_id, wholesaler_id, ip_hash, topic) VALUES (?, ?, ?, ?, ?)`)
+    .run(token, customerId, wholesalerId, ipHash, topic.slice(0, 20));
   return getChat(Number(info.lastInsertRowid))!;
 }
 export function getChat(id: number): SupportChat | null {
@@ -177,13 +184,13 @@ export function countChatsSince(who: { customerId: number | null; ipHash: string
   if (who.customerId) {
     return (db.prepare(`SELECT COUNT(*) AS n FROM ai_support_chats WHERE customer_id = ? AND created_at >= datetime('now', ?)`).get(who.customerId, since) as any).n;
   }
-  return (db.prepare(`SELECT COUNT(*) AS n FROM ai_support_chats WHERE customer_id IS NULL AND ip_hash = ? AND created_at >= datetime('now', ?)`).get(who.ipHash, since) as any).n;
+  return (db.prepare(`SELECT COUNT(*) AS n FROM ai_support_chats WHERE customer_id IS NULL AND wholesaler_id IS NULL AND ip_hash = ? AND created_at >= datetime('now', ?)`).get(who.ipHash, since) as any).n;
 }
 /** Minutos que faltan de la pausa (último chat cerrado por abuso de esa persona o de esa conexión). */
 export function cooldownLeftMs(who: { customerId: number | null; ipHash: string }, cooldownMs: number): number {
   const r = db.prepare(`
     SELECT CAST(strftime('%s', closed_at) AS INTEGER) * 1000 AS t FROM ai_support_chats
-    WHERE abuse = 1 AND closed_at IS NOT NULL AND ((? IS NOT NULL AND customer_id = ?) OR ip_hash = ?)
+    WHERE abuse = 1 AND closed_at IS NOT NULL AND wholesaler_id IS NULL AND ((? IS NOT NULL AND customer_id = ?) OR ip_hash = ?)
     ORDER BY closed_at DESC LIMIT 1
   `).get(who.customerId, who.customerId, who.ipHash) as { t: number } | undefined;
   return r ? Math.max(0, r.t + cooldownMs - Date.now()) : 0;
@@ -191,8 +198,22 @@ export function cooldownLeftMs(who: { customerId: number | null; ipHash: string 
 export function openChatFor(who: { customerId: number | null; ipHash: string }): SupportChat | null {
   const r = who.customerId
     ? db.prepare(`SELECT * FROM ai_support_chats WHERE customer_id = ? AND status != 'closed' ORDER BY id DESC LIMIT 1`).get(who.customerId)
-    : db.prepare(`SELECT * FROM ai_support_chats WHERE customer_id IS NULL AND ip_hash = ? AND status != 'closed' ORDER BY id DESC LIMIT 1`).get(who.ipHash);
+    : db.prepare(`SELECT * FROM ai_support_chats WHERE customer_id IS NULL AND wholesaler_id IS NULL AND ip_hash = ? AND status != 'closed' ORDER BY id DESC LIMIT 1`).get(who.ipHash);
   return r ? toChat(r) : null;
+}
+
+// Mayoristas: sus chats son solo suyos (sin mezclar con los de la tienda).
+export function openChatForWholesaler(wholesalerId: number): SupportChat | null {
+  const r = db.prepare(`SELECT * FROM ai_support_chats WHERE wholesaler_id = ? AND status != 'closed' ORDER BY id DESC LIMIT 1`).get(wholesalerId);
+  return r ? toChat(r) : null;
+}
+export function countChatsSinceWholesaler(wholesalerId: number, hours: number): number {
+  return (db.prepare(`SELECT COUNT(*) AS n FROM ai_support_chats WHERE wholesaler_id = ? AND created_at >= datetime('now', ?)`).get(wholesalerId, `-${hours} hours`) as any).n;
+}
+export function cooldownLeftMsWholesaler(wholesalerId: number, cooldownMs: number): number {
+  const r = db.prepare(`SELECT CAST(strftime('%s', closed_at) AS INTEGER) * 1000 AS t FROM ai_support_chats
+    WHERE abuse = 1 AND closed_at IS NOT NULL AND wholesaler_id = ? ORDER BY closed_at DESC LIMIT 1`).get(wholesalerId) as { t: number } | undefined;
+  return r ? Math.max(0, r.t + cooldownMs - Date.now()) : 0;
 }
 
 // Gasto

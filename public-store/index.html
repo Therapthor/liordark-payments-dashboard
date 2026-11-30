@@ -247,7 +247,7 @@
       <div class="band-hero" data-hero="support">
         <p class="band-kicker">Tu cuenta</p>
         <h1 class="band-title">Soporte</h1>
-        <p class="band-sub">Reporta un problema con tu cuenta y sigue su estado aquí.</p>
+        <p class="band-sub">Escríbenos por el chat y sigue aquí el estado de tus reportes.</p>
       </div>
       <div class="band-hero band-hero-cat" data-hero="codes">
         <div>
@@ -345,32 +345,20 @@
         </div>
       </section>
 
-      <!-- SOPORTE — reportar una cuenta (solo opciones, sin chat) y ver el
-           estado de cada reporte. Ver initSupportPage en app.js. -->
+      <!-- SOPORTE — un solo canal: el chat (primero la IA, luego una persona).
+           Abajo, «Mis reportes» (solo lectura) con el estado de lo anterior. Ver initSupportPage en app.js. -->
       <section id="page-support" class="page" hidden>
-        <div class="sp-card">
-          <div class="sp-step-head"><span class="sp-step-num">1</span><h2>¿Qué cuenta tiene el problema?</h2></div>
-          <div id="sp-accounts" class="sp-accounts"></div>
-          <div id="sp-reason-wrap" hidden>
-            <div class="sp-step-head"><span class="sp-step-num">2</span><h2>¿Qué le pasa?</h2></div>
-            <div id="sp-reasons" class="sp-reasons"></div>
-            <p class="sp-tip" id="sp-reason-tip"></p>
-            <button class="btn-primary sp-send" id="sp-send" type="button" disabled>Enviar reporte</button>
+        <div class="sp-card sp-chat-card">
+          <div class="sp-chat-txt">
+            <h2>¿Necesitas ayuda?</h2>
+            <p>Escríbenos por el chat, como en WhatsApp: puedes mandar texto y capturas. Te atiende primero nuestro asistente y, si hace falta, una persona del equipo.</p>
           </div>
-          <div id="sp-msg"></div>
+          <button class="btn-primary sp-chat-btn" id="sp-chat-open" type="button" data-support="general">💬 Escríbenos por el chat</button>
         </div>
 
         <div class="sp-card">
           <h2 class="sp-title">Mis reportes</h2>
           <div id="sp-tickets" class="sp-tickets"></div>
-        </div>
-
-        <div class="sp-card sp-web">
-          <div>
-            <b>¿Problema con la página web?</b>
-            <span>Pagos, ingresar a tu cuenta o algo que no carga: te atiende nuestro asistente y, si hace falta, una persona.</span>
-          </div>
-          <button class="btn-secondary sp-wa" id="sp-wa" type="button" data-support="general">💬 Abrir el chat de Soporte</button>
         </div>
       </section>
 

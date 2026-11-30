@@ -273,6 +273,9 @@
     ["view-auth", "view-membership", "view-app"].forEach(v => {
       document.getElementById(v).hidden = v !== id;
     });
+    // «💬 Mensaje a Manguito» (chat con IA): solo con sesión.
+    const sup = window.LiordarkSupport;
+    if (sup) { if (id === "view-auth") sup.hideLauncher(); else sup.showLauncher(); }
     window.scrollTo(0, 0);
   }
 
