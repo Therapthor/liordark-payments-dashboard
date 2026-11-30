@@ -83,17 +83,12 @@
     catch (err) { msg("⚠️ " + err.message, "mgp-msg3"); }
   }
 
-  // ── Venta (plan mensual y créditos) ──
+  // ── Venta (solo paquetes de créditos) ──
   const PACK_ROWS = 4;
   function renderStore(v) {
     const st = v.store;
     if (!st || !$("mgs-form")) return;
     $("mgs-enabled").checked = !!st.enabled;
-    $("mgs-m-enabled").checked = !!st.monthly.enabled;
-    $("mgs-m-price").value = st.monthly.priceSoles;
-    $("mgs-m-usd").value = st.monthly.usd;
-    $("mgs-m-week").value = st.monthly.weekPct;
-    $("mgs-m-window").value = st.monthly.windowPct;
     $("mgs-rate").value = st.rate;
     let rows = "";
     for (let i = 0; i < PACK_ROWS; i++) {
@@ -103,16 +98,16 @@
     }
     $("mgs-packs").innerHTML = rows;
     calcStore();
-    const o = v.outstanding || { credits: 0, plans: 0, activePlans: 0 };
+    const o = v.outstanding || { credits: 0 };
     const rate = Number(st.rate) || 3.75;
     const mo = v.month || { soles: 0, sales: 0, costUsd: 0 };
-    const owed = o.credits + o.plans;
+    const owed = o.credits;
     const soles = n => "S/ " + (Number(n) || 0).toFixed(2);
     const subs = v.subscribers || [];
     const subsHtml = subs.length
       ? `<table class="mgp-table"><thead><tr><th>Cliente</th><th>Tiene</th><th>Pagó</th><th>Gastó (costo)</th><th>Ganancia</th><th>Este mes</th><th>Último uso</th></tr></thead><tbody>` +
         subs.map(r => {
-          const has = [r.planActive ? "Plan hasta " + new Date(r.planEnd).toLocaleDateString("es-PE", { day: "numeric", month: "short" }) : "", r.credits > 0 ? "Créditos " + usd(r.credits) : ""].filter(Boolean).join(" + ") || "Sin saldo";
+          const has = r.credits > 0 ? "Créditos " + usd(r.credits) : "Sin saldo";
           const cost = r.spentUsd * rate;
           const gain = r.paidSoles - cost;
           return `<tr><td>${esc(r.phone)}${r.wholesaler ? " 🏪" : ""}</td><td>${esc(has)}</td><td>${soles(r.paidSoles)}${r.giftsUsd ? ` <small>+ 🎁 ${usd(r.giftsUsd)}</small>` : ""}</td>` +
@@ -126,13 +121,12 @@
       `<div class="mgp-stats"><div><b>${soles(mo.soles)}</b><span>Vendido este mes · ${mo.sales} venta(s)</span></div>` +
       `<div><b>${usd(mo.costUsd)}</b><span>Gastaron este mes (≈ ${soles(mo.costUsd * rate)})</span></div>` +
       `<div><b class="${mo.soles - mo.costUsd * rate >= 0 ? "mgp-good" : "mgp-bad"}">${soles(mo.soles - mo.costUsd * rate)}</b><span>Ganancia del mes</span></div></div>` +
-      `<div class="mgp-stats"><div><b>${usd(owed)}</b><span>Saldo vendido aún sin usar (créditos ${usd(o.credits)} + planes ${usd(o.plans)})</span></div>` +
-      `<div><b>${o.activePlans}</b><span>Planes mensuales activos</span></div></div>` +
+      `<div class="mgp-stats"><div><b>${usd(owed)}</b><span>Saldo de créditos vendido aún sin usar</span></div></div>` +
       `<p class="mgp-label">Suscriptores</p>` + subsHtml +
       `<p class="mgp-label">Últimas ventas</p>` +
       (sales.length
         ? `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
-          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual" : p.kind === "gift" ? "🎁 Regalo" : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${usd(p.usd)}</td></tr>`).join("") +
+          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual (antes)" : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : "🎁 Regalo") : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${usd(p.usd)}</td></tr>`).join("") +
           `</tbody></table>`
         : `<p class="text-muted">Todavía no hay ventas.</p>`);
   }
@@ -151,10 +145,6 @@
     el.className = "mgp-calc " + (m.diff >= 0 ? "good" : "bad");
   }
   function calcStore() {
-    const usdM = Number($("mgs-m-usd").value) || 0;
-    const week = usdM * (Number($("mgs-m-week").value) || 0) / 100;
-    const win = usdM * (Number($("mgs-m-window").value) || 0) / 100;
-    calcLine($("mgs-m-calc"), Number($("mgs-m-price").value), usdM, ` · por semana hasta ${usd(week)} · cada 3 h hasta ${usd(win)}`);
     for (let i = 0; i < PACK_ROWS; i++) {
       const pr = document.querySelector(`[data-pack="${i}"][data-f="priceSoles"]`), us = document.querySelector(`[data-pack="${i}"][data-f="usd"]`);
       if (pr && us) calcLine($("mgs-pc-" + i), Number(pr.value), Number(us.value));
@@ -196,7 +186,6 @@
         try {
           render(await call("POST", "/store", {
             enabled: $("mgs-enabled").checked, rate: $("mgs-rate").value, packs,
-            monthly: { enabled: $("mgs-m-enabled").checked, priceSoles: $("mgs-m-price").value, usd: $("mgs-m-usd").value, weekPct: $("mgs-m-week").value, windowPct: $("mgs-m-window").value },
           }));
           msg("✅ Guardado.", "mgs-msg");
         } catch (err) { msg("⚠️ " + err.message, "mgs-msg"); }
@@ -205,7 +194,7 @@
         e.preventDefault();
         msg("Regalando…", "mgs-msg2");
         try {
-          render(await call("POST", "/gift", { phone: $("mgs-g-phone").value, kind: $("mgs-g-kind").value, usd: $("mgs-g-usd").value }));
+          render(await call("POST", "/gift", { phone: $("mgs-g-phone").value, usd: $("mgs-g-usd").value }));
           $("mgs-g-phone").value = ""; $("mgs-g-usd").value = "";
           msg("✅ Listo, ya lo tiene en su Manguito Pro.", "mgs-msg2");
         } catch (err) { msg("⚠️ " + err.message, "mgs-msg2"); }

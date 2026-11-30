@@ -102,10 +102,11 @@ if (!(db.prepare(`PRAGMA table_info(ai_conversations)`).all() as { name: string 
   db.exec(`ALTER TABLE ai_conversations ADD COLUMN summary_upto INTEGER NOT NULL DEFAULT 0`);
 }
 
-// Venta de Manguito Pro: saldo de cada cliente (plan mensual y/o créditos),
-// compras por Yape y links para compartir chats.
-//  · ai_wallets: créditos (US$) y plan mensual vigente (inicio/fin en ms,
-//    US$ por ciclo de 30 días) y el inicio de la ventana de 3 horas.
+// Venta de Manguito Pro: saldo de cada cliente (solo créditos), compras por
+// Yape y links para compartir chats.
+//  · ai_wallets: créditos (US$). Las columnas plan_* y window_start son del
+//    plan mensual que se retiró (nov-2026): los planes vigentes pasaron a
+//    créditos (ver manguito-creditos.service.ts) y ya nada las llena.
 //  · ai_purchases: cada compra (pedido web del bot); al pagarse se acredita.
 //  · ai_shares: copia fija de los mensajes elegidos + contraseña opcional.
 //  · ai_usage.source: de dónde salió cada gasto (plan | credits | free).
@@ -147,7 +148,7 @@ db.exec(`
 // Avisos de campanita ya mandados (para no repetirlos).
 {
   const cols = (db.prepare(`PRAGMA table_info(ai_wallets)`).all() as { name: string }[]).map(c => c.name);
-  for (const c of ["notice_expiring", "notice_expired", "notice_low", "notice_out"]) {
+  for (const c of ["notice_expiring", "notice_expired", "notice_low", "notice_out", "plan_converted_at"]) {
     if (!cols.includes(c)) db.exec(`ALTER TABLE ai_wallets ADD COLUMN ${c} INTEGER NOT NULL DEFAULT 0`);
   }
 }
@@ -464,34 +465,42 @@ function ensureWallet(customerId: number): void {
   db.prepare(`INSERT OR IGNORE INTO ai_wallets (customer_id) VALUES (?)`).run(customerId);
 }
 
-export function setWindowStart(customerId: number, ms: number): void {
+/** Suma créditos (US$). Ya no hay plan mensual: una compra «plan» que quedó
+ *  pendiente de antes del cambio también se acredita como créditos. */
+function grant(customerId: number, usd: number): void {
   ensureWallet(customerId);
-  db.prepare(`UPDATE ai_wallets SET window_start = ? WHERE customer_id = ?`).run(ms, customerId);
+  db.prepare(`UPDATE ai_wallets SET credits_usd = credits_usd + ?, notice_low = 0, notice_out = 0 WHERE customer_id = ?`).run(usd, customerId);
 }
 
-const PLAN_DAYS_MS = 30 * 24 * 3600e3;
-
-/** Suma créditos o 30 días de plan (si el plan sigue vigente, se alarga). */
-function grant(customerId: number, kind: string, usd: number): void {
+/** Migración mensual → créditos de UNA cartera. Idempotente: la fila de
+ *  `ai_purchases` (nombre único) impide acreditar dos veces. Devuelve false
+ *  si ya estaba convertida. */
+export const convertPlanWallet = db.transaction((customerId: number, usd: number, planStart: number): boolean => {
   ensureWallet(customerId);
-  if (kind === "plan") {
-    const w = wallet(customerId);
-    const now = Date.now();
-    if (w.planEnd > now) {
-      db.prepare(`UPDATE ai_wallets SET plan_end = plan_end + ?, plan_usd = ? WHERE customer_id = ?`).run(PLAN_DAYS_MS, usd, customerId);
-    } else {
-      db.prepare(`UPDATE ai_wallets SET plan_start = ?, plan_end = ?, plan_usd = ?, window_start = 0 WHERE customer_id = ?`).run(now, now + PLAN_DAYS_MS, usd, customerId);
-    }
-  } else {
-    db.prepare(`UPDATE ai_wallets SET credits_usd = credits_usd + ?, notice_low = 0, notice_out = 0 WHERE customer_id = ?`).run(usd, customerId);
-  }
+  const orderName = `conversion-mensual-${customerId}-${planStart}`;
+  const r = db.prepare(`
+    INSERT OR IGNORE INTO ai_purchases (customer_id, order_name, kind, amount_soles, usd, status, paid_at) VALUES (?, ?, 'gift', '0', ?, 'paid', datetime('now'))
+  `).run(customerId, orderName, usd);
+  const added = r.changes > 0 ? usd : 0;
+  db.prepare(`
+    UPDATE ai_wallets SET credits_usd = credits_usd + ?, plan_end = 0, window_start = 0, plan_converted_at = ?,
+      notice_low = 0, notice_out = 0 WHERE customer_id = ?
+  `).run(added, Date.now(), customerId);
+  return r.changes > 0;
+});
+
+/** Carteras con un plan mensual todavía vigente. */
+export function activePlanWallets(now = Date.now()): number[] {
+  return (db.prepare(`SELECT customer_id AS id FROM ai_wallets WHERE plan_end > ?`).all(now) as { id: number }[]).map(r => r.id);
 }
 
-/** Quita los límites: termina el plan y lo que quedaba pasa a créditos. */
-export function planToCredits(customerId: number, usd: number): void {
-  ensureWallet(customerId);
-  db.prepare(`UPDATE ai_wallets SET credits_usd = credits_usd + ?, plan_end = ?, notice_low = 0, notice_out = 0 WHERE customer_id = ?`)
-    .run(Math.max(0, Math.round(usd * 10000) / 10000), Date.now(), customerId);
+/** Lo que pagó (S/) en su última compra de plan mensual (0 si fue regalo). */
+export function lastPlanPaidSoles(customerId: number): number {
+  const r = db.prepare(`
+    SELECT CAST(amount_soles AS REAL) AS s FROM ai_purchases
+    WHERE customer_id = ? AND kind = 'plan' AND status = 'paid' ORDER BY id DESC LIMIT 1
+  `).get(customerId) as { s: number } | undefined;
+  return r && r.s > 0 ? r.s : 0;
 }
 
 /** Gasto pagado con el plan desde `sinceMs`. */
@@ -520,7 +529,7 @@ export type AiPurchase = {
 };
 const PURCHASE_COLS = `id, customer_id AS customerId, order_name AS orderName, kind, amount_soles AS amountSoles, usd, status, created_at AS createdAt, paid_at AS paidAt`;
 
-export function createAiPurchase(p: { customerId: number; orderName: string; kind: "plan" | "credits"; amountSoles: string; usd: number }): void {
+export function createAiPurchase(p: { customerId: number; orderName: string; kind: "credits"; amountSoles: string; usd: number }): void {
   db.prepare(`
     INSERT OR IGNORE INTO ai_purchases (customer_id, order_name, kind, amount_soles, usd) VALUES (?, ?, ?, ?, ?)
   `).run(p.customerId, p.orderName, p.kind, p.amountSoles, p.usd);
@@ -537,17 +546,17 @@ export const markAiPurchasePaid = db.transaction((orderName: string, amountSoles
   if (p.status === "paid") return { ok: true, alreadyPaid: true, purchase: p };
   db.prepare(`UPDATE ai_purchases SET status = 'paid', paid_at = datetime('now'), amount_soles = COALESCE(?, amount_soles) WHERE id = ?`)
     .run(amountSoles ?? null, p.id);
-  grant(p.customerId, p.kind, p.usd);
+  grant(p.customerId, p.usd);
   return { ok: true, purchase: { ...p, status: "paid" } };
 });
 
-/** Regalo desde el panel (créditos o 30 días de plan), queda en la lista de compras. */
-export const giftAi = db.transaction((customerId: number, kind: "plan" | "credits", usd: number): void => {
-  const orderName = `regalo-${kind}-${customerId}-${Date.now()}`;
+/** Regalo de créditos desde el panel; queda en la lista de compras. */
+export const giftAi = db.transaction((customerId: number, usd: number): void => {
+  const orderName = `regalo-credits-${customerId}-${Date.now()}`;
   db.prepare(`
     INSERT INTO ai_purchases (customer_id, order_name, kind, amount_soles, usd, status, paid_at) VALUES (?, ?, 'gift', '0', ?, 'paid', datetime('now'))
   `).run(customerId, orderName, usd);
-  grant(customerId, kind, usd);
+  grant(customerId, usd);
 });
 
 export function countConversations(customerId: number): number {
@@ -566,17 +575,10 @@ export function recentAiPurchases(limit = 30): (AiPurchase & { phone: string })[
   `).all(limit) as (AiPurchase & { phone: string })[];
 }
 
-/** Lo vendido que aún no se usa: créditos de todos + lo que queda del ciclo de cada plan vigente. */
-export function outstandingBalance(): { credits: number; plans: number; activePlans: number } {
+/** Lo vendido que aún no se usa: los créditos de todos. */
+export function outstandingBalance(): { credits: number } {
   const credits = (db.prepare(`SELECT COALESCE(SUM(credits_usd), 0) AS t FROM ai_wallets`).get() as { t: number }).t;
-  const now = Date.now();
-  const plans = db.prepare(`SELECT customer_id AS customerId, plan_start AS planStart, plan_usd AS planUsd FROM ai_wallets WHERE plan_end > ?`).all(now) as { customerId: number; planStart: number; planUsd: number }[];
-  let left = 0;
-  for (const p of plans) {
-    const cycleStart = p.planStart + Math.floor((now - p.planStart) / PLAN_DAYS_MS) * PLAN_DAYS_MS;
-    left += Math.max(0, p.planUsd - planSpentSince(p.customerId, cycleStart));
-  }
-  return { credits, plans: left, activePlans: plans.length };
+  return { credits };
 }
 
 /** Pagos pendientes viejos (nunca se pagaron) se limpian. */

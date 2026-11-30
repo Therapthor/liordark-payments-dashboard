@@ -30,7 +30,7 @@ import {
 } from "../db/wholesaler-notifications.repository";
 import { getCatalogProductByPlatform, listCatalogProducts, type CatalogProduct } from "../db/catalog.repository";
 import { publicStoreInfo } from "../services/manguito.service";
-import { keyOffer, buyKey, renewKey, changeKey, setKeyActive, renameKey, wholesalerKeys, unlimitKey, parseChoice } from "../services/manguito-keys.service";
+import { keyOffer, buyKey, renewKey, changeKey, setKeyActive, renameKey, wholesalerKeys, parseChoice } from "../services/manguito-keys.service";
 import { listPaymentMethods } from "../db/payment-method.repository";
 import { renewAccount, limaTodayISO, addDaysISO } from "../services/access.service";
 import { insertApprovedOrder } from "../db/orders.repository";
@@ -210,7 +210,7 @@ router.post("/topup", async (req, res) => {
 
 // ── MANGUITO PRO (chat con IA) — el mayorista compra KEYS con su saldo y
 // se las da a sus clientes: entran en liordark.com/manguito/ con la key.
-// Cada key = 30 días del plan mensual (precio mayorista). Puede renovarla,
+// Cada key es un paquete de créditos (precio mayorista). Puede recargarla,
 // cambiarla (la anterior deja de servir; el historial sigue) o darla de baja.
 router.get("/manguito", (req, res) => {
   const wholesaler = findWholesalerById(wid(req));
@@ -220,8 +220,7 @@ router.get("/manguito", (req, res) => {
   res.json({
     manguito: offer.available ? {
       name: info.name, imageUrl: info.imageUrl, discount: info.discount,
-      keyPrice: offer.fromSoles, monthly: offer.monthly, packs: offer.packs,
-      windowHours: info.windowHours,
+      keyPrice: offer.fromSoles, packs: offer.packs,
       url: "https://liordark.com/manguito/",
     } : null,
     keys: wholesalerKeys(wid(req)),
@@ -236,13 +235,6 @@ router.post("/manguito/keys", (req, res) => {
 
 router.post("/manguito/keys/:id/renew", (req, res) => {
   const r = renewKey(wid(req), Number(req.params.id), req.body);
-  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
-  res.json(r);
-});
-
-// Quitar límites: el plan mensual pasa a créditos (con lo que le quedaba).
-router.post("/manguito/keys/:id/unlimit", (req, res) => {
-  const r = unlimitKey(wid(req), Number(req.params.id));
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.json(r);
 });

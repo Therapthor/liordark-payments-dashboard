@@ -202,7 +202,7 @@
     const li = document.createElement("li");
     li.className = "catalog-item catalog-item-manguito" + (st.enabled ? "" : " catalog-item-off");
     li.dataset.mg = "1";
-    const prices = [st.monthly && st.monthly.enabled ? st.monthly.priceSoles : null, ...(st.packs || []).map(p => p.priceSoles)].filter(x => x > 0);
+    const prices = (st.packs || []).map(p => p.priceSoles).filter(x => x > 0);
     const from = prices.length ? Math.min(...prices) : null;
     const thumb = st.imageUrl
       ? `<img class="catalog-thumb" src="${escapeHtml(st.imageUrl)}" alt="" />`
@@ -215,7 +215,7 @@
           <span class="catalog-tag catalog-tag-ai">Servicio · IA</span>
           ${st.enabled ? "" : '<span class="catalog-tag catalog-tag-off">Apagado</span>'}
         </div>
-        <div class="catalog-desc">Se muestra en la tienda y en mayoristas (S/ 5 menos). Precios y planes: en <b>Manguito Pro</b>.</div>
+        <div class="catalog-desc">Se muestra en la tienda y en mayoristas (S/ 5 menos). Precios (paquetes de créditos): en <b>Manguito Pro</b>.</div>
       </div>
       <div class="catalog-price">
         ${from ? "Desde S/ " + escapeHtml(String(from)) : ""}

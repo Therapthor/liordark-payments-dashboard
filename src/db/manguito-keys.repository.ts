@@ -23,7 +23,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_keys_wholesaler ON ai_keys(wholesaler_id);
 `);
-// Qué le vendió el mayorista: plan mensual (con límites) o solo créditos.
+// Qué le vendió el mayorista: hoy solo créditos (el plan mensual se retiró y pasó a créditos).
 {
   const cols = (db.prepare(`PRAGMA table_info(ai_keys)`).all() as { name: string }[]).map(c => c.name);
   if (!cols.includes("mode")) db.exec(`ALTER TABLE ai_keys ADD COLUMN mode TEXT NOT NULL DEFAULT 'plan'`); // plan | credits
@@ -69,7 +69,7 @@ export function listKeys(wholesalerId: number): AiKey[] {
 export function createKey(wholesalerId: number, label: string): AiKey {
   for (let i = 0; i < 5; i++) {
     try {
-      const r = db.prepare(`INSERT INTO ai_keys (wholesaler_id, key, label) VALUES (?, ?, ?)`).run(wholesalerId, randomKey(), label);
+      const r = db.prepare(`INSERT INTO ai_keys (wholesaler_id, key, label, mode) VALUES (?, ?, ?, 'credits')`).run(wholesalerId, randomKey(), label);
       return getKey(Number(r.lastInsertRowid))!;
     } catch (err: any) {
       if (!/UNIQUE/i.test(String(err?.message))) throw err;

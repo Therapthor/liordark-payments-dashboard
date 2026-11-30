@@ -2,7 +2,7 @@
 // Habla con /api/store/ai (ver src/routes/manguito.routes.ts). El modelo lo
 // elige el servidor; aquí se escribe, se suben imágenes (achicadas para
 // gastar menos), se muestra la respuesta a medida que llega, el saldo
-// (plan mensual / créditos), los planes para comprar y los links para
+// (solo créditos), los paquetes para comprar y los links para
 // compartir. Todo texto pasa por MangoMD (escapado) antes de mostrarse.
 (function () {
   "use strict";
@@ -28,7 +28,7 @@
     pending: [],      // { key, url (vista previa), id (subida), loading }
     authed: false,
     allowed: false,
-    store: null,      // planes a la venta
+    store: null,      // paquetes de créditos a la venta
     meter: null,      // saldo del cliente
     view: "chat",
     keyUser: null,    // cliente de un mayorista (entró con key): no compra aquí
@@ -229,9 +229,9 @@
     else answer.innerHTML = md(m.text) || "";
     if (m.status === "stopped") answer.insertAdjacentHTML("beforeend", '<div class="mg-note">Respuesta detenida.</div>');
     if (m.status === "error") {
-      const buy = m.code && /^(no_balance|no_access|plan_limit)$/.test(m.code) && state.store && state.store.enabled;
+      const buy = m.code && /^(no_balance|no_access)$/.test(m.code) && state.store && state.store.enabled;
       answer.insertAdjacentHTML("beforeend", `<div class="mg-note">${esc(m.error || "No se pudo responder. Intenta de nuevo.")}` +
-        (buy ? ` <button type="button" data-open-plans>${m.code === "no_access" ? "Ver planes" : "Recargar"}</button>` : "") + "</div>");
+        (buy ? ` <button type="button" data-open-plans>${m.code === "no_access" ? "Ver paquetes" : "Recargar"}</button>` : "") + "</div>");
     }
     const meta = el.querySelector(".mg-meta");
     meta.innerHTML = !m.typing && m.text
@@ -776,34 +776,24 @@
     state.meter = m;
     const el = $("mg-meter");
     let html = "", name = "";
-    if (m && m.plan) {
-      const p = m.plan;
-      name = state.keyUser ? "Acceso hasta el " + dayLabel(p.endsAt).replace(/\.$/, "") : "Plan mensual";
-      html += `<div class="mg-meter-head"><b>${state.keyUser ? "Tu acceso" : "Plan mensual"}</b><span>vence ${dayLabel(p.endsAt)}</span></div>` +
-        `<div class="mg-bars">` +
-        barRow((state.store && state.store.windowHours || 3) + " horas", p.window.used, p.window.limit, p.window.resetsAt ? "Se renueva a las " + hhmm(p.window.resetsAt) : "Empieza con tu próximo mensaje") +
-        barRow("Semana", p.week.used, p.week.limit, "Se renueva el " + dayTime(p.week.resetsAt)) +
-        barRow("Mes", p.cycle.used, p.cycle.limit, "Se renueva el " + dayTime(p.cycle.resetsAt)) +
-        `</div>`;
-    }
     if (m && m.credits) {
       const c = m.credits;
-      name = name ? name + " + créditos" : "Créditos";
+      name = "Créditos";
       const speed = c.balance <= 0.003 ? `<div class="mg-meter-note warn">Sin créditos</div>`
         : c.hoursLeft !== null && c.hoursLeft < 72
         ? `<div class="mg-meter-note warn">⚡ A tu ritmo de hoy: ~${c.hoursLeft < 1 ? "menos de 1 h" : Math.round(c.hoursLeft) + " h"}</div>`
         : `<div class="mg-meter-note">≈ ${c.estMessages} mensajes</div>`;
-      html += (html ? `<div class="mg-gap"></div>` : "") +
+      html +=
         `<div class="mg-meter-head"><b>Créditos</b><span>sin límite de tiempo</span></div><div class="mg-meter-big">${usd(c.balance)}</div>` + speed;
     }
-    if (m && !m.plan && !m.credits && m.free) {
+    if (m && !m.credits && m.free) {
       name = "Acceso de prueba";
       html += `<div class="mg-meter-head"><b>Acceso de prueba</b><span></span></div><div class="mg-bars">${barRow("Mes", m.free.monthPct, 100)}</div>`;
     }
     el.innerHTML = html;
     applyWidths(el);
     el.hidden = !html;
-    $("mg-plan-name").textContent = name || "Sin plan";
+    $("mg-plan-name").textContent = name || "Sin créditos";
     renderBanner();
     updateSend();
   }
@@ -821,17 +811,8 @@
     let text = "", cls = "", btn = "";
     if (!m.canChat && m.block) {
       text = m.block.message; cls = "block";
-      if (canBuy && m.block.code !== "free_limit") btn = m.block.code === "no_access" ? "Ver planes" : "Recargar";
+      if (canBuy && m.block.code !== "free_limit") btn = m.block.code === "no_access" ? "Ver paquetes" : "Recargar";
       refreshTimer = setTimeout(refreshMeter, 60e3); // se revisa solo cada minuto
-    } else if (m.plan && m.plan.endsAt - Date.now() < 3 * 864e5) {
-      text = state.keyUser
-        ? `⏰ Tu acceso vence el ${dayTime(m.plan.endsAt)}. Pídele a quien te dio tu key que lo renueve.`
-        : `⏰ Tu plan vence el ${dayTime(m.plan.endsAt)}. Renuévalo con Yape para no quedarte sin Manguito.`;
-      if (canBuy) btn = "Renovar";
-    } else if (m.plan && m.source === "plan" && m.plan.window.resetsAt && pct(m.plan.window.used, m.plan.window.limit) >= 75) {
-      text = `⚡ Vas rápido: usaste ${pct(m.plan.window.used, m.plan.window.limit)}% de estas ${state.store ? state.store.windowHours : 3} horas (se renueva a las ${hhmm(m.plan.window.resetsAt)}).`;
-    } else if (m.plan && m.source === "plan" && pct(m.plan.week.used, m.plan.week.limit) >= 80) {
-      text = `Te queda poco de esta semana (se renueva el ${dayTime(m.plan.week.resetsAt)}).`;
     } else if (m.credits && m.source === "credits" && m.credits.estMessages <= 20) {
       text = `Te quedan ≈ ${m.credits.estMessages} mensajes de créditos.` + (state.keyUser ? " Pídele a quien te dio tu key que te recargue." : ""); if (canBuy) btn = "Recargar";
     } else if (m.free && m.source === "free" && typeof m.free.burstLeft === "number" && m.free.burstLeft <= 5) {
@@ -860,14 +841,6 @@
     const m = state.meter;
     if (!m) return;
     let html = `<h2 id="mg-modal-title">Mi saldo</h2><p class="mg-muted">Así vas con tu Manguito Pro. Las respuestas difíciles (Opus) gastan más que las simples.</p>`;
-    if (m.plan) {
-      const p = m.plan, w = state.store ? state.store.windowHours : 3;
-      html += `<div class="mg-usage-block"><h3>Plan mensual · vence ${dayTime(p.endsAt)}</h3>` +
-        usageLine(`Cada ${w} horas`, p.window.used, p.window.limit, p.window.resetsAt ? "Se renueva a las " + hhmm(p.window.resetsAt) : `Empieza con tu próximo mensaje y dura ${w} horas.`) +
-        usageLine("Esta semana", p.week.used, p.week.limit, "Se renueva el " + dayTime(p.week.resetsAt)) +
-        usageLine("Este mes", p.cycle.used, p.cycle.limit, `${usd(Math.max(0, p.cycle.limit - p.cycle.used))} de ${usd(p.cycle.limit)} disponibles · se renueva el ${dayTime(p.cycle.resetsAt)}`) +
-        `</div>`;
-    }
     if (m.credits) {
       const c = m.credits;
       html += `<div class="mg-usage-block"><h3>Créditos</h3><div class="mg-meter-big">${usd(c.balance)}</div>` +
@@ -878,7 +851,7 @@
     if (m.free) html += `<div class="mg-usage-block"><h3>Acceso de prueba</h3>${usageLine("Este mes", m.free.monthPct, 100, "Se renueva el 1 del próximo mes.")}</div>`;
     if (!m.canChat && m.block) html += `<p class="mg-err">${esc(m.block.message)}</p>`;
     const canBuy = state.store && state.store.enabled;
-    html += `<div class="mg-modal-actions">${canBuy ? `<button class="mg-btn-ghost" type="button" data-open-plans>Planes y recargas</button>` : ""}<button class="mg-btn-solid" type="button" data-close>Listo</button></div>`;
+    html += `<div class="mg-modal-actions">${canBuy ? `<button class="mg-btn-ghost" type="button" data-open-plans>Recargar créditos</button>` : ""}<button class="mg-btn-solid" type="button" data-close>Listo</button></div>`;
     const body = openModal(html);
     applyWidths(body);
     body.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -890,35 +863,22 @@
   function renderPlans() {
     const s = state.store;
     const grid = $("mg-plan-grid");
-    if (!s || !s.enabled) { grid.innerHTML = `<p class="mg-muted">Por ahora no hay planes a la venta. Vuelve pronto 🥭</p>`; return; }
+    if (!s || !s.enabled) { grid.innerHTML = `<p class="mg-muted">Por ahora no hay créditos a la venta. Vuelve pronto 🥭</p>`; return; }
     const buyLabel = state.authed ? null : "Inicia sesión para comprar";
     let html = "";
     // Pagó antes y no renovó: sin acceso, pero su historial sigue guardado.
     const lp = !state.allowed && state.lapsed;
     if (lp) {
-      const when = lp.planEnd && lp.planEnd < Date.now() ? `Tu plan venció el ${dayLabel(lp.planEnd).replace(/\.$/, "")}.` : "Se acabó tu saldo.";
-      html += `<div class="mg-lapsed">⏰ ${when} ${lp.conversations ? `Tus ${lp.conversations} conversación(es) siguen guardadas: ` : ""}renueva y continúas donde lo dejaste.</div>`;
-    }
-    if (s.monthly) {
-      const m = s.monthly;
-      html += `<div class="mg-plan featured"><span class="mg-plan-tag">Más elegido</span>
-        <h3>Mensual</h3><p class="mg-plan-desc">Para usarlo todos los días sin sustos.</p>
-        <div class="mg-price">${m.basePrice && m.basePrice > m.priceSoles ? `<s>${soles(m.basePrice)}</s> ` : ""}${soles(m.priceSoles)} <small>/ 30 días</small></div>
-        <ul>
-          <li>${usd(m.usd)} de uso al mes</li>
-          <li>Uso restringido por horas para cuidar tus créditos</li>
-          <li>Si llegas al límite, esperas un rato y sigues (o usas créditos)</li>
-          <li>Modelos de Claude automáticos: usa el mejor en cada tarea</li>
-          <li>Uso personal y privado: nadie más tiene acceso a tus chats</li>
-        </ul>
-        <button class="mg-btn-solid" type="button" data-buy="plan">${buyLabel || "Elegir plan mensual"}</button></div>`;
+      const when = "Se acabó tu saldo.";
+      html += `<div class="mg-lapsed">⏰ ${when} ${lp.conversations ? `Tus ${lp.conversations} conversación(es) siguen guardadas: recarga` : "Recarga"} créditos y continúas donde lo dejaste.</div>`;
     }
     if (s.packs && s.packs.length) {
-      html += `<div class="mg-plan"><h3>Créditos</h3><p class="mg-plan-desc">Paga solo lo que usas, sin límites de tiempo.</p>
+      html += `<div class="mg-plan featured"><h3>Créditos</h3><p class="mg-plan-desc">Paga solo lo que usas. Sin plan mensual, sin vencimiento y sin límites por horas.</p>
         <div class="mg-packs">${s.packs.map((p, i) => `<label class="mg-pack"><span><input type="radio" name="mg-pack" value="${i}"${i === 0 ? " checked" : ""}> ${p.basePrice && p.basePrice > p.priceSoles ? `<s>${soles(p.basePrice)}</s> ` : ""}<b>${soles(p.priceSoles)}</b></span><span>${usd(p.usd)} de saldo</span></label>`).join("")}</div>
         <ul>
           <li>Úsalo cuando quieras: hoy, mañana o en un solo día</li>
-          <li>Recarga cuando se acabe</li>
+          <li>Los créditos no vencen: recarga solo cuando se acaben</li>
+          <li>Modelos de Claude automáticos: usa el mejor en cada tarea</li>
           <li>Ves cuánto te queda y a qué ritmo gastas</li>
           <li>Uso personal y privado: nadie más tiene acceso a tus chats</li>
         </ul>
@@ -926,7 +886,7 @@
     }
     grid.innerHTML = html;
     const note = $("mg-plans-discount");
-    if (note) { note.hidden = !(s.discount > 0); note.textContent = s.discount > 0 ? `🏪 Eres mayorista: tienes S/ ${s.discount} menos en cada plan.` : ""; }
+    if (note) { note.hidden = !(s.discount > 0); note.textContent = s.discount > 0 ? `🏪 Eres mayorista: tienes S/ ${s.discount} menos en cada paquete.` : ""; }
   }
 
   function showPlans(withBack) {
@@ -946,9 +906,8 @@
       location.assign("/#manguito");
       return;
     }
-    const kind = b.dataset.buy;
-    const pack = kind === "credits" ? Number((document.querySelector('input[name="mg-pack"]:checked') || {}).value || 0) : 0;
-    startCheckout(kind, pack);
+    const pack = Number((document.querySelector('input[name="mg-pack"]:checked') || {}).value || 0);
+    startCheckout("credits", pack);
   });
 
   let pollTimer = null, countdownTimer = null;
@@ -971,7 +930,7 @@
       yape = (methods || []).find(m => String(m.name).toLowerCase().includes("yape")) || null;
     } catch { /* sin QR, igual se puede pagar */ }
     const qr = yape && yape.imageUrl && /^\/[^/]/.test(yape.imageUrl) ? `<img class="mg-pay-qr" src="${esc(yape.imageUrl)}" alt="QR de Yape">` : "";
-    const what = kind === "plan" ? "Plan mensual" : "Créditos";
+    const what = "Créditos";
     const body = openModal(`
       <h2 id="mg-modal-title">Paga con Yape · ${what}</h2>
       <p class="mg-muted">Yapea <b>exactamente</b> este monto (con los céntimos) y se activa solo:</p>
@@ -1005,7 +964,7 @@
 
   async function onPaid(kind) {
     const body = openModal(`<div class="mg-paid"><div class="big">🥭</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
-      <p class="mg-muted">${kind === "plan" ? "Tu plan mensual ya está activo." : "Tus créditos ya están cargados."} ¡A conversar!</p>
+      <p class="mg-muted">Tus créditos ya están cargados. ¡A conversar!</p>
       <button class="mg-btn-solid" type="button" data-go>Empezar</button></div>`);
     body.querySelector("[data-go]").addEventListener("click", closeModal);
     if (location.hash === "#planes") history.replaceState(null, "", location.pathname);
@@ -1188,14 +1147,13 @@
     if (location.hash === "#tienda") history.replaceState(null, "", location.pathname + (state.allowed ? "" : "#planes"));
     document.body.classList.toggle("mg-key-mode", !!state.keyUser);
     if (state.keyUser) {
-      // Cliente de un mayorista: sin tienda ni planes; su proveedor lo renueva.
+      // Cliente de un mayorista: sin tienda ni paquetes; su proveedor lo recarga.
       document.querySelectorAll(".mg-brand").forEach(a => { a.href = "/manguito/"; a.title = "Manguito Pro"; });
       if (!state.allowed) {
         const k = state.keyUser;
         const convs = k.conversations ? ` Tus ${k.conversations} conversación(es) siguen guardadas.` : "";
         if (k.status !== "active") gate("Acceso en pausa", "Quien te dio tu key la puso en pausa. Escríbele para reactivarla." + convs, false, true);
-        else if (k.mode === "credits") gate("Se acabaron tus créditos", "Pídele a quien te dio tu key que te recargue y sigues donde lo dejaste." + convs, false, true);
-        else gate("Tu acceso venció", `Venció el ${dayLabel(k.planEnd).replace(/\.$/, "")}. Pídele a quien te dio tu key que lo renueve y sigues donde lo dejaste.` + convs, false, true);
+        else gate("Se acabaron tus créditos", "Pídele a quien te dio tu key que te recargue y sigues donde lo dejaste." + convs, false, true);
         return;
       }
     }
