@@ -43,8 +43,9 @@ export function setAccountCodeSource(accountId: number, sourceId: string | null)
 
 /** Fuentes que ve SOLO el admin (mismo listado que ADMIN_ONLY_SOURCES de
  *  codes-lookup.service.ts): nunca se le ofrecen al cliente ni al mayorista. */
-export const ADMIN_ONLY_CODE_SOURCES = ["juanpa_hbo"];
-const ADMIN_ONLY_SQL = ADMIN_ONLY_CODE_SOURCES.map(s => `'${s}'`).join(", ");
+export const ADMIN_ONLY_CODE_SOURCES: string[] = []; // HBO por Juanpa ya se entrega al cliente (dic-2026)
+// Lista vacía: '' nunca es una fuente real, así el NOT IN sigue siendo SQL válido.
+const ADMIN_ONLY_SQL = ADMIN_ONLY_CODE_SOURCES.length ? ADMIN_ONLY_CODE_SOURCES.map(s => `'${s}'`).join(", ") : "'__ninguna__'";
 
 /** ¿Esta cuenta entrega códigos? (código habilitado + fuente configurada). */
 export function getAccountCodesConfig(accountId: number): { enabled: boolean; sourceId: string | null } {

@@ -523,11 +523,10 @@ export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): b
   if (deliversEverything(sourceId)) return false;
   // Disney+ por Pally y bandeja de Juanpa: solo el código de acceso único (6 dígitos).
   if (sourceId === "juanpa_disney" || sourceId === "disney_sin_opciones") return !isDisneyAccessCode(result);
-  // HBO por bandeja de Juanpa: solo para el admin (nunca al cliente).
   if (ADMIN_ONLY_SOURCES.includes(sourceId)) return true;
-  // Prime Video por bandeja de Juanpa: el código (o enlace) de inicio de
-  // sesión, nunca los de cambio de datos (contraseña, correo, teléfono).
-  if (sourceId === "juanpa_prime") return isAccountChangeResult(result) || (result.kind !== "code" && result.kind !== "link");
+  // Prime Video y HBO Max por bandeja de Juanpa: el código (o enlace) de
+  // inicio de sesión, nunca los de cambio de datos (contraseña, correo, teléfono).
+  if (sourceId === "juanpa_prime" || sourceId === "juanpa_hbo") return isAccountChangeResult(result) || (result.kind !== "code" && result.kind !== "link");
   const netflix6 = (sourceId === "netflix_sin_opciones" || sourceId === "joseb_netflix") && result.kind === "code" && result.value?.length === 6;
   return netflix6 || isSensitiveResult(result);
 }
@@ -1532,21 +1531,29 @@ async function lookupJuanpaPrime(email: string): Promise<CodeLookupResult> {
   return juanpaPrimeResult(await juanpaFetch(email, "juanpa_prime"));
 }
 
-// Juanpa — bandeja de HBO: SOLO PARA EL ADMIN, sin filtros: el correo más
-// nuevo que llegue, sea lo que sea. Al cliente nunca se le entrega (ver
-// ADMIN_ONLY_SOURCES).
+// Juanpa — bandeja de HBO Max: al cliente (y al mayorista) el código o
+// enlace de inicio de sesión más nuevo; los correos de cambio de datos
+// (contraseña, correo, teléfono) nunca. El admin sigue viendo el correo más
+// nuevo, sea lo que sea (pedido del dueño, dic-2026: antes era solo admin).
 async function lookupJuanpaHbo(email: string): Promise<CodeLookupResult> {
-  const mails = await juanpaFetch(email, "juanpa_hbo");
+  return juanpaHboResult(await juanpaFetch(email, "juanpa_hbo"));
+}
+
+/** Correos de la bandeja de HBO Max → el código o enlace de inicio de sesión
+ *  más nuevo que no sea de cambio de datos; si no hay, el más nuevo (solo lo
+ *  ve el panel, ver isAdminOnlyResult). Exportado para pruebas. */
+export function juanpaHboResult(mails: JuanpaMail[]): CodeLookupResult {
   if (!mails.length) {
     return { found: false, kind: null, value: null, items: [], providerMessage: "Juanpa: la bandeja está vacía (todavía no llegó ningún correo)." };
   }
   const items = mails.map(m => m.item);
-  return listedEmailResult(mails[0]!.item, mails[0]!.body, items);
+  const results = mails.map(m => listedEmailResult(m.item, m.body, items));
+  return withAdminNewest(results.find(r => r.found && (r.kind === "code" || r.kind === "link") && !isAccountChangeResult(r)) ?? results[0]!, results[0]!);
 }
 
 /** Fuentes que ve SOLO el admin: el cliente no las tiene en «Códigos», ni el
- *  mayorista, ni el asistente, ni por link compartido. */
-export const ADMIN_ONLY_SOURCES = ["juanpa_hbo"];
+ *  mayorista, ni el asistente, ni por link compartido. (Hoy ninguna.) */
+export const ADMIN_ONLY_SOURCES: string[] = [];
 
 /** Correos de la bandeja de Prime Video → el código o enlace más nuevo que
  *  no sea de cambio de datos; si no hay, el más nuevo (solo lo ve el panel,
@@ -1738,7 +1745,7 @@ const SOURCES: Record<string, Source> = {
   juanpa_bandeja:       { label: "Juanpa — bandeja (Netflix)", lookup: lookupJuanpaBandeja },
   juanpa_disney:        { label: "Juanpa — bandeja (Disney+)", lookup: lookupJuanpaDisney },
   juanpa_prime:         { label: "Juanpa — bandeja (Prime Video)", lookup: lookupJuanpaPrime },
-  juanpa_hbo:           { label: "Juanpa — bandeja (HBO · solo admin)", lookup: lookupJuanpaHbo },
+  juanpa_hbo:           { label: "Juanpa — bandeja (HBO Max)", lookup: lookupJuanpaHbo },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
 };
 
@@ -1944,7 +1951,8 @@ const CHANGE_PURPOSE_RE = new RegExp([
   // restablecer / recuperar
   "restablec", "reestablec", "\\breset", "recupera", "recover", "redefin", "r[ée]initialis", "zur[üu]cksetz", "obnov",
   // cambio de correo / teléfono / datos de la cuenta
-  "(cambi|actualiz|modific)\\w* (de |tu |el |la |su )?(direcci[oó]n de )?(correo|e-?mail|email|tel[eé]fono|n[uú]mero de (tel[eé]fono|celular|m[oó]vil))",
+  // [\wáéíóú]: «cambió», «actualizó» (\w sola no toma las tildes)
+  "(cambi|actualiz|modific)[\\wáéíóú]* (de |tu |el |la |su )?(direcci[oó]n de )?(correo|e-?mail|email|tel[eé]fono|n[uú]mero de (tel[eé]fono|celular|m[oó]vil))",
   "(change|update|modify|edit)\\w* (your |the |of )?(account )?(new )?(e-?mail|email address|phone|mobile)",
   "(e-?mail|email|phone) (address )?(change|update)",
   "(nuevo|nueva|new) (correo|e-?mail|email|direcci[oó]n|address|n[uú]mero|phone)",
