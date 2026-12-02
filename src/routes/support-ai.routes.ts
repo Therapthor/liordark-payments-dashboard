@@ -1,4 +1,6 @@
 import fs from "fs";
+import { getAdminSetting, setAdminSetting } from "../db/security.repository";
+import { findWholesalerById } from "../db/wholesaler.repository";
 import { Router } from "express";
 import multer from "multer";
 import { verifyCustomerSessionToken, CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
@@ -32,6 +34,15 @@ import { emitDashboardEvent } from "../utils/live-events.util";
 
 const MB = 1024 * 1024;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: Math.floor(0.8 * MB), files: 1, fields: 4 } });
+
+// ── Soporte web en pausa → WhatsApp (pedido del dueño, dic-2026) ──
+// «whatsapp» (por defecto): el chat de la web no abre; los botones de soporte
+// mandan al WhatsApp del negocio con el celular del cliente en el mensaje.
+// «chat»: vuelve el chat con IA. Se cambia en Configuración › 🎧 Soporte IA.
+const WEB_MODE_KEY = "support_web_mode";
+export const SUPPORT_WHATSAPP = "51963081436";
+export function supportWebMode(): "whatsapp" | "chat" { return getAdminSetting(WEB_MODE_KEY) === "chat" ? "chat" : "whatsapp"; }
+const last9 = (p: string) => String(p || "").replace(/\D/g, "").slice(-9);
 
 function sessionCustomer(req: any): Customer | null {
   const id = verifyCustomerSessionToken(req.cookies?.[CUSTOMER_SESSION_COOKIE]);
@@ -94,7 +105,14 @@ supportAiPublicRoutes.get("/status", (req, res) => {
   });
 });
 
+supportAiPublicRoutes.get("/mode", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const c = sessionCustomer(req);
+  res.json({ mode: supportWebMode(), whatsapp: SUPPORT_WHATSAPP, kind: "customer", phone: c ? last9(c.phone) : "" });
+});
+
 supportAiPublicRoutes.post("/start", loginRateLimit("sai-start", 40, 3600e3), (req, res) => {
+  if (supportWebMode() === "whatsapp") { res.status(409).json({ mode: "whatsapp", message: "El soporte es por WhatsApp." }); return; }
   const c = sessionCustomer(req);
   const w = who(req, c);
   const anon = ownAnonChat(String(req.body?.chat || ""), false);
@@ -233,7 +251,14 @@ supportAiWholesaleRoutes.get("/status", (req, res) => {
   });
 });
 
+supportAiWholesaleRoutes.get("/mode", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const w = findWholesalerById(wIdOf(req));
+  res.json({ mode: supportWebMode(), whatsapp: SUPPORT_WHATSAPP, kind: "wholesaler", phone: w ? last9(w.phone) : "", name: w ? w.displayName : "" });
+});
+
 supportAiWholesaleRoutes.post("/start", loginRateLimit("sai-wstart", 40, 3600e3), (req, res) => {
+  if (supportWebMode() === "whatsapp") { res.status(409).json({ mode: "whatsapp", message: "El soporte es por WhatsApp." }); return; }
   const wid = wIdOf(req);
   const open = repo.openChatForWholesaler(wid);
   if (open) { res.json({ token: open.token, ...customerView(open) }); return; }
@@ -270,6 +295,14 @@ export const supportAiAdminRoutes = Router();
 const cfgView = () => adminConfigView();
 
 supportAiAdminRoutes.get("/config", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(cfgView()); });
+
+// Soporte en la web: «whatsapp» (chat en pausa, todo al WhatsApp) o «chat» (IA).
+supportAiAdminRoutes.get("/web-mode", (_req, res) => { res.json({ mode: supportWebMode(), whatsapp: SUPPORT_WHATSAPP }); });
+supportAiAdminRoutes.post("/web-mode", (req, res) => {
+  const mode = req.body?.mode === "chat" ? "chat" : "whatsapp";
+  setAdminSetting(WEB_MODE_KEY, mode);
+  res.json({ ok: true, mode });
+});
 supportAiAdminRoutes.post("/config", (req, res) => {
   const err = saveSupportConfig(req.body);
   if (err) { res.status(400).json({ message: err }); return; }

@@ -1,4 +1,5 @@
 import http from "http";
+import { runSmsAutoReminders, smsAutoOnBoot, SMS_AUTO_HOUR_LIMA } from "./services/sms-auto-reminder.service";
 import dns from "dns";
 import net from "net";
 import { loginRateLimit } from "./utils/rate-limit.util";
@@ -468,6 +469,8 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   setInterval(runGenerateExpiryNotifications, EXPIRY_NOTIFY_INTERVAL_MS);
 
   scheduleEmailRemindersDaily();
+  scheduleSmsAutoDaily();
+  try { smsAutoOnBoot(); } catch (err: any) { console.error("⚠️ SMS automáticos:", err?.message); }
   scheduleRenewalCutoverDaily();
   scheduleBackupDaily();
   startTelegramOps();
@@ -555,6 +558,15 @@ function runEmailReminders(): void {
   runExpiryReminderEmails().catch((err: any) => {
     console.error("⚠️ Error mandando recordatorios de vencimiento por correo:", err?.message);
   });
+}
+
+// SMS automáticos de vencimiento (3 días y 1 día antes) — 6am Lima, ver
+// sms-auto-reminder.service.ts. Deja el resumen en Soportes › ⚙️ Sistema.
+function scheduleSmsAutoDaily(): void {
+  const delay = msUntilNextLimaTime(SMS_AUTO_HOUR_LIMA, 0);
+  console.log(`📱 SMS automáticos de vencimiento: próxima corrida en ${Math.round(delay / 60000)} min (6am Lima)`);
+  const run = () => { runSmsAutoReminders().catch((err: any) => console.error("⚠️ SMS automáticos:", err?.message)); };
+  setTimeout(() => { run(); setInterval(run, ONE_DAY_MS); }, delay);
 }
 
 function scheduleEmailRemindersDaily(): void {

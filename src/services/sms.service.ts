@@ -20,6 +20,12 @@ export async function sendSms(to: string, text: string): Promise<SendSmsResult> 
   return r;
 }
 
+/** Igual que sendSms pero sin crear una alerta por cada fallo (los SMS
+ *  automáticos dejan un solo resumen al final). */
+export function sendSmsQuiet(to: string, text: string): Promise<SendSmsResult> {
+  return sendSmsRaw(to, text);
+}
+
 async function sendSmsRaw(to: string, text: string): Promise<SendSmsResult> {
   if (!env.SMS_API_KEY) return { ok: false, error: "SMS_API_KEY no configurada." };
 

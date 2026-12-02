@@ -1607,7 +1607,83 @@
     b._copyTimer = setTimeout(() => { b.textContent = b.dataset.label; b.classList.remove("is-copied"); }, 1500);
   });
 
+  // ── SMS automáticos (6 am · 3 días y 1 día antes) ──
+  // Mismo cálculo que el servidor (sms-auto-reminder.service.ts): con emojis
+  // el SMS es Unicode (70 letras); sin emojis, GSM (160) y sin tildes.
+  const SMS_GSM = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+  const SMS_EXT = "^{}\\[~]|€";
+  const smsIsGsm = t => [...t].every(c => SMS_GSM.includes(c) || SMS_EXT.includes(c));
+  function smsRender(template, days) {
+    const t = template.replace(/\{cuando\}/g, days <= 1 ? "mañana" : `en ${days} días`).replace(/\{dias\}/g, String(days)).replace(/\s+/g, " ").trim();
+    const stripped = t.replace(/[áíóúÁÍÓÚ]/g, c => c.normalize("NFD")[0]);
+    return smsIsGsm(stripped) ? stripped : t;
+  }
+  function smsCount(text) {
+    if (smsIsGsm(text)) { const n = [...text].reduce((s, c) => s + (SMS_EXT.includes(c) ? 2 : 1), 0); return { n, max: 160, sms: n <= 160 ? 1 : Math.ceil(n / 153) }; }
+    const n = text.length; return { n, max: 70, sms: n <= 70 ? 1 : Math.ceil(n / 67) };
+  }
+  function smsAutoPreview() {
+    const tpl = document.getElementById("sms-auto-template").value;
+    const row = (label, days) => {
+      const txt = smsRender(tpl, days); const c = smsCount(txt);
+      return `<div class="sms-auto-pv"><span class="sms-auto-pv-l">${label}</span><span class="sms-auto-pv-t">${escapeHtml(txt)}</span>
+        <span class="sms-auto-pv-c ${c.sms > 1 ? "warn" : ""}">${c.n}/${c.max} · ${c.sms} SMS${c.sms > 1 ? " (cuesta " + c.sms + " veces)" : ""}</span></div>`;
+    };
+    document.getElementById("sms-auto-preview").innerHTML = row("3 días antes", 3) + row("1 día antes", 1);
+    document.querySelectorAll(".sms-auto-prop").forEach(b => b.classList.toggle("on", b.dataset.tpl === tpl.trim()));
+  }
+  async function loadSmsAuto() {
+    try {
+      const d = await api("/renewals/sms/auto");
+      document.getElementById("sms-auto-enabled").checked = !!d.enabled;
+      document.getElementById("sms-auto-template").value = d.template;
+      document.getElementById("sms-auto-props").innerHTML = d.proposals.map((p, i) =>
+        `<button type="button" class="sms-auto-prop" data-tpl="${escapeHtml(p.template)}"><b>${i + 1}</b> ${escapeHtml(p.d3)}</button>`).join("");
+      const lr = d.lastRun;
+      document.getElementById("sms-auto-status").textContent = lr
+        ? `Última corrida: ${new Date(lr.at).toLocaleString("es-PE", { timeZone: "America/Lima" })} — ${lr.sent} enviados · ${lr.failed} fallidos.`
+        : "Todavía no corrió: la primera vez será a las 6:00 am.";
+      smsAutoPreview();
+    } catch (err) {
+      document.getElementById("sms-auto-status").textContent = err.message || "No se pudo cargar.";
+    }
+  }
+  (() => {
+    const card = document.getElementById("sms-auto-card");
+    if (!card) return;
+    const status = document.getElementById("sms-auto-status");
+    document.getElementById("sms-auto-template").addEventListener("input", smsAutoPreview);
+    document.getElementById("sms-auto-props").addEventListener("click", e => {
+      const b = e.target.closest(".sms-auto-prop"); if (!b) return;
+      document.getElementById("sms-auto-template").value = b.dataset.tpl; smsAutoPreview();
+    });
+    document.getElementById("sms-auto-enabled").addEventListener("change", async e => {
+      try { await api("/renewals/sms/auto", { method: "POST", body: JSON.stringify({ enabled: e.target.checked }) });
+        status.textContent = e.target.checked ? "✅ Activado: sale todos los días a las 6:00 am." : "⏸ Pausado: no saldrá ningún SMS automático."; }
+      catch (err) { e.target.checked = !e.target.checked; alert(err.message); }
+    });
+    document.getElementById("sms-auto-save").addEventListener("click", async () => {
+      try { await api("/renewals/sms/auto", { method: "POST", body: JSON.stringify({ template: document.getElementById("sms-auto-template").value }) });
+        status.textContent = "✅ Mensaje guardado."; }
+      catch (err) { alert(err.message); }
+    });
+    document.getElementById("sms-auto-test").addEventListener("click", async () => {
+      const phone = prompt("Tu celular para la prueba (9 dígitos). Se gasta 1 crédito de SMS. Primero guarda el mensaje si lo cambiaste:");
+      if (!phone) return;
+      try { const r = await api("/renewals/sms/auto/test", { method: "POST", body: JSON.stringify({ phone }) }); alert(r.message); }
+      catch (err) { alert(err.message || "No se pudo enviar la prueba."); }
+    });
+    document.getElementById("sms-auto-run").addEventListener("click", async e => {
+      if (!confirm("¿Enviar ahora los SMS de hoy (3 días y 1 día antes)? A quien ya se avisó no se le repite.")) return;
+      e.target.disabled = true; status.textContent = "Enviando…";
+      try { const r = await api("/renewals/sms/auto/run", { method: "POST" }); status.textContent = `✅ Listo: ${r.sent} enviados · ${r.failed} fallidos. El resumen queda en Soportes › ⚙️ Sistema.`; loadSmsDays(); }
+      catch (err) { status.textContent = err.message || "No se pudo enviar."; }
+      e.target.disabled = false;
+    });
+  })();
+
   async function loadSmsDays() {
+    loadSmsAuto();
     try {
       const { days } = await api("/renewals/sms/days");
       renderSmsDays(days || []);
@@ -1720,7 +1796,7 @@
 
   function initSmsReminders() {
     document.getElementById("sms-section-hint").textContent =
-      "Un día antes de que venza: 📨 SMS a cada cliente con su link de renovación (cuesta créditos), o ⬇ CSV si prefieres mandarlo tú.";
+      "Los SMS salen solos a las 6:00 am (3 días y 1 día antes). Abajo, por día: ⬇ CSV para WhatsApp o 📨 enviar a mano a quien aún no tenga SMS.";
     initSmsDays();
     document.getElementById("sms-history-btn").addEventListener("click", openSmsHistory);
     document.getElementById("sms-test-btn").addEventListener("click", async () => {

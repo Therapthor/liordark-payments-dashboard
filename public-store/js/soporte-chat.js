@@ -1,4 +1,5 @@
-// Chat de Soporte con IA de liordark.com (sin WhatsApp). Funciona con o sin sesión.
+// Soporte de liordark.com: chat con IA o, en «modo WhatsApp» (Configuración › Soporte IA), directo
+// al WhatsApp del negocio con el celular del cliente en el mensaje. Funciona con o sin sesión.
 //   window.LiordarkSupport.open(tema?)   tema: general | nosub | login | tienda | codigos | pago | monto
 // Cualquier elemento con data-support="tema" también lo abre.
 // Servidor: routes/support-ai.routes.ts (/api/store/support-ai). Las respuestas de la IA llegan en
@@ -417,8 +418,69 @@
     addFiles(files);
   }
 
+  // ── Modo WhatsApp (soporte web en pausa; se cambia en el panel) ──
+  // Con sesión: abre WhatsApp con su celular ya escrito. Sin sesión: pide el
+  // celular primero (así se le identifica aunque no recuerde su PIN ni tenga correo).
+  const WA_DEFAULT = "51963081436";
+  const TOPIC_TXT = { general: "", nosub: "No veo mi suscripción", login: "No puedo ingresar a mi cuenta", tienda: "No puedo ingresar a mi cuenta",
+    codigos: "Ayuda con mis códigos", pago: "Ayuda con mi pago", monto: "Envié un monto distinto" };
+  let modeInfo = null;
+  async function getMode() {
+    try { modeInfo = await api("GET", "/mode"); } catch { if (!modeInfo) modeInfo = { mode: "whatsapp", whatsapp: WA_DEFAULT, phone: "" }; }
+    return modeInfo;
+  }
+  const fmtPhone = d => d.replace(/^(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3");
+  function waGo(m, topic, phone) {
+    const lines = [m.kind === "wholesaler" ? `Hola Manguito 🥭 Soy mayorista${m.name ? " " + m.name : ""}. Necesito soporte.` : "Hola Manguito 🥭 Necesito soporte."];
+    const t = TOPIC_TXT[topic] || "";
+    if (t) lines.push("Tema: " + t);
+    lines.push("Mi número: " + fmtPhone(phone) + (m.phone ? "" : " (no pude ingresar a mi cuenta)"));
+    const url = "https://wa.me/" + (m.whatsapp || WA_DEFAULT) + "?text=" + encodeURIComponent(lines.join("\n"));
+    const w = window.open(url, "_blank", "noopener");
+    if (!w) location.href = url;
+  }
+  function askPhone(m, topic) {
+    let box = document.getElementById("sc-wa-ask");
+    if (box) box.remove();
+    box = document.createElement("div");
+    box.id = "sc-wa-ask"; box.className = "sc-wa-back";
+    box.innerHTML = `<div class="sc-wa-card" role="dialog" aria-modal="true" aria-labelledby="sc-wa-t">
+      <button type="button" class="sc-wa-x" aria-label="Cerrar">✕</button>
+      <div class="sc-wa-ic">💬</div>
+      <h3 id="sc-wa-t">Soporte por WhatsApp</h3>
+      <p>Escribe tu número de celular para identificarte al toque.</p>
+      <input type="tel" inputmode="numeric" maxlength="12" placeholder="9XX XXX XXX" autocomplete="tel">
+      <p class="sc-wa-err" hidden>Escribe tu celular de 9 dígitos (empieza con 9).</p>
+      <button type="button" class="sc-wa-go">Abrir WhatsApp</button>
+    </div>`;
+    document.body.appendChild(box);
+    const inp = box.querySelector("input"), err = box.querySelector(".sc-wa-err");
+    const close = () => box.remove();
+    box.addEventListener("click", e => { if (e.target === box || e.target.closest(".sc-wa-x")) close(); });
+    const go = () => {
+      const d = inp.value.replace(/\D/g, "").slice(-9);
+      if (!/^9\d{8}$/.test(d)) { err.hidden = false; inp.focus(); return; }
+      close(); waGo(m, topic, d);
+    };
+    box.querySelector(".sc-wa-go").addEventListener("click", go);
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") close(); });
+    setTimeout(() => inp.focus(), 50);
+  }
+
+  // En modo WhatsApp los textos de los botones lo dicen claro.
+  function applyWaLabels() {
+    if (launcher) launcher.textContent = "💬 WhatsApp";
+    const b = document.getElementById("sp-chat-open");
+    if (b) b.textContent = "💬 Escríbenos por WhatsApp";
+    const p = document.querySelector(".sp-chat-txt p");
+    if (p) p.textContent = "Te atendemos por WhatsApp. Al tocar el botón se abre con tu número ya escrito para identificarte al toque.";
+    document.querySelectorAll("[data-support-chat]").forEach(el => { if (el.tagName === "BUTTON") el.textContent = "💬 Escríbenos por WhatsApp"; });
+  }
+
   // ── API pública ──
   async function open(topic) {
+    const m = await getMode();
+    if (m.mode === "whatsapp") { if (m.phone) waGo(m, topic, m.phone); else askPhone(m, topic); return; }
     if (!root) build();
     show();
     if (!st || !st.token || st.status === "closed") { q("sc-msgs").innerHTML = ""; bubble("sys", "Abriendo el chat…"); await start(topic, !!(st && st.stale)); }
@@ -439,6 +501,7 @@
   let watched = false;
   async function watchStored() {
     if (watched) return; watched = true;
+    if ((await getMode()).mode === "whatsapp") { applyWaLabels(); return; }
     const chat = lsGet(LS_KEY);
     if (!chat && !MANUAL) return;
     try {

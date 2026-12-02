@@ -708,6 +708,22 @@
           <button id="sms-history-btn" class="btn-secondary btn-sm">Historial</button>
         </div>
         <p class="panel-hint" id="sms-section-hint"></p>
+        <div class="sms-auto-card" id="sms-auto-card">
+          <div class="sms-auto-head">
+            <div><b>📱 SMS automáticos</b><small>Todos los días a las 6:00 am · a quien le quedan 3 días y a quien vence mañana</small></div>
+            <label class="sms-auto-switch"><input type="checkbox" id="sms-auto-enabled"><span>Activado</span></label>
+          </div>
+          <div class="sms-auto-props" id="sms-auto-props"></div>
+          <label class="sms-auto-label" for="sms-auto-template">Mensaje — <code>{cuando}</code> se cambia por «en 3 días» o «mañana»</label>
+          <textarea id="sms-auto-template" rows="2" maxlength="300"></textarea>
+          <div class="sms-auto-preview" id="sms-auto-preview"></div>
+          <div class="sms-auto-actions">
+            <button id="sms-auto-save" class="btn-primary btn-sm" type="button">Guardar</button>
+            <button id="sms-auto-test" class="btn-secondary btn-sm" type="button">📲 Enviarme una prueba</button>
+            <button id="sms-auto-run" class="btn-secondary btn-sm" type="button">Enviar lo de hoy ahora</button>
+          </div>
+          <p class="panel-hint" id="sms-auto-status"></p>
+        </div>
         <div id="sms-days-list" class="sms-days-list"></div>
         <p id="sms-summary" class="panel-hint" hidden></p>
 
@@ -1101,6 +1117,11 @@
         <div id="config-section-soporte-ia" class="config-section" hidden>
           <div class="panel-header standalone">
             <h2>🎧 Soporte IA</h2>
+          </div>
+          <div class="mlc-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">💬</span><div><b>Soporte en la web (tienda y mayoristas)</b><small id="sia-web-mode-status">Cargando…</small></div></div>
+            <label class="mgp-check"><input type="radio" name="sia-web-mode" value="whatsapp" /> WhatsApp: el chat de la web en pausa; los botones abren tu WhatsApp con el celular del cliente en el mensaje</label>
+            <label class="mgp-check"><input type="radio" name="sia-web-mode" value="chat" /> Chat con IA en la web</label>
           </div>
           <div class="mlc-card">
             <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">🎧</span><div><b>Chat de soporte con IA</b><small id="sia-status">Cargando…</small></div></div>

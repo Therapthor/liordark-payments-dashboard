@@ -215,6 +215,17 @@ CREATE TABLE IF NOT EXISTS sms_reminder_log (
 );
 CREATE INDEX IF NOT EXISTS idx_sms_reminder_log_run_date ON sms_reminder_log(run_date);
 
+-- SMS automáticos (6 am): quién ya recibió cada etapa (3 días / 1 día) de
+-- cada vencimiento. Al renovar cambia la fecha, así que el próximo ciclo
+-- vuelve a avisar.
+CREATE TABLE IF NOT EXISTS sms_auto_sent (
+  profile_id INTEGER NOT NULL,
+  expires_on TEXT    NOT NULL,
+  stage      INTEGER NOT NULL,
+  sent_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (profile_id, expires_on, stage)
+);
+
 -- Enlace de renovación de un solo SMS — a diferencia del correo (que usa
 -- un token firmado largo, sin problema porque va en un botón HTML), el
 -- SMS tiene 160 caracteres de presupuesto, así que acá se guarda un

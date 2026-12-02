@@ -23,6 +23,21 @@
     if (!res.ok) throw new Error(data.message || "No se pudo completar.");
     return data;
   }
+  // Soporte en la web: WhatsApp (chat en pausa) o chat con IA.
+  async function loadWebMode() {
+    try {
+      const d = await call("GET", "/web-mode", undefined, true);
+      document.querySelectorAll('input[name="sia-web-mode"]').forEach(r => { r.checked = r.value === d.mode; });
+      const st = $("sia-web-mode-status");
+      if (st) st.textContent = d.mode === "whatsapp" ? "Ahora: WhatsApp (+" + d.whatsapp.replace(/^51(\d{3})(\d{3})(\d{3})$/, "51 $1 $2 $3") + ")" : "Ahora: chat con IA en la web";
+    } catch { /* sin sesión todavía */ }
+  }
+  document.addEventListener("change", async e => {
+    const r = e.target.closest && e.target.closest('input[name="sia-web-mode"]');
+    if (!r) return;
+    try { await call("POST", "/web-mode", { mode: r.value }); loadWebMode(); }
+    catch (err) { alert(err.message); loadWebMode(); }
+  });
   const msg = (text, id) => { const el = $(id || "sia-msg"); if (el) el.textContent = text || ""; };
 
   // ───────────── Configuración ─────────────
@@ -116,7 +131,7 @@
     onLive: evt => { if (inbox()) inbox().onLive(evt); },
     onShow: () => { if (inbox()) inbox().onShow(); },
     setTab: () => {},
-    start: () => { if (inbox()) inbox().start(); },
+    start: () => { if (inbox()) inbox().start(); loadWebMode(); },
   };
   document.addEventListener("DOMContentLoaded", () => { initConfig(); });
 })();

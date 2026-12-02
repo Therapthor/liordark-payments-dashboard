@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { smsAutoEnabled, smsAutoTemplate, renderSmsAuto, smsSegments, smsAutoLastRun, saveSmsAutoConfig, runSmsAutoReminders, SMS_AUTO_PROPOSALS } from "../services/sms-auto-reminder.service";
 import axios from "axios";
 import { env } from "../config/env";
 import {
@@ -205,6 +206,42 @@ router.post("/sms/test", async (req, res) => {
   const r = await sendSms("51" + digits, "Liordark: prueba de SMS. Si te llega, los SMS funcionan.");
   if (r.ok) return res.json({ ok: true, message: "✅ El proveedor aceptó el SMS. Debería llegarte en unos segundos." });
   res.status(502).json({ ok: false, message: "❌ El proveedor rechazó el SMS: " + String(r.error).replace(/\d{6,}/g, "(número)").slice(0, 200) });
+});
+
+// ── SMS automáticos (6 am · 3 días y 1 día antes) ──
+router.get("/sms/auto", (_req, res) => {
+  const template = smsAutoTemplate();
+  const preview = (t: string) => ({ d3: renderSmsAuto(t, 3), d1: renderSmsAuto(t, 1), sms3: smsSegments(renderSmsAuto(t, 3)), sms1: smsSegments(renderSmsAuto(t, 1)) });
+  res.json({
+    enabled: smsAutoEnabled(), template, ...preview(template), lastRun: smsAutoLastRun(),
+    proposals: SMS_AUTO_PROPOSALS.map(t => ({ template: t, ...preview(t) })),
+  });
+});
+
+router.post("/sms/auto", (req, res) => {
+  const r = saveSmsAutoConfig({ enabled: req.body?.enabled, template: req.body?.template });
+  if (!r.ok) return res.status(400).json({ message: r.message });
+  res.json({ ok: true });
+});
+
+// «Enviarme una prueba» con el mensaje automático (mismo tope de 5 al día que «📱 Probar SMS»).
+router.post("/sms/auto/test", async (req, res) => {
+  const digits = String(req.body?.phone ?? "").replace(/\D/g, "").slice(-9);
+  if (!/^9\d{8}$/.test(digits)) return res.status(400).json({ message: "Escribe tu celular (9 dígitos, empieza con 9)." });
+  const now = Date.now();
+  while (smsTests.length && now - smsTests[0]! > 86400e3) smsTests.shift();
+  if (smsTests.length >= 5) return res.status(429).json({ message: "Ya hiciste 5 pruebas hoy. Intenta mañana." });
+  smsTests.push(now);
+  const r = await sendSms("51" + digits, renderSmsAuto(smsAutoTemplate(), 3));
+  if (r.ok) return res.json({ ok: true, message: "✅ Enviado. Así lo verán tus clientes 3 días antes." });
+  res.status(502).json({ ok: false, message: "❌ El proveedor rechazó el SMS: " + String(r.error).replace(/\d{6,}/g, "(número)").slice(0, 200) });
+});
+
+// «Enviar ahora»: corre lo de hoy si a las 6 am no salió (no repite a quien ya se avisó).
+router.post("/sms/auto/run", async (_req, res) => {
+  const r = await runSmsAutoReminders({ force: true });
+  if (!r.ran) return res.status(409).json({ message: r.reason === "ya está corriendo" ? "Ya se está enviando, espera un momento." : "No se pudo correr: " + (r.reason || "") });
+  res.json({ ok: true, sent: r.sent, failed: r.failed });
 });
 
 router.post("/sms/send", async (req, res) => {
