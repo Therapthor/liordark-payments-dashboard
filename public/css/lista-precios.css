@@ -1,0 +1,63 @@
+/* Lista de precios para WhatsApp (panel › Configuración › Catálogo › «📄 Lista de precios»).
+   La hoja mide 210 mm de ancho; el alto se calcula al descargar (lista-precios.js). */
+@font-face { font-family: "Outfit"; font-weight: 500; src: url("../fonts/outfit-500.woff2") format("woff2"); }
+@font-face { font-family: "Outfit"; font-weight: 600; src: url("../fonts/outfit-600.woff2") format("woff2"); }
+@font-face { font-family: "Outfit"; font-weight: 700; src: url("../fonts/outfit-700.woff2") format("woff2"); }
+@font-face { font-family: "Outfit"; font-weight: 800; src: url("../fonts/outfit-800.woff2") format("woff2"); }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: #0A0A0A; }
+body { font-family: "Outfit", system-ui, sans-serif; color: #F5F5F5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+/* ── Barra del panel ── */
+.lp-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #161616; border-bottom: 1px solid #2A2A2A; }
+.lp-back { color: #BDBDBD; text-decoration: none; font-weight: 600; }
+.lp-status { flex: 1; font-size: 14px; color: #BDBDBD; }
+.lp-status.err { color: #FF6B6B; }
+.lp-btn { background: #FFC93C; color: #111; border: 0; border-radius: 10px; padding: 10px 16px; font: 700 15px "Outfit", sans-serif; cursor: pointer; }
+.lp-btn:disabled { opacity: .5; cursor: default; }
+.lp-tip { max-width: 210mm; margin: 10px auto; padding: 0 12px; font-size: 13px; color: #8A8A8A; }
+
+/* ── Hoja ── */
+.lp-sheet { position: relative; overflow: hidden; width: 210mm; margin: 0 auto 24px; padding: 14mm 13mm; background: #111111; }
+.lp-glow { position: absolute; inset: 0; background: radial-gradient(circle at 100% 0, rgba(255,201,60,.18), transparent 45%); pointer-events: none; }
+.lp-head { position: relative; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #FFC93C; padding-bottom: 5mm; }
+.lp-lockup { display: flex; align-items: center; gap: 4mm; }
+.lp-logo { width: 22mm; height: 22mm; border-radius: 50%; border: 2px solid #FFC93C; box-shadow: 0 0 6mm rgba(255,201,60,.35); }
+.lp-brand { font-size: 30pt; font-weight: 800; line-height: 1; letter-spacing: -.5pt; }
+.lp-brand span, .lp-pay h3 span { color: #FFC93C; }
+.lp-slogan { font-size: 10.5pt; color: #BDBDBD; margin-top: 2mm; }
+.lp-tag { text-align: right; }
+.lp-tag b { display: block; font-size: 15pt; color: #FFC93C; }
+.lp-tag small { font-size: 9pt; color: #BDBDBD; }
+
+.lp-grid { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; margin-top: 7mm; align-items: stretch; }
+.lp-card { background: #1A1A1A; border: 1px solid #2A2A2A; border-radius: 4mm; overflow: hidden; }
+.lp-card.lp-hot { border-color: #FFC93C; }
+.lp-card-head { display: flex; justify-content: space-between; align-items: center; padding: 3.5mm 5mm; background: #222; }
+.lp-hot .lp-card-head { background: #FFC93C; color: #111; }
+.lp-card-head h2 { font-size: 15pt; font-weight: 800; }
+.lp-badge { font-size: 7.5pt; font-weight: 700; padding: 1mm 2.5mm; border-radius: 10pt; background: #FFC93C; color: #111; }
+.lp-hot .lp-badge { background: #111; color: #FFC93C; }
+.lp-card table { width: 100%; border-collapse: collapse; }
+.lp-card td { padding: 3.6mm 5mm; font-size: 10.5pt; }
+.lp-card tr:nth-child(even) td { background: #202020; }
+.lp-card td.lp-price { text-align: right; font-weight: 700; color: #FFC93C; white-space: nowrap; }
+.lp-dot { display: inline-block; width: 2.4mm; height: 2.4mm; border-radius: 50%; margin-right: 2.5mm; vertical-align: middle; }
+
+.lp-pay { position: relative; display: grid; grid-template-columns: 52mm 1fr; gap: 6mm; margin-top: 7mm; background: #1A1A1A; border: 1px solid #2A2A2A; border-radius: 4mm; padding: 5mm; }
+.lp-yape { display: flex; align-items: center; justify-content: center; min-height: 34mm; background: #742284; border-radius: 3mm; }
+.lp-ylogo { font-size: 34pt; font-weight: 800; font-style: italic; color: #fff; letter-spacing: -1pt; }
+.lp-pay-info { display: flex; flex-direction: column; justify-content: center; }
+.lp-pay h3 { font-size: 12pt; margin-bottom: 2mm; }
+.lp-num { font-size: 26pt; font-weight: 800; color: #FFC93C; letter-spacing: 1pt; line-height: 1.1; }
+.lp-holder { font-size: 11pt; margin-top: 2mm; color: #DADADA; }
+.lp-hint { font-size: 9.5pt; margin-top: 4mm; color: #BDBDBD; border-left: 2px solid #FFC93C; padding-left: 3mm; }
+.lp-foot { position: relative; display: flex; justify-content: space-between; margin-top: 7mm; padding-top: 3mm; border-top: 1px solid #2A2A2A; font-size: 8.5pt; color: #8A8A8A; }
+.lp-foot b { color: #FFC93C; }
+
+@media print {
+  .lp-toolbar, .lp-tip { display: none !important; }
+  html, body { background: #111111; }
+  .lp-sheet { margin: 0; zoom: 1 !important; }
+}
