@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lista de precios · Manguitope</title>
+  <link rel="stylesheet" href="css/lista-precios.css">
+</head>
+<body>
+  <!-- Barra del panel: no sale en el PDF (@media print la oculta). -->
+  <div class="lp-toolbar">
+    <a class="lp-back" href="/">← Panel</a>
+    <span class="lp-status" id="lp-status">Cargando precios…</span>
+    <button class="lp-btn" id="lp-download" type="button" disabled>⬇ Descargar PDF</button>
+  </div>
+  <p class="lp-tip">Precios en vivo del Catálogo (plan de 1 mes). En el celular: «Descargar PDF» → «Guardar como PDF».</p>
+
+  <!-- La hoja: lo que sale en el PDF. Se llena desde lista-precios.js -->
+  <main class="lp-sheet" id="lp-sheet">
+    <div class="lp-glow"></div>
+    <header class="lp-head">
+      <div class="lp-lockup">
+        <img class="lp-logo" src="assets/logo-tienda.webp" alt="">
+        <div>
+          <div class="lp-brand">Mangui<span>tope</span></div>
+          <div class="lp-slogan">Tu streaming favorito, al toque.</div>
+        </div>
+      </div>
+      <div class="lp-tag"><b>Lista de precios</b><small id="lp-date">Planes de 1 mes</small></div>
+    </header>
+
+    <div class="lp-grid">
+      <section class="lp-card lp-hot">
+        <div class="lp-card-head"><h2>Streaming</h2><span class="lp-badge">1 mes</span></div>
+        <table><tbody id="lp-profiles"></tbody></table>
+      </section>
+      <section class="lp-card">
+        <div class="lp-card-head"><h2>Música y IA</h2><span class="lp-badge">1 mes</span></div>
+        <table><tbody id="lp-accounts"></tbody></table>
+      </section>
+    </div>
+
+    <section class="lp-pay">
+      <div class="lp-yape"><div class="lp-ylogo">yape</div></div>
+      <div class="lp-pay-info">
+        <h3>Paga con <span>Yape</span></h3>
+        <div class="lp-num" id="lp-num">—</div>
+        <div class="lp-holder" id="lp-holder-row">Titular: <b id="lp-holder">—</b></div>
+        <div class="lp-hint">Envía tu comprobante por este chat de WhatsApp.</div>
+      </div>
+    </section>
+
+    <footer class="lp-foot"><span><b>Manguitope</b> · Tienda de streaming</span><span>liordark.com</span></footer>
+  </main>
+
+  <script src="js/lista-precios.js"></script>
+</body>
+</html>
