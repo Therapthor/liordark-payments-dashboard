@@ -262,7 +262,10 @@ router.post("/login-code", async (req, res) => {
   if (!gate.ok) return gateResponse(res, gate);
 
   const customer = findCustomerByEmail(email);
-  if (customer && customer.emailVerified && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
+  // También a correos guardados SIN verificar (los puso Soporte, o el cliente al
+  // cambiar su PIN): antes no les llegaba nada y quedaban sin poder entrar
+  // (dic-2026: eran ~158). Al usar el código, el correo queda verificado.
+  if (customer && customer.email && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
     // Sin esperar el envío: la respuesta tarda igual exista la cuenta o no.
     issueCode({ purpose: "login", email, customerId: customer.id }).catch(() => { /* ya se registra el error */ });
   }

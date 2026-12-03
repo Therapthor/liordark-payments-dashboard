@@ -130,12 +130,13 @@ function gmailKey(email: string): string | null {
 export function findCustomerByEmail(email: string): Customer | null {
   const e = String(email || "").trim().toLowerCase();
   if (!e) return null;
-  const row = db.prepare(`SELECT * FROM customers WHERE email = ? ORDER BY id LIMIT 1`).get(e);
+  // Si el mismo correo quedó en 2 clientes, manda el verificado.
+  const row = db.prepare(`SELECT * FROM customers WHERE email = ? ORDER BY (email_verified_at IS NULL), id LIMIT 1`).get(e);
   if (row) return toCustomer(row);
   // Mismo buzón de Gmail escrito distinto (con o sin puntos): se encuentra igual.
   const key = gmailKey(e);
   if (!key) return null;
-  const rows = db.prepare(`SELECT * FROM customers WHERE email LIKE '%@gmail.com' OR email LIKE '%@googlemail.com' ORDER BY id`).all() as any[];
+  const rows = db.prepare(`SELECT * FROM customers WHERE email LIKE '%@gmail.com' OR email LIKE '%@googlemail.com' ORDER BY (email_verified_at IS NULL), id`).all() as any[];
   const hit = rows.find(r => gmailKey(String(r.email || "").trim().toLowerCase()) === key);
   return hit ? toCustomer(hit) : null;
 }
