@@ -1,6 +1,12 @@
 import { db } from "./db";
-import { findAccountByClientPhone, setProfileRenewal } from "./access.repository";
 import { applyPayLinkPayment, applyProfileRenewal } from "./renewal-pay-links.repository";
+import { pickRenewalProfile, renewalTargetFor } from "./renewal-targets.repository";
+import { createSystemIncident } from "./support-tickets.repository";
+
+function emailOfProfile(profileId: number): string | undefined {
+  const r = db.prepare(`SELECT a.email AS email FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?`).get(profileId) as { email: string } | undefined;
+  return r?.email;
+}
 
 function last9(phone: string): string {
   return phone.replace(/\D/g, "").slice(-9);
@@ -20,8 +26,8 @@ export function createRenewalLog(params: {
   phone:     string;
   platform:  string;
 }): void {
-  const account = findAccountByClientPhone(params.platform, params.phone);
-  const initialEmail = account?.email ?? "";
+  const target = renewalTargetFor(params.orderName, params.phone);
+  const initialEmail = (target !== null ? emailOfProfile(target) : pickRenewalProfile(params.phone, params.platform)?.email) ?? "";
 
   db.prepare(`
     INSERT OR IGNORE INTO renewals_log (order_name, phone, platform, initial_email)
@@ -54,10 +60,21 @@ export function confirmRenewalLog(orderName: string): { found: boolean } {
   if (payLink.applied) return { found: true };
 
   if (result.changes > 0 && row && !alreadyConfirmed) {
-    const account = findAccountByClientPhone(row.platform, row.phone);
-    const profile = account?.profiles.find(p => last9(p.clientPhone) === last9(row.phone));
+    // La cuenta que eligió el cliente al pagar; si no la hay (bot, link de
+    // SMS), la suya de esa plataforma que vence primero.
+    const profileId = renewalTargetFor(orderName, row.phone) ?? pickRenewalProfile(row.phone, row.platform)?.profileId ?? null;
     // Cerebro: suma los 30 días al cliente ya mismo; si no, «✅ Renueva».
-    if (profile) applyProfileRenewal(profile.id);
+    const applied = profileId !== null && applyProfileRenewal(profileId);
+    if (!applied) {
+      console.error("🚨 Renovación pagada sin cuenta donde aplicarla: " + orderName + " (" + row.platform + ", …" + last9(row.phone).slice(-3) + ")");
+      try {
+        createSystemIncident(
+          "Renovación pagada sin aplicar",
+          "La orden " + orderName + " (" + row.platform + ", cliente …" + last9(row.phone).slice(-3) + ") se pagó, pero no se encontró su cuenta para sumarle los días. Revísala en Accesos y súmale los días a mano.",
+          "RENOVACIONES",
+        );
+      } catch { /* el aviso no debe romper la confirmación */ }
+    }
   }
 
   return { found: result.changes > 0 };

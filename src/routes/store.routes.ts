@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { paidRenewalRecently } from "../db/renewal-log.repository";
 import { isBrainPlatform } from "../db/brain-platforms";
+import { pickRenewalProfile, setRenewalTarget } from "../db/renewal-targets.repository";
 import axios from "axios";
 import { tiktokPixelId } from "./marketing.routes";
 import manguitoRoutes from "./manguito.routes";
@@ -174,6 +175,9 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
     return res.status(400).json({ message: BAD_CLIENT_PASSWORD });
   }
   const clientPassword = req.body?.clientPassword ? String(req.body.clientPassword) : undefined;
+  // La cuenta exacta que tocó en «Mis cuentas» (puede tener varias de la misma plataforma).
+  const accountEmail   = req.body?.accountEmail ? String(req.body.accountEmail).slice(0, 200) : undefined;
+  const profileName    = req.body?.profileName ? String(req.body.profileName).slice(0, 80) : undefined;
 
   if (phone.length < 9 || !platform) {
     return res.status(400).json({ message: "Falta 'phone' o 'platform'." });
@@ -199,18 +203,15 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
 
   // Nunca renovar algo que ese celular no tiene — evita que cualquiera
   // arme una orden de renovación con un platform inventado.
-  const account = listRenewalAccountsByPhone(phone).find(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase());
-  if (!account) {
+  const target = pickRenewalProfile(phone, platform, accountEmail, profileName);
+  if (!target) {
     return res.status(404).json({ message: "No encontramos esa cuenta para este celular." });
   }
 
-  // El corte automático (runRenewalCutover) solo suma los 30 días cuando
-  // falta exactamente 1 día — el mismo día que vence (o ya vencida) ya no
-  // da tiempo de aplicarlo, así que no se acepta el pago: toca comprar de
-  // nuevo en vez de cobrar una "renovación" que nunca se iba a reflejar.
-  const accountDaysLeft = daysLeft(account.expiresAt);
-  if (accountDaysLeft === null || accountDaysLeft <= 0) {
-    return res.status(400).json({ message: "Esta cuenta ya no se puede renovar el mismo día — compra una cuenta nueva." });
+  // Ya vencida (el corte ya la quitó): toca comprar de nuevo. El mismo día
+  // que vence solo se acepta donde los días se suman al instante (cerebro).
+  if (!renewableToday(daysLeft(target.expiresAt), target.platform)) {
+    return res.status(400).json({ message: "Esta cuenta ya venció — compra una cuenta nueva." });
   }
 
   try {
@@ -219,6 +220,7 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
       { phone, platform, clientEmail, clientPassword, isRenewal: true },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
+    setRenewalTarget(String(response.data.orderName), target.profileId);
     res.json({ orderName: response.data.orderName, amount: response.data.amount });
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
@@ -233,6 +235,13 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
 // pide login — igual de público que /renewals/checkout, solo que acá no
 // hace falta que el cliente tipee nada para identificarse.
 // ─────────────────────────────────────────────────────────────
+
+// ¿Se puede renovar con estos días? Vencida (corte hecho) nunca; el mismo día
+// que vence solo en el cerebro, donde los días se suman al instante.
+function renewableToday(left: number | null, platform: string): boolean {
+  if (left === null || left < 0) return false;
+  return left > 0 || isBrainPlatform(platform);
+}
 
 function renewalAccountInfo(phone: string, platform: string): any {
   const account = listRenewalAccountsByPhone(phone)
@@ -250,7 +259,7 @@ function renewalAccountInfo(phone: string, platform: string): any {
     // Mismo umbral que el checkout: el día que vence (o ya vencida) ya no
     // se puede renovar — el frontend muestra "comprar cuenta nueva" en vez
     // del formulario de renovación.
-    canRenew: left !== null && left > 0,
+    canRenew: renewableToday(left, account.platform),
   };
 }
 
@@ -268,15 +277,14 @@ async function renewalCheckout(
   }
 
   const account = listRenewalAccountsByPhone(phone).find(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase());
-  if (!account) {
+  const target = pickRenewalProfile(phone, platform);
+  if (!account || !target) {
     return { status: 404, body: { message: "Esa cuenta ya no está pendiente de renovar." } };
   }
 
-  // Mismo criterio que /renewals/checkout: el mismo día que vence (o ya
-  // vencida) el corte automático ya no alcanza a aplicar la extensión.
-  const accountDaysLeft = daysLeft(account.expiresAt);
-  if (accountDaysLeft === null || accountDaysLeft <= 0) {
-    return { status: 400, body: { message: "Esta cuenta ya no se puede renovar el mismo día — compra una cuenta nueva." } };
+  // Mismo criterio que /renewals/checkout.
+  if (!renewableToday(daysLeft(target.expiresAt), target.platform)) {
+    return { status: 400, body: { message: "Esta cuenta ya venció — compra una cuenta nueva." } };
   }
   // Ahora se puede renovar hasta 10 días antes: en las cuentas fuera del
   // cerebro el pago queda como «✅ Renueva» hasta el cambio de ciclo, así
@@ -293,6 +301,7 @@ async function renewalCheckout(
       { phone, platform, clientEmail, clientPassword, isRenewal: true },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
+    setRenewalTarget(String(response.data.orderName), target.profileId);
     return { status: 200, body: { orderName: response.data.orderName, amount: response.data.amount } };
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
