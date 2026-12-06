@@ -1,5 +1,6 @@
 import http from "http";
 import { runSmsAutoReminders, smsAutoOnBoot, SMS_AUTO_HOUR_LIMA } from "./services/sms-auto-reminder.service";
+import { runOneTimeFixes } from "./services/one-time-fixes.service";
 import dns from "dns";
 import net from "net";
 import { loginRateLimit } from "./utils/rate-limit.util";
@@ -471,6 +472,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   scheduleEmailRemindersDaily();
   scheduleSmsAutoDaily();
   try { smsAutoOnBoot(); } catch (err: any) { console.error("⚠️ SMS automáticos:", err?.message); }
+  try { runOneTimeFixes(); } catch (err: any) { console.error("⚠️ Arreglos únicos:", err?.message); }
   scheduleRenewalCutoverDaily();
   scheduleBackupDaily();
   startTelegramOps();
