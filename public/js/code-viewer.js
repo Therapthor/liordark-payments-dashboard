@@ -147,7 +147,9 @@ window.LiordarkCodeViewer = (() => {
     return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
-  function open(account) {
+  // opts.modal: sale como ventana al centro (Cuentas) en vez de panel lateral.
+  function open(account, opts) {
+    $("cv-drawer-back").classList.toggle("cv-pop", !!(opts && opts.modal));
     current = account;
     lastValue = "";
     $("cv-email").textContent = account.email;

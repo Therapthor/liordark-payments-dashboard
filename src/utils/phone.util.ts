@@ -9,3 +9,24 @@ export function normalizePeruPhone(raw: string): string {
   const digits = raw.replace(/\D/g, "");
   return digits.length === 9 ? "51" + digits : digits;
 }
+
+/**
+ * Dígitos para BUSCAR por celular: ignora espacios, guiones, paréntesis y «+»
+ * y, si queda 51 + 9 dígitos (11), deja solo los 9. Así «900 000 001»,
+ * «+51 900 000 001» y «51900000001» son el mismo número. Una búsqueda
+ * parcial («430 941») queda como «430941».
+ */
+export function phoneSearchDigits(raw: string): string {
+  const d = String(raw ?? "").replace(/\D/g, "");
+  return d.length === 11 && d.startsWith("51") ? d.slice(2) : d;
+}
+
+/** Expresión SQL: la columna sin espacios, guiones, paréntesis ni «+» (para comparar con phoneSearchDigits). */
+export function sqlCleanPhone(col: string): string {
+  return `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col}, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', '')`;
+}
+
+/** ¿El celular guardado coincide con lo buscado (ya normalizado con phoneSearchDigits)? Acepta parciales. */
+export function phoneMatches(stored: string, wantedDigits: string): boolean {
+  return !!wantedDigits && phoneSearchDigits(stored).includes(wantedDigits);
+}

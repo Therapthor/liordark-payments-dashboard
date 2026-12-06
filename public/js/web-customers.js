@@ -348,7 +348,7 @@
     const filtered = webSearchText
       ? webCustomers.filter(c => String(c.email || "").toLowerCase().includes(webSearchText))
       : webSearchDigits
-      ? webCustomers.filter(c => c.phone.replace(/\D/g, "").includes(webSearchDigits))
+      ? webCustomers.filter(c => window.LiordarkPhone.matches(c.phone, webSearchDigits))
       : webCustomers;
 
     list.innerHTML = "";
@@ -368,7 +368,7 @@
     const empty = document.getElementById("registro-customers-empty");
     const registroCustomers = cachedCustomers.filter(c => c.id === null);
     const filtered = registroSearchDigits
-      ? registroCustomers.filter(c => c.phone.replace(/\D/g, "").includes(registroSearchDigits))
+      ? registroCustomers.filter(c => window.LiordarkPhone.matches(c.phone, registroSearchDigits))
       : registroCustomers;
 
     list.innerHTML = "";
@@ -389,7 +389,7 @@
     webInput.addEventListener("input", () => {
       const raw = webInput.value.trim().toLowerCase();
       webSearchText = /[a-z@]/.test(raw) ? raw : "";
-      webSearchDigits = webSearchText ? "" : raw.replace(/\D/g, "");
+      webSearchDigits = webSearchText ? "" : window.LiordarkPhone.digits(raw);
       webClearBtn.hidden = !raw;
       renderWebList();
     });
@@ -409,7 +409,7 @@
     const registroInput    = document.getElementById("registro-customers-search");
     const registroClearBtn = document.getElementById("registro-customers-search-clear");
     registroInput.addEventListener("input", () => {
-      registroSearchDigits = registroInput.value.replace(/\D/g, "");
+      registroSearchDigits = window.LiordarkPhone.digits(registroInput.value);
       registroClearBtn.hidden = !registroSearchDigits;
       renderRegistroList();
     });

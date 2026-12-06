@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { phoneSearchDigits, sqlCleanPhone, phoneMatches } from "../utils/phone.util";
 
 // ─────────────────────────────────────────────────────────────
 // HISTORIAL DE CUENTAS VENCIDAS (Accesos > Historial)
@@ -115,19 +116,19 @@ export function listArchivedAccountsByPhone(clientPhone: string): ArchivedAccoun
 export function searchArchivedAccounts(term: string): ArchivedAccount[] {
   const trimmed = term.trim();
   const digits = trimmed.replace(/\D/g, "");
-  const looksLikePhone = /^\+?[\d\s-]{6,}$/.test(trimmed) && digits.length >= 6;
+  const looksLikePhone = /^\+?[\d\s().-]{6,}$/.test(trimmed) && digits.length >= 6;
 
   if (looksLikePhone) {
-    const last9 = digits.slice(-9);
+    const wanted = phoneSearchDigits(trimmed);
     const rows = db.prepare(`
       SELECT * FROM access_accounts_history
-      WHERE profiles_json LIKE '%' || ? || '%'
+      WHERE ${sqlCleanPhone("profiles_json")} LIKE '%' || ? || '%'
       ORDER BY archived_at DESC LIMIT 500
-    `).all(last9) as any[];
+    `).all(wanted.slice(-9)) as any[];
 
     return rows
       .map(toArchived)
-      .filter(acc => acc.profiles.some(p => p.clientPhone.replace(/\D/g, "").slice(-9) === last9))
+      .filter(acc => acc.profiles.some(p => phoneMatches(p.clientPhone, wanted)))
       .slice(0, 200);
   }
 

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import axios from "axios";
 import { env } from "../config/env";
+import { phoneSearchDigits } from "../utils/phone.util";
 import { getRecentApprovedOrders, searchApprovedOrders } from "../db/orders.repository";
 
 const router = Router();
@@ -34,7 +35,7 @@ router.get("/pending", async (_req, res) => {
 
 router.get("/approved", (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 30, 200);
-  const phone = String(req.query.phone ?? "").replace(/\D/g, "");
+  const phone = phoneSearchDigits(String(req.query.phone ?? ""));
 
   if (phone) {
     res.json({ orders: searchApprovedOrders(phone, limit) });

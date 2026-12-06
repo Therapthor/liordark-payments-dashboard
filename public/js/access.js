@@ -210,6 +210,7 @@
   let activePlatformAccounts  = [];   // últimas cuentas cargadas para esa plataforma, para poder reordenar sin pedir de nuevo
   let platformSortDir        = "desc"; // "asc" = vencen primero, "desc" = más nuevas primero — se resetea a "desc" en openPlatformDetail()
   let platformOnlyEmpty      = false;  // filtro «Vacías»: solo cuentas sin ningún cliente (se recuerda por plataforma)
+  let focusAccountId         = null;   // si hay valor, el detalle muestra solo esa cuenta
   let openPlatformAccountIds = new Set(); // qué cuentas están abiertas — independiente del orden en que se dibujen
   let cachedPlatformSummaries = [];
 
@@ -278,8 +279,10 @@
   // Detalle de UNA plataforma — todas sus cuentas y clientes, ya abiertos
   // (antes había que ir abriendo cuenta por cuenta), con un botón para
   // compactar todo de nuevo y ver más de un vistazo.
-  async function openPlatformDetail(platform) {
+  // opts.accountId: muestra SOLO esa cuenta (con «Ver todas» para quitar el filtro).
+  async function openPlatformDetail(platform, opts) {
     activePlatformDetail = platform;
+    focusAccountId = opts && opts.accountId != null ? Number(opts.accountId) : null;
     platformSortDir = "desc";
     document.getElementById("access-platforms").hidden = true;
     document.getElementById("access-platform-detail").hidden = false;
@@ -423,9 +426,33 @@
   // Qué tarjetas quedan abiertas/cerradas es independiente del orden —
   // se guarda en openPlatformAccountIds (no se infiere del DOM) para que
   // reordenar no las vuelva a abrir ni las cierre solas.
+  function syncFocusBar() {
+    const bar = document.getElementById("access-platform-focus");
+    const tools = document.querySelector("#access-platform-detail .mp-toolbar-tools");
+    const acc = focusAccountId != null ? activePlatformAccounts.find(a => a.id === focusAccountId) : null;
+    if (focusAccountId != null && !acc && activePlatformAccounts.length) focusAccountId = null; // la cuenta ya no está
+    bar.hidden = focusAccountId == null;
+    if (tools) tools.hidden = focusAccountId != null;
+    if (acc) document.getElementById("access-platform-focus-text").textContent = "Mostrando solo: " + acc.email;
+  }
+
+  function clearAccountFocus() {
+    focusAccountId = null;
+    renderPlatformAccounts();
+    const top = document.getElementById("access-platform-detail");
+    if (top) top.scrollIntoView({ block: "start" });
+  }
+
   function renderPlatformAccounts() {
     const target = document.getElementById("access-platform-detail-accounts");
+    syncFocusBar();
     updateEmptyToggleLabel();
+    if (focusAccountId != null) {
+      const only = activePlatformAccounts.filter(a => a.id === focusAccountId);
+      target.innerHTML = only.map(a => renderAccountCard(a, { open: true })).join("");
+      wireAccountCardEvents(target);
+      return;
+    }
     if (platformOnlyEmpty) {
       const rows = sortedPlatformAccounts().filter(isEmptyAccount);
       target.innerHTML = rows.length
@@ -613,7 +640,7 @@
             ${account.pinMode ? `<span class="badge access-badge-pin" title="Perfiles con PIN">🔒 PIN</span>` : ""}
           </span>
           <span class="access-account-summary-actions">
-            <button type="button" class="btn-secondary btn-sm access-open-code" data-email="${escapeHtml(account.email)}" title="Ver el código de este correo en Códigos">🔢 Código</button>
+            <button type="button" class="btn-secondary btn-sm access-open-code" data-account-id="${account.id}" data-platform="${escapeHtml(account.platform)}" data-email="${escapeHtml(account.email)}" title="Ver el código de este correo">🔢 Código</button>
             <button type="button" class="btn-secondary btn-sm access-provider-support" data-account="${accountAttr}" title="Pedir soporte al proveedor por WhatsApp">🔑 Soporte</button>
             ${canResetExpiry(account) ? `<button type="button" class="btn-secondary btn-sm access-reset-expiry" data-account-id="${account.id}" data-clients="${occupiedCount}" title="Resetear fecha: que venza en 30 días desde hoy">📅 30 días</button>` : ""}
             <button type="button" class="btn-secondary btn-sm access-duplicate" data-account-id="${account.id}" title="Crear otra cuenta igual, con todos los perfiles libres">⧉ Duplicar</button>
@@ -779,7 +806,7 @@
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        openCodesFor(btn.dataset.email);
+        openCodePopup(btn);
       });
     });
 
@@ -944,6 +971,17 @@
   // "🔢 Código" — abre Códigos buscando ese correo. Si Códigos trae su
   // propio atajo (LiordarkCodes.openFor), se usa ese; si no, se cambia a
   // la vista y se usa el buscador por correo que ya existe ahí.
+  // Desde Cuentas: ventana emergente con el código (misma consulta del visor),
+  // sin salir de la vista. Cerrar con ✕, Esc o tocando fuera; «Copiar» el código.
+  function openCodePopup(btn) {
+    const id = Number(btn.dataset.accountId);
+    if (window.LiordarkCodeViewer && id) {
+      window.LiordarkCodeViewer.open({ id, platform: btn.dataset.platform || "", email: btn.dataset.email }, { modal: true });
+      return;
+    }
+    openCodesFor(btn.dataset.email);
+  }
+
   function openCodesFor(email) {
     if (window.LiordarkCodes && typeof window.LiordarkCodes.openFor === "function") {
       window.LiordarkCodes.openFor(email);
@@ -2008,7 +2046,7 @@
     document.getElementById("access-search-input").value = "";
     document.getElementById("access-search-clear").hidden = true;
     resetSearch();
-    await openPlatformDetail(o.platform);
+    await openPlatformDetail(o.platform, { accountId: o.accountId });
     const card = document.querySelector(`#access-platform-detail-accounts details.access-account[data-account-id="${o.accountId}"]`);
     if (!card) return;
     card.open = true;
@@ -2036,7 +2074,7 @@
     document.getElementById("access-search-input").value = "";
     document.getElementById("access-search-clear").hidden = true;
     resetSearch();
-    await openPlatformDetail(p.platform);
+    await openPlatformDetail(p.platform, { accountId: p.accountId });
 
     const row = document.querySelector(
       `#access-platform-detail-accounts tr[data-profile-id="${p.id}"]`
@@ -2471,6 +2509,7 @@
     initRenewalCutoverButton();
     initComboOrderModal();
     document.getElementById("access-platform-back").addEventListener("click", closePlatformDetail);
+    document.getElementById("access-platform-focus-clear").addEventListener("click", clearAccountFocus);
     document.getElementById("access-platform-compact-toggle").addEventListener("click", togglePlatformCompact);
     document.getElementById("access-platform-sort-toggle").addEventListener("click", togglePlatformSort);
     document.getElementById("access-platform-empty-toggle").addEventListener("click", togglePlatformEmpty);

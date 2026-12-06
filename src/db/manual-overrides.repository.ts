@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { phoneSearchDigits, sqlCleanPhone } from "../utils/phone.util";
 
 // ─────────────────────────────────────────────────────────────
 // REEMPLAZOS MANUALES DE SOPORTE — garantía puntual que el cliente ve en
@@ -75,11 +76,11 @@ export function listManualOverridesForAccount(platform: string, email: string): 
  *  cuenta temporal. Mismo criterio de dígitos que searchProfilesByPhone. Los
  *  vencidos hace más de 30 días ya no se muestran. */
 export function listManualOverridesByPhone(term: string): ManualAccountOverride[] {
-  const digits = term.replace(/\D/g, "");
+  const digits = phoneSearchDigits(term);
   if (!digits) return [];
   return (db.prepare(`
     SELECT * FROM manual_account_overrides
-    WHERE substr(client_phone, -9) LIKE '%' || substr(?, -9) || '%'
+    WHERE substr(${sqlCleanPhone("client_phone")}, -9) LIKE '%' || substr(?, -9) || '%'
       AND (expires_at IS NULL OR expires_at >= date('now', '-5 hours', '-30 days'))
     ORDER BY expires_at ASC
   `).all(digits) as any[]).map(toOverride);

@@ -2806,3 +2806,19 @@ button.mp-kpi:active { transform: scale(0.98); }
 .sms-auto-pv-c.warn { color: #C2381F; }
 .sms-auto-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 640px) { .sms-auto-pv { grid-template-columns: 1fr; } }
+
+/* Detalle de Accesos con UNA sola cuenta (desde «Ver cuenta»): barra con «Ver todas» */
+.access-focus-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 10px 12px 10px 16px; border-radius: 14px;
+  background: var(--mp-soft); border: 1px solid var(--mp-line, rgba(0,0,0,.08));
+  font-weight: 800; font-size: 14px;
+}
+.access-focus-bar[hidden] { display: none; }
+.access-focus-bar span { min-width: 0; overflow-wrap: anywhere; }
+
+/* «🔢 Código» dentro de Cuentas: el visor sale como ventana al centro, no como panel lateral */
+.cv-back.cv-pop { justify-content: center; align-items: center; padding: 16px; }
+.cv-back.cv-pop .cv-drawer { width: min(560px, 100%); height: auto; max-height: min(86vh, 640px); border-radius: 18px; overflow: hidden; }
+.cv-back.cv-pop .cv-body { min-height: 180px; }
+.cv-back.cv-pop .cv-mail { min-height: 320px; }

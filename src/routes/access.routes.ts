@@ -74,6 +74,7 @@ import { lanesStatus, laneIdOf } from "../services/codes-lanes";
 import { getCurrentTotp, normalizeTotpSecret } from "../utils/totp.util";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
+import { phoneSearchDigits, phoneMatches } from "../utils/phone.util";
 
 const router = Router();
 
@@ -1186,7 +1187,7 @@ router.get("/search", (req, res) => {
   const q = String(req.query.q ?? "").trim();
   if (!q) { res.json({ mode: "none", accounts: [], profiles: [] }); return; }
 
-  const looksLikePhone = /^\+?[\d\s-]{6,}$/.test(q);
+  const looksLikePhone = /^\+?[\d\s().-]{6,}$/.test(q) && q.replace(/\D/g, "").length >= 6;
 
   if (looksLikePhone) {
     const profiles = searchProfilesByPhone(q).map(profileWithStatus);
@@ -1194,9 +1195,9 @@ router.get("/search", (req, res) => {
     // (temporal) dejaba de salir aquí — la búsqueda decía que no tenía cuentas.
     const overrides = listManualOverridesByPhone(q).map(overrideWithStatus);
     // Vencidas (historial): solo los perfiles de ESTE cliente, debajo de las activas.
-    const d9 = q.replace(/\D/g, "").slice(-9);
+    const wanted = phoneSearchDigits(q);
     const archived = searchArchivedAccounts(q).slice(0, 30).map(a => ({
-      ...a, profiles: a.profiles.filter(p => String(p.clientPhone || "").replace(/\D/g, "").slice(-9) === d9),
+      ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), wanted)),
     }));
     res.json({ mode: "phone", profiles, overrides, archived });
     return;
@@ -1207,11 +1208,11 @@ router.get("/search", (req, res) => {
   // escribe por WhatsApp y solo da su correo.
   const customer = q.includes("@") ? findCustomerByEmail(q) : null;
   if (customer) {
-    const d9 = customer.phone.replace(/\D/g, "").slice(-9);
+    const d9 = phoneSearchDigits(customer.phone);
     const profiles = searchProfilesByPhone(customer.phone).map(profileWithStatus);
     const overrides = listManualOverridesByPhone(customer.phone).map(overrideWithStatus);
     const archived = searchArchivedAccounts(customer.phone).slice(0, 30).map(a => ({
-      ...a, profiles: a.profiles.filter(p => String(p.clientPhone || "").replace(/\D/g, "").slice(-9) === d9),
+      ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), d9)),
     }));
     res.json({ mode: "phone", profiles, overrides, archived, customer: { email: customer.email, phone: customer.phone } });
     return;
