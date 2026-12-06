@@ -227,7 +227,7 @@ router.post("/enter", async (req, res) => {
   const rawPhone = req.body?.phone !== undefined ? cleanPhone(req.body.phone) : null;
   const rawEmail = req.body?.email !== undefined ? cleanNewEmail(req.body.email) : null;
 
-  // 2.º paso del celular: {phone, email, smsToken}
+  // 2.º paso del celular: {phone, email}
   if (req.body?.phone !== undefined && req.body?.email !== undefined) {
     if (!rawPhone) return res.status(400).json({ message: "Escribe tu celular de 9 dígitos (empieza con 9)." });
     if (!rawEmail) return res.status(400).json({ message: "Ese correo no es válido. Revísalo." });
@@ -238,11 +238,8 @@ router.post("/enter", async (req, res) => {
       return res.status(409).json({ message: "Ese celular ya tiene un correo. Escribe tu celular de nuevo para recibir el código allí." });
     }
     if (existing) {
-      // Cliente antiguo sin correo: antes hay que probar que el celular es suyo (SMS).
-      const proven = peekResetToken(String(req.body?.smsToken ?? ""));
-      if (!proven || proven !== rawPhone.slice(-9)) {
-        return res.status(403).json({ message: "Primero confirma tu celular con el código del SMS.", needSms: true });
-      }
+      // Cliente antiguo sin correo: registra su correo y entra con el código que llega ahí
+      // (decisión del dueño: sin SMS). Con topes para que no se recorran celulares.
       if (!(allowHits("attach-ip", ip || "?", MAX_ATTACH_PER_IP_HOUR) && allowHits("attach-phone", rawPhone.slice(-9), MAX_ATTACH_PER_PHONE_HOUR))) {
         return res.status(429).json({ message: "Demasiados intentos. Prueba de nuevo en una hora o escríbenos en Soporte." });
       }
@@ -274,18 +271,8 @@ router.post("/enter", async (req, res) => {
   const c = findCustomerByPhone(phone);
   if (c && isCustomerSuspended(c)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
   if (!c) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
-  if (!c.email) {
-    // Celular antiguo sin correo: primero un SMS a ESE celular (prueba que es suyo); recién después se pide el correo.
-    if (!smsAvailable()) return res.status(503).json({ message: SMS_FAIL, whatsapp: true });
-    const sg = allowSmsSend(phone, ip);
-    if (!sg.ok) {
-      if (sg.reason === "global") return res.status(503).json({ message: SMS_FAIL, whatsapp: true });
-      if (sg.reason === "cooldown") return res.status(429).json({ message: `Espera ${sg.retryAfterSec} s para pedir otro código.`, retryAfterSeconds: sg.retryAfterSec });
-      return res.status(429).json({ message: "Pediste demasiados códigos hoy. Prueba mañana o escríbenos por WhatsApp.", retryAfterSeconds: sg.retryAfterSec, whatsapp: true });
-    }
-    if ((await issueSmsCode(phone)) !== "sent") return res.status(502).json({ message: SMS_FAIL, whatsapp: true });
-    return res.json({ ok: true, step: "sms", phone: phone.slice(-9), resendInSeconds: SMS_RESEND_SEC });
-  }
+  // Celular antiguo sin correo: se le pide el correo (el código llega a ese correo).
+  if (!c.email) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
   return reply(await startCode(req, c.email, { customerId: c.id }, true));
 });
 

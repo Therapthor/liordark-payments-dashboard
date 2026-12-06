@@ -1,0 +1,63 @@
+/* Fondo navideño «Bosque helado» — solo dentro de .band-bg (detrás de todo). */
+.store-band.nv .band-bg { z-index: 0; }
+.store-band.nv .band-bg > * { position: absolute; pointer-events: none; }
+.store-band.nv .band-circle { display: none; }
+
+/* Nieve con profundidad: lejos (chica, borrosa, lenta) → cerca (grande, rápida) */
+.nv-snow { inset: 0; }
+.nv-flake {
+  position: absolute; top: -24px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff 0%, #fff 45%, rgba(255,255,255,.75) 70%, rgba(255,255,255,0) 72%);
+  filter: drop-shadow(0 2px 3px rgba(120,80,20,.28));
+  animation: nvFall var(--dur) linear var(--delay) infinite;
+}
+.nv-flake.l0 { opacity: .55; filter: blur(.6px); }
+.nv-flake.l1 { opacity: .85; }
+.nv-flake.l2 { opacity: .95; filter: blur(.4px) drop-shadow(0 3px 4px rgba(120,80,20,.3)); }
+.nv-flake.cr { background: none; }
+.nv-flake.cr svg { width: 100%; height: 100%; display: block; animation: nvSpin calc(var(--dur) * .8) linear infinite; }
+@keyframes nvFall {
+  0%   { transform: translate3d(0, 0, 0); }
+  50%  { transform: translate3d(var(--sway), 220px, 0); }
+  100% { transform: translate3d(0, 460px, 0); }
+}
+@keyframes nvSpin { to { transform: rotate(360deg); } }
+
+.nv-hills { left: 0; right: 0; bottom: 0; width: 100%; height: 150px; filter: drop-shadow(0 -4px 10px rgba(120,80,20,.12)); }
+
+/* Escena principal: entre los textos y las fichas (PC); a la derecha (tablet) */
+.nv-scene { bottom: 82px; isolation: isolate; left: calc(50% + 20px); width: 230px; height: 170px; }
+.nv-side { bottom: 80px; width: 110px; }
+.nv-side.nv-r { left: calc(50% + 590px); }
+.nv-side.nv-l { right: calc(50% + 600px); }
+.nv-mango { display: block; width: 100%; height: auto; overflow: visible; }
+
+.nv-aurora { inset: -20% -10% 30% -10%;
+  background: radial-gradient(40% 60% at 20% 30%, rgba(124,222,190,.45), transparent 70%),
+              radial-gradient(35% 55% at 70% 20%, rgba(164,180,255,.45), transparent 70%),
+              radial-gradient(30% 50% at 90% 60%, rgba(255,201,60,.35), transparent 70%);
+  filter: blur(10px); animation: nvAurora 14s ease-in-out infinite alternate; }
+@keyframes nvAurora { to { transform: translateX(6%) scaleY(1.1); } }
+.nv-pine { display: block; width: calc(110px * var(--s, 1)); height: auto; filter: drop-shadow(0 8px 10px rgba(20,60,40,.25)); }
+.nv-forest { bottom: 76px; left: calc(50% + 230px); display: flex; align-items: flex-end; gap: 0; opacity: .5; filter: blur(.6px) saturate(.8); }
+.nv-forest .nv-pine { margin-left: -26px; }
+.store-band.nv-3 .nv-flake { filter: drop-shadow(0 2px 3px rgba(40,80,120,.35)); }
+.nv-s3 { left: calc(50% - 10px); width: 220px; }
+.nv-s3 .sled { position: absolute; left: 20px; bottom: 0; width: 170px; animation: nvSled 5s ease-in-out infinite; }
+.nv-s3 .sled .nv-mango { width: 108px; margin-left: 22px; margin-bottom: -16px; position: relative; }
+.nv-s3 .runner { width: 170px; display: block; }
+@keyframes nvSled { 0%, 100% { transform: translateX(0) rotate(0); } 50% { transform: translateX(18px) rotate(-2deg); } }
+
+/* Tablet: sin fichas a la derecha → escena a la derecha */
+@media (max-width: 1040px) {
+  .nv-scene { left: auto; right: 24px; }
+  .nv-side, .nv-forest { display: none; }
+}
+/* Celular: solo nieve, colinas y detalles chicos en la esquina */
+@media (max-width: 759px) {
+  .nv-scene { right: -18px; bottom: 34px; transform: scale(.52); transform-origin: 100% 100%; opacity: .95; }
+  .nv-hills { height: 70px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .store-band.nv .band-bg * { animation: none !important; }
+}
