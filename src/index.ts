@@ -27,6 +27,7 @@ import providerRoutes from "./routes/provider.routes";
 import stockRoutes from "./routes/stock.routes";
 import renewalsRoutes from "./routes/renewals.routes";
 import botFlowRoutes from "./routes/bot-flow.routes";
+import temporadasRoutes, { storeBannerHandler } from "./routes/temporadas.routes";
 import avisosRoutes, { storeAvisoHandler, wholesaleAvisoHandler, avisoImageHandler } from "./routes/avisos.routes";
 import reviewsRoutes from "./routes/reviews.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
@@ -141,6 +142,7 @@ apiRouter.use("/wholesaler/auth/register", loginRateLimit("mayorista-registro", 
 apiRouter.use("/auth", authRoutes);
 // Avisos (ventana con imagen): la arma el admin; la leen la tienda y el mayorista.
 apiRouter.use("/avisos", requireAuth, avisosRoutes);
+apiRouter.use("/temporadas", requireAuth, temporadasRoutes);
 apiRouter.use("/reviews", requireAuth, reviewsRoutes);
 apiRouter.use("/mail", requireAuth, mailConnectionsRoutes);
 apiRouter.use("/masivo", requireAuth, masivoRoutes);
@@ -150,6 +152,7 @@ apiRouter.use("/manguito-admin", requireAuth, manguitoAdminRoutes);
 apiRouter.use("/support-ai", requireAuth, supportAiAdminRoutes);
 apiRouter.use("/telegram", requireAuth, telegramRoutes);
 apiRouter.get("/store/aviso", storeAvisoHandler);
+apiRouter.get("/store/banner", storeBannerHandler);
 apiRouter.get("/wholesaler/aviso", requireWholesalerSession, wholesaleAvisoHandler);
 apiRouter.get("/aviso-img/:file", avisoImageHandler);
 apiRouter.use("/live", requireAuth, liveRoutes);
@@ -287,6 +290,10 @@ const panelStatic      = express.static(PANEL_DIR, {
       : LONG_CACHE_EXT.test(filePath) ? "public, max-age=604800" : "no-cache");
   },
 });
+const TP_PANEL_FILES: Record<string, string> = {
+  "/tp/temporadas.js": path.resolve(process.cwd(), "public-store/js/temporadas.js"),
+  "/tp/temporadas.css": path.resolve(process.cwd(), "public-store/css/temporadas.css"),
+};
 const wholesaleStatic  = express.static(path.resolve(process.cwd(), "public-wholesale"), noCacheHeaders);
 
 // liordark.com/codigo/<token> — página del link temporal de códigos.
@@ -379,6 +386,14 @@ app.use((req, res, next) => {
     if (PANEL_INDEX && req.method === "GET" && (req.path === "/" || req.path === "/index.html")) {
       res.setHeader("Cache-Control", "no-cache");
       res.type("html").send(PANEL_INDEX);
+      return;
+    }
+    // Motor de banners: el panel dibuja las vistas previas con el MISMO
+    // archivo que usa la tienda (public-store/), así nunca se desfasan.
+    const tpFile = req.method === "GET" ? TP_PANEL_FILES[req.path] : undefined;
+    if (tpFile) {
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(tpFile);
       return;
     }
     panelStatic(req, res, next);

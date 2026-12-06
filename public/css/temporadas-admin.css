@@ -1,0 +1,33 @@
+/* Configuración › 🎨 Banners de la tienda (panel admin) */
+.tp-top { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; justify-content: space-between; }
+.tp-now { font-size: 15px; color: var(--mp-ink, #2B1B0E); }
+.tp-tag { display: inline-block; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; background: var(--mp-soft, #F6EFE4); color: var(--mp-muted, #8A6E4B); vertical-align: middle; }
+.tp-tag.ev { background: var(--mp-peach-bg, #FFE4D6); color: var(--mp-peach-ink, #7A3518); }
+.tp-seg { display: inline-flex; background: var(--mp-soft, #F6EFE4); border-radius: 99px; padding: 4px; gap: 2px; }
+.tp-seg button { border: 0; background: transparent; padding: 9px 16px; border-radius: 99px; font-weight: 800; font-size: 14px; font-family: inherit; color: var(--mp-ink-2, #6E5638); cursor: pointer; }
+.tp-seg button.active { background: var(--mp-ink, #2B1B0E); color: #fff; }
+.tp-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.tp-tools a.btn-secondary { text-decoration: none; display: inline-flex; align-items: center; }
+.tp-ev { margin-top: 22px; background: var(--mp-card, #fff); border: 1px solid var(--mp-line, #F0E2C8); border-radius: var(--mp-r-card, 24px); padding: 18px; box-shadow: var(--mp-shadow-sm, 0 10px 24px -20px rgba(43,27,14,.6)); }
+.tp-ev.off { opacity: .72; }
+.tp-ev-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.tp-ev-head h3 { margin: 0; font-size: 18px; font-weight: 800; }
+.tp-ev-head h3 small { font-size: 12.5px; font-weight: 700; color: var(--mp-muted, #8A6E4B); margin-left: 6px; }
+.tp-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 14px; }
+.tp-dates input[type=number] { width: 64px; }
+.tp-dates select { width: auto; }
+.tp-dl { font-weight: 800; color: var(--mp-ink-2, #6E5638); }
+.tp-en { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-weight: 700; cursor: pointer; }
+.tp-dyn { flex-basis: 100%; color: var(--mp-muted, #8A6E4B); }
+.tp-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 12px; }
+@media (min-width: 900px) { .tp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.tp-card { border: 2px solid var(--mp-line, #F0E2C8); border-radius: 18px; padding: 8px; background: var(--mp-page, #FFF8EC); min-width: 0; }
+.tp-card.on { border-color: var(--mp-mango-deep, #FFB21A); box-shadow: 0 0 0 3px rgba(255,201,60,.35); }
+.tp-prevhost { width: 100%; background: var(--mp-soft, #F6EFE4); border-radius: 12px; overflow: hidden; }
+.tp-card-foot { padding: 10px 4px 4px; }
+.tp-card-name { font-size: 14.5px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.tp-card-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.tp-badge { padding: 2px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 800; }
+.tp-badge.now { background: var(--mp-green-bg, #E3F3E9); color: var(--mp-green-ink, #2E5A41); }
+.tp-badge.auto { background: var(--mp-mango, #FFC93C); color: #2B1B0E; }
+.tp-cal-note { margin: 8px 0 0; }

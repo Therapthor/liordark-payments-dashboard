@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="css/cat.css" />
 <link rel="stylesheet" href="css/rest.css" />
 <link rel="stylesheet" href="css/avisos-admin.css" />
+<link rel="stylesheet" href="css/temporadas-admin.css" />
 <link rel="stylesheet" href="css/reviews-admin.css" />
 <link rel="stylesheet" href="css/mail-admin.css" />
 </head>
@@ -821,6 +822,7 @@
           <button class="config-subnav-item" data-config-section="payment-methods">Métodos de pago</button>
           <button class="config-subnav-item" data-config-section="providers">Proveedores</button>
           <button class="config-subnav-item" data-config-section="avisos">📣 Avisos</button>
+          <button class="config-subnav-item" data-config-section="temporadas">🎨 Banners</button>
           <button class="config-subnav-item" data-config-section="reviews">⭐ Reseñas <span class="rvw-badge" id="reviews-pending-badge" hidden></span></button>
           <button class="config-subnav-item" data-config-section="mail">📧 Correos</button>
           <button class="config-subnav-item" data-config-section="marketing">📈 Publicidad</button>
@@ -1018,6 +1020,26 @@
           <ul id="payment-method-list" class="catalog-list"></ul>
           <p id="payment-method-empty" class="feed-empty" hidden>Todavía no hay métodos de pago.</p>
 
+        </div>
+
+        <!-- BANNERS POR TEMPORADA — fondo de la banda de la tienda. Ver js/temporadas-admin.js y routes/temporadas.routes.ts -->
+        <div id="config-section-temporadas" class="config-section" hidden>
+          <div class="panel-header standalone"><h2>🎨 Banners de la tienda</h2></div>
+          <p class="panel-hint">El fondo animado de arriba de la tienda (liordark.com). Cada fecha especial tiene 3 diseños. Solo cambia el fondo: los textos y botones siguen igual.</p>
+          <div class="panel">
+            <div class="tp-top">
+              <div class="tp-now" id="tp-now">Cargando…</div>
+              <div class="tp-seg" role="group" aria-label="Modo"><button type="button" id="tp-mode-manual">Manual</button><button type="button" id="tp-mode-auto">Automático según fecha</button></div>
+            </div>
+            <p class="panel-hint tp-cal-note" id="tp-mode-help"></p>
+            <div class="tp-tools">
+              <a class="btn-secondary btn-sm" href="https://liordark.com" target="_blank" rel="noopener">Ver en la tienda ↗</a>
+              <button class="btn-secondary btn-sm" type="button" id="tp-reset">Restablecer fechas</button>
+              <span class="tp-seg" role="group" aria-label="Tamaño de la vista previa"><button type="button" id="tp-view-desk" class="active">Computadora</button><button type="button" id="tp-view-mob">Celular</button></span>
+            </div>
+            <p class="form-error" id="tp-msg" hidden></p>
+          </div>
+          <div id="tp-list"><p class="panel-hint">Cargando…</p></div>
         </div>
 
         <div id="config-section-avisos" class="config-section" hidden>
@@ -2436,6 +2458,7 @@
   <script src="js/soporte-ia-admin.js"></script>
   <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>
+  <script src="js/temporadas-admin.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
