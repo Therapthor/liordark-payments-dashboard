@@ -315,11 +315,14 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     const keptUnits = () => units.filter(u => !dropList.has(u) && (renewList.has(u) || !due(u)) && (u.policy !== "renewOnly"));
     for (const { p, u } of movers) {
       const aligned = u.policy === "normal"; // perfiles: la cuenta destino dura hasta la fecha del cliente y se alinea al ciclo
-      const targets = keptUnits()
+      const pool = keptUnits()
         .filter(t => t.id !== u.id && !t.paused && (u.policy === "rotate" ? t.policy === "rotate" : t.policy === "normal"))
-        .filter(t => !t.providerDate || t.providerDate > tomorrow || renewList.has(t))
-        // Nunca a una cuenta que vence antes que el cliente, salvo que se vaya a renovar.
-        .filter(t => !aligned || !t.providerDate || !p.date || renewList.has(t) || t.providerDate >= p.date)
+        .filter(t => !t.providerDate || t.providerDate > tomorrow || renewList.has(t));
+      // Mejor una cuenta que dure hasta la fecha del cliente (o que se vaya a
+      // renovar). Si no hay ninguna con lugar (plan largo, p. ej. anual), una
+      // que sigue: se renovará en su ciclo mientras tenga clientes que siguen.
+      const lasting = pool.filter(t => !aligned || !t.providerDate || !p.date || renewList.has(t) || t.providerDate >= p.date);
+      const targets = (lasting.some(t => t.profiles.some(isFree)) ? lasting : pool)
         .flatMap(t => t.profiles.filter(isFree).map(q => ({ q, t, fit: aligned ? alignRank(p.date, t.providerDate) : null })))
         .sort((x, y) => {
           // Perfiles: primero la cuenta a cuyo ciclo mejor le cae la fecha del cliente (regalo máx. 3 días).

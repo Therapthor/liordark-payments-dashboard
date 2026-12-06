@@ -1382,16 +1382,17 @@ export function listAccountsWithFreeProfiles(platform: string, minFree: number, 
  *  cliente que no son stock de un mayorista, en cuentas vigentes de la
  *  plataforma (al menos uno por cuenta). */
 export function listPlacementSlots(platform: string, todayISO: string):
-  { id: number; email: string; expiresAt: string | null; freeCount: number; renewing: boolean }[] {
+  { id: number; email: string; expiresAt: string | null; freeCount: number; renewing: boolean; dropping: boolean }[] {
   return (db.prepare(`
     SELECT a.id AS id, a.email AS email, a.expires_at AS expiresAt, COUNT(p.id) AS freeCount,
-           (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at) AS renewing
+           (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at) AS renewing,
+           (a.brain_action = 'drop' AND a.brain_action_for = a.expires_at) AS dropping
     FROM access_accounts a
     JOIN access_profiles p ON p.account_id = a.id AND p.client_phone = '' AND p.wholesaler_id IS NULL
     WHERE a.platform = ? AND a.has_profiles = 1 AND (a.expires_at IS NULL OR a.expires_at >= ?) AND a.sale_paused = 0
     GROUP BY a.id
-  `).all(platform.trim().toUpperCase(), todayISO) as { id: number; email: string; expiresAt: string | null; freeCount: number; renewing: number }[])
-    .map(r => ({ ...r, renewing: r.renewing === 1 }));
+  `).all(platform.trim().toUpperCase(), todayISO) as { id: number; email: string; expiresAt: string | null; freeCount: number; renewing: number; dropping: number }[])
+    .map(r => ({ ...r, renewing: r.renewing === 1, dropping: r.dropping === 1 }));
 }
 
 /** Coloca a un cliente (sin cuenta de origen — ej. un pendiente de cuenta

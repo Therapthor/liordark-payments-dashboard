@@ -414,7 +414,8 @@ function ddmm(dateISO: string): string {
 export const assignPendingClients = db.transaction((): AssignPendingResult => {
   const today = limaTodayISO();
   const result: AssignPendingResult = { assigned: 0, stillPending: 0, assignedList: [], notPlaced: [] };
-  const slotsByPlatform = new Map<string, { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean }[]>();
+  const slotsByPlatform = new Map<string, { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean; dropping: boolean }[]>();
+  const tomorrow = addDaysISO(today, 1);
   const pending = [...listPendingAssignments()].sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.id - y.id);
 
   for (const pend of pending) {
@@ -422,7 +423,7 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
     if (!slots) {
       // Las que vencen antes primero; sin fecha, al final.
       slots = listPlacementSlots(pend.platform, today)
-        .map(a => ({ id: a.id, email: a.email, expiresAt: a.expiresAt, free: a.freeCount, renewing: a.renewing }))
+        .map(a => ({ id: a.id, email: a.email, expiresAt: a.expiresAt, free: a.freeCount, renewing: a.renewing, dropping: a.dropping }))
         .sort((x, y) => (x.expiresAt ?? "9999-12-31").localeCompare(y.expiresAt ?? "9999-12-31") || x.id - y.id);
       slotsByPlatform.set(pend.platform, slots);
     }
@@ -433,12 +434,17 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
     // la que mejor le cae a su ciclo (regalo de hasta 3 días, nunca se quitan días).
     const aligned = isBrainPlatform(pend.platform) && !isRotatePlatform(pend.platform) && !isSingleBrainPlatform(pend.platform);
 
-    let placed: { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean } | null = null;
+    let placed: { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean; dropping: boolean } | null = null;
     let placedDate = pend.expiresAt;
     for (;;) {
       let target: (typeof slots)[number] | undefined;
       if (aligned) {
-        const fits = slots.filter(t => t.free > 0 && (!t.expiresAt || t.renewing || t.expiresAt >= pend.expiresAt));
+        let fits = slots.filter(t => t.free > 0 && (!t.expiresAt || t.renewing || t.expiresAt >= pend.expiresAt));
+        // Plan largo (p. ej. anual): ninguna cuenta mensual dura hasta su fecha.
+        // Va a una cuenta que sigue (no vence mañana ni está marcada para
+        // dejarse vencer): el cerebro la renueva mientras tenga clientes que
+        // siguen (las de clientes anuales siempre se renuevan).
+        if (fits.length === 0) fits = slots.filter(t => t.free > 0 && !t.dropping && (!t.expiresAt || t.expiresAt > tomorrow));
         // sort estable: el orden de antes (la que vence antes) queda como desempate
         target = fits.map((t, i) => ({ t, i, fit: alignRank(pend.expiresAt, t.expiresAt) }))
           .sort((x, y) => x.fit.rank - y.fit.rank || x.i - y.i)[0]?.t;
@@ -460,12 +466,12 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
     }
 
     if (!placed) {
-      const withRoom = slots.filter(t => t.free > 0);
+      const withRoom = slots.filter(t => t.free > 0 && !(aligned && (t.dropping || (!!t.expiresAt && t.expiresAt <= tomorrow))));
       const latest = withRoom.map(t => t.expiresAt ?? "").sort().pop() ?? "";
       result.notPlaced.push({
         ...base,
         reason: withRoom.length === 0
-          ? `No hay cupos libres de ${pend.platform}`
+          ? `No hay cupos libres de ${pend.platform}${aligned ? " en cuentas que siguen (sube cuentas nuevas)" : ""}`
           : `Las cuentas con cupo de ${pend.platform} vencen el ${ddmm(latest)}; necesita una que dure hasta el ${ddmm(aligned ? pend.expiresAt : need)} (pagó hasta el ${ddmm(pend.expiresAt)})`,
       });
       continue;
