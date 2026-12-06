@@ -2,7 +2,7 @@ import { db } from "../db/db";
 import { findCustomerByPhone, welcomePending, markWelcomeSent, type Customer } from "../db/customer.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { sendEmail, type EmailKind } from "./email.service";
-import { MANGO, mangoEmail, infoBox, infoRows, para, note, esc, STORE_URL } from "./mango-email";
+import { mangoEmail, infoBox, infoRows, para, note, codeBoxes, esc, STORE_URL, type MangoTone } from "./mango-email";
 
 // ─────────────────────────────────────────────────────────────
 // CORREOS AL CLIENTE (diseño Mango Pro, ver mango-email.ts) — solo a quien
@@ -47,15 +47,15 @@ export function updateEmailSubject(type: UpdateEmailType, platform: string, mess
   return isPinMessage(message) ? `🔐 PIN nuevo en tu perfil de ${name}` : `🛠️ Novedades de tu soporte de ${name}`;
 }
 
-function heading(type: UpdateEmailType, message: string): { kicker: string; title: string; intro: string } {
-  if (type === "account_replaced") return { kicker: "Cambio de cuenta", title: "Te dimos una cuenta nueva", intro: "Estos son tus nuevos datos de acceso. Tu fecha de vencimiento no cambia." };
-  if (type === "password_changed") return { kicker: "Contraseña nueva", title: "Tu cuenta tiene contraseña nueva", intro: "Usa estos datos la próxima vez que ingreses." };
-  if (type === "support_resolved") return { kicker: "Soporte", title: "Tu reporte quedó atendido", intro: "Esto es lo que hicimos con tu cuenta:" };
-  if (type === "renewed") return { kicker: "Renovación", title: "¡Tu renovación está activa!", intro: "Ya puedes seguir usando tu cuenta con normalidad." };
-  if (type === "manguito") return { kicker: "Manguito Pro", title: "Un aviso de tu Manguito Pro", intro: "" };
+function heading(type: UpdateEmailType, message: string): { kicker: string; title: string; intro: string; tone: MangoTone; icon: string } {
+  if (type === "account_replaced") return { kicker: "Cambio de cuenta", title: "Te dimos una cuenta nueva", intro: "Estos son tus nuevos datos de acceso. Tu fecha de vencimiento no cambia.", tone: "sky", icon: "🔁" };
+  if (type === "password_changed") return { kicker: "Contraseña nueva", title: "Tu cuenta tiene contraseña nueva", intro: "Usa estos datos la próxima vez que ingreses.", tone: "ink", icon: "🔑" };
+  if (type === "support_resolved") return { kicker: "Soporte", title: "Tu reporte quedó atendido", intro: "Esto es lo que hicimos con tu cuenta:", tone: "leaf", icon: "✅" };
+  if (type === "renewed") return { kicker: "Renovación", title: "¡Tu renovación está activa!", intro: "Ya puedes seguir usando tu cuenta con normalidad.", tone: "leaf", icon: "🔄" };
+  if (type === "manguito") return { kicker: "Manguito Pro", title: "Un aviso de tu Manguito Pro", intro: "", tone: "mango", icon: "🥭" };
   return isPinMessage(message)
-    ? { kicker: "PIN nuevo", title: "Tu perfil tiene PIN nuevo", intro: "Lo necesitarás para entrar a tu perfil." }
-    : { kicker: "Soporte", title: "Novedades de tu reporte", intro: "Así va tu soporte:" };
+    ? { kicker: "PIN nuevo", title: "Tu perfil tiene PIN nuevo", intro: "Lo necesitarás para entrar a tu perfil.", tone: "ink", icon: "🔐" }
+    : { kicker: "Soporte", title: "Novedades de tu reporte", intro: "Así va tu soporte:", tone: "sky", icon: "🛠️" };
 }
 
 /** «📧 Correo: x» → fila de datos; el resto, párrafos. */
@@ -82,6 +82,8 @@ export function updateEmailHtml(type: UpdateEmailType, platform: string, message
     kicker: `${h.kicker} · ${platformTitle(platform)}`,
     title: h.title,
     intro: h.intro,
+    tone: h.tone,
+    icon: h.icon,
     body: messageBody(message),
     cta: type === "manguito" ? { label: "Abrir Manguito Pro", url: STORE_URL + "manguito/" } : { label: "Ver mis cuentas", url: STORE_URL },
   });
@@ -115,7 +117,9 @@ export async function emailSupportChatReply(clientPhone: string, text: string): 
       kicker: "Soporte",
       title: "Tienes una respuesta de Soporte",
       intro: "Esto te escribió el equipo de Liordark:",
-      body: infoBox(`<tr><td style="padding: 6px 0 0;">${para(esc(clean).replace(/\n/g, "<br>"))}</td></tr>`),
+      tone: "sky",
+      icon: "💬",
+      body: infoBox(`<tr><td style="padding: 0 2px;">${para(esc(clean).replace(/\n/g, "<br>"))}</td></tr>`, { title: "💬 Mensaje de Soporte" }),
       cta: { label: "Abrir liordark.com", url: STORE_URL },
       footnote: "Entra a «Soporte» en la tienda para seguir la conversación.",
     });
@@ -164,6 +168,8 @@ export function purchaseEmail(accounts: DeliveredAccount[], welcome?: { phone: s
     { label: "PIN del perfil", value: a.pin, mono: true },
   ]), { title: platformTitle(a.platform), tag: a.expiresAt ? `Vence ${ddmmyyyy(a.expiresAt)}` : "" })).join("");
   const html = mangoEmail({
+    tone: "leaf",
+    icon: welcome ? "🥭" : "🎉",
     preheader: welcome ? "Gracias por tu primera compra: aquí están tus datos de acceso." : `Tus datos de acceso de ${names.join(", ")}`,
     kicker: welcome ? "Bienvenido · Compra confirmada" : "Compra confirmada",
     title: welcome ? "¡Bienvenido a Manguitope! 🎉" : many ? "¡Tus cuentas están listas! 🎉" : "¡Tu cuenta está lista! 🎉",
@@ -230,6 +236,8 @@ export function welcomeEmail(customer: Pick<Customer, "phone" | "email">): { sub
   return {
     subject: "🥭 ¡Bienvenido a Manguitope! Tu cuenta está lista",
     html: mangoEmail({
+      tone: "mango",
+      icon: "🥭",
       preheader: "Ya puedes comprar, renovar y ver tus cuentas cuando quieras.",
       kicker: "Bienvenido",
       title: "¡Tu cuenta en Manguitope está lista!",
@@ -258,6 +266,8 @@ export function pinResetEmail(url: string, minutes: number): { subject: string; 
   return {
     subject: "🔑 Crea tu PIN nuevo de Manguitope",
     html: mangoEmail({
+      tone: "ink",
+      icon: "🔑",
       preheader: `Tu enlace para crear un PIN nuevo (vale ${minutes} minutos).`,
       kicker: "Restablecer PIN",
       title: "Crea tu PIN nuevo",
@@ -277,17 +287,16 @@ export function loginCodeEmail(code: string, purpose: "register" | "login" | "ve
     login:    { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
     verify:   { kicker: "Confirmar correo", title: "Confirma tu correo", intro: "Escribe este código en la tienda para confirmar que este correo es tuyo." },
   }[purpose];
-  const box = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 4px 0 14px;"><tr>
-    <td align="center" style="background: ${MANGO.soft}; border-radius: 18px; padding: 20px 10px; font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 38px; font-weight: bold; letter-spacing: 12px; color: ${MANGO.ink};">${esc(code)}</td>
-  </tr></table>`;
   return {
     subject: `Tu código de Liordark: ${code}`,
     html: mangoEmail({
+      tone: "ink",
+      icon: purpose === "verify" ? "✉️" : "🔐",
       preheader: `Tu código es ${code} (vale 10 minutos).`,
       kicker: texts.kicker,
       title: texts.title,
       intro: texts.intro,
-      body: box + note("⏱️ Vale <b>10 minutos</b> y sirve <b>una sola vez</b>. No lo compartas con nadie: nosotros nunca te lo pedimos."),
+      body: codeBoxes(code) + note("⏱️ Vale <b>10 minutos</b> y sirve <b>una sola vez</b>. No lo compartas con nadie: nosotros nunca te lo pedimos."),
       footnote: "¿No lo pediste? Ignora este correo: sin el código nadie puede entrar a tu cuenta.",
     }),
   };
@@ -297,6 +306,8 @@ export function emailChangedNotice(newEmailMasked: string): { subject: string; h
   return {
     subject: "Cambiaste el correo de tu cuenta de Liordark",
     html: mangoEmail({
+      tone: "coral",
+      icon: "🛡️",
       preheader: "Tu cuenta ahora usa otro correo para entrar.",
       kicker: "Aviso de seguridad",
       title: "Cambiaste tu correo",

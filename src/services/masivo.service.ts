@@ -108,6 +108,8 @@ export function renderMasivoEmail(subject: string, message: string): { html: str
     .map(t => para(esc(t).replace(/\n/g, "<br>"))).join("");
   const html = mangoEmail({
     preheader: "Ahora todo se hace en liordark.com",
+    tone: "mango",
+    icon: "📣",
     kicker: "Aviso importante",
     title: subject,
     body,
