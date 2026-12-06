@@ -12,6 +12,10 @@
 // enlace; un navegador a la vez y se cierra al terminar.
 // ─────────────────────────────────────────────────────────────
 
+import fs from "fs";
+import os from "os";
+import path from "path";
+
 export type BrowserOutcome = { ran: false; why: string } | { ran: true; detail: string };
 
 /** Texto de la página final que confirma la aprobación. */
@@ -60,13 +64,19 @@ async function attempt(url: string, allowDoc: (u: string) => boolean): Promise<B
   const puppeteer = await loadPuppeteer();
   if (!puppeteer) return { ran: false, why: "sin_puppeteer" };
   let browser: any = null;
+  // Perfil nuevo y vacío en cada aprobación (sin cookies, caché ni sesión de
+  // la anterior); se borra entero al terminar (ver «finally»).
+  let profileDir = "";
+  try { profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "aprobar-solo-")); } catch { profileDir = ""; }
   try {
     browser = await puppeteer.launch({
       headless: true,
+      ...(profileDir ? { userDataDir: profileDir } : {}),
       args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run", "--no-zygote", "--lang=es-PE"],
       ...(process.env.AUTO_APPROVE_CHROME ? { executablePath: process.env.AUTO_APPROVE_CHROME } : {}),
     });
   } catch {
+    removeProfile(profileDir);
     return { ran: false, why: "sin_navegador" };
   }
   try {
@@ -104,8 +114,29 @@ async function attempt(url: string, allowDoc: (u: string) => boolean): Promise<B
     return { ran: true, detail: "error_navegador" };
   } finally {
     try { await browser?.close(); } catch { /* ya cerrado */ }
+    removeProfile(profileDir);
   }
 }
+
+/** Borra la carpeta temporal del perfil (caché, cookies, historial). Solo
+ *  carpetas creadas aquí: dentro de la carpeta temporal y con nuestro prefijo. */
+function removeProfile(dir: string): void {
+  if (!dir) return;
+  const tmp = path.resolve(os.tmpdir());
+  const abs = path.resolve(dir);
+  if (path.dirname(abs) !== tmp || !path.basename(abs).startsWith("aprobar-solo-")) return;
+  try { fs.rmSync(abs, { recursive: true, force: true, maxRetries: 3 }); } catch { /* se limpia en el próximo arranque */ }
+}
+
+/** Al arrancar: borra perfiles que hayan quedado de un corte (reinicio a mitad). */
+export function cleanLeftoverProfiles(): void {
+  try {
+    for (const name of fs.readdirSync(os.tmpdir())) {
+      if (name.startsWith("aprobar-solo-")) removeProfile(path.join(os.tmpdir(), name));
+    }
+  } catch { /* sin carpeta temporal */ }
+}
+cleanLeftoverProfiles();
 
 /** Uno a la vez (el servidor tiene poca memoria). */
 export function approveWithBrowser(url: string, allowDoc: (u: string) => boolean): Promise<BrowserOutcome> {
