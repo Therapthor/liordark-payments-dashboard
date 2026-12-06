@@ -2,6 +2,7 @@ import { db } from "../db/db";
 import { findCustomerByPhone, welcomePending, markWelcomeSent, type Customer } from "../db/customer.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { sendEmail, type EmailKind } from "./email.service";
+import { htmlToText } from "./email-text";
 import { mangoEmail, infoBox, infoRows, para, note, codeBoxes, esc, STORE_URL, type MangoTone } from "./mango-email";
 
 // ─────────────────────────────────────────────────────────────
@@ -281,15 +282,13 @@ export function pinResetEmail(url: string, minutes: number): { subject: string; 
 
 // ── Código de acceso (entrar / activar cuenta / confirmar correo) ──
 
-export function loginCodeEmail(code: string, purpose: "register" | "login" | "verify"): { subject: string; html: string } {
+export function loginCodeEmail(code: string, purpose: "register" | "login" | "verify"): { subject: string; html: string; text: string } {
   const texts = {
     register: { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
     login:    { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
     verify:   { kicker: "Confirmar correo", title: "Confirma tu correo", intro: "Escribe este código en la tienda para confirmar que este correo es tuyo." },
   }[purpose];
-  return {
-    subject: `Tu código de Liordark: ${code}`,
-    html: mangoEmail({
+  const html = mangoEmail({
       tone: "ink",
       icon: purpose === "verify" ? "✉️" : "🔐",
       preheader: `Tu código es ${code} (vale 10 minutos).`,
@@ -298,7 +297,12 @@ export function loginCodeEmail(code: string, purpose: "register" | "login" | "ve
       intro: texts.intro,
       body: codeBoxes(code) + note("⏱️ Vale <b>10 minutos</b> y sirve <b>una sola vez</b>. No lo compartas con nadie: nosotros nunca te lo pedimos."),
       footnote: "¿No lo pediste? Ignora este correo: sin el código nadie puede entrar a tu cuenta.",
-    }),
+  });
+  return {
+    subject: `Tu código de Liordark: ${code}`,
+    html,
+    // El texto empieza por el código (es lo que muestran las vistas previas sin HTML).
+    text: `Tu código de Liordark: ${code}\n\n` + htmlToText(html, { dropCode: true }),
   };
 }
 

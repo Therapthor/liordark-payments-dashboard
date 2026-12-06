@@ -31,6 +31,7 @@ import temporadasRoutes, { storeBannerHandler } from "./routes/temporadas.routes
 import avisosRoutes, { storeAvisoHandler, wholesaleAvisoHandler, avisoImageHandler } from "./routes/avisos.routes";
 import reviewsRoutes from "./routes/reviews.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
+import { resendWebhookHandler } from "./routes/resend-webhook.routes";
 import masivoRoutes from "./routes/masivo.routes";
 import { resumeMasivoOnBoot } from "./services/masivo.service";
 import { startSystemChecks } from "./services/system-alerts.service";
@@ -118,6 +119,9 @@ app.use((_req, res, next) => {
   if (env.NODE_ENV === "production") res.setHeader("Strict-Transport-Security", "max-age=15552000");
   next();
 });
+// Webhook de Resend (estado de entrega de los correos): necesita el cuerpo CRUDO
+// para verificar la firma Svix, por eso va ANTES de express.json().
+app.post("/api/resend/webhook", express.raw({ type: () => true, limit: "256kb" }), resendWebhookHandler);
 app.use(express.json());
 app.use(cookieParser());
 

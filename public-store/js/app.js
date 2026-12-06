@@ -210,13 +210,74 @@
     showAuthCard("code-card");
     startCooldown(document.getElementById("code-resend"), resendIn || 60, "Reenviar", "auth");
     setTimeout(() => input.focus(), 50);
+    startCodeWatch(flow);
   }
+
+  // ── Estado del correo y ayuda en «Escribe tu código» ──
+  // Cada ~5 s se pregunta si el correo llegó o rebotó (solo si el dueño activó el aviso de Resend;
+  // si no, el servidor siempre dice «enviado»). A los 25 s sin escribir el código aparece «¿No te llegó?».
+  let codeWatch = { poll: null, help: null, sync: null, ticket: "", n: 0 };
+  function stopCodeWatch() {
+    clearTimeout(codeWatch.poll); clearTimeout(codeWatch.help); clearInterval(codeWatch.sync);
+    codeWatch = { poll: null, help: null, sync: null, ticket: "", n: 0 };
+  }
+  function paintDelivery(state) {
+    const box = document.getElementById("code-delivery");
+    const txt = document.getElementById("code-delivery-text");
+    const change = document.getElementById("code-delivery-change");
+    const MSG = {
+      delivered: ["ok", "✓ Llegó a tu correo. Si no lo ves, revisa Spam o Promociones y busca «Liordark»."],
+      bounced: ["bad", "Ese correo no existe o rebotó. Revisa que esté bien escrito."],
+      delayed: ["warn", "Tu correo se está demorando. Espera un momento o reenvíalo."],
+    }[state];
+    box.hidden = !MSG;
+    if (!MSG) return;
+    box.className = "code-delivery " + MSG[0];
+    txt.textContent = MSG[1];
+    change.hidden = state !== "bounced";
+  }
+  function startCodeWatch(flow) {
+    stopCodeWatch();
+    paintDelivery("sent");
+    const help = document.getElementById("code-help");
+    help.hidden = true;
+    if (flow.kind === "sms") return;
+    const mail = document.getElementById("code-help-mail");
+    mail.textContent = flow.shown || "";
+    const mine = flow.ticket;
+    codeWatch.ticket = mine;
+    const poll = async () => {
+      if (!codeFlow || codeFlow.ticket !== mine || codeWatch.ticket !== mine) return;
+      try {
+        const r = await api("/auth/enter-status?ticket=" + encodeURIComponent(mine));
+        if (!codeFlow || codeFlow.ticket !== mine) return;
+        paintDelivery(r.state);
+        if (r.state === "bounced") { showCodeHelp(); return; }
+        if (r.state === "delivered") return;
+      } catch { /* se vuelve a intentar */ }
+      if (++codeWatch.n < 110) codeWatch.poll = setTimeout(poll, 5000);
+    };
+    codeWatch.poll = setTimeout(poll, 3000);
+    codeWatch.help = setTimeout(showCodeHelp, 25000);
+  }
+  function showCodeHelp() {
+    if (!codeFlow || codeFlow.kind === "sms") return;
+    document.getElementById("code-help").hidden = false;
+    clearInterval(codeWatch.sync);
+    // «Reenviar» de la ayuda copia el estado (espera incluida) del botón de siempre.
+    const main = document.getElementById("code-resend"), mirror = document.getElementById("code-help-resend");
+    const sync = () => { mirror.textContent = main.textContent; mirror.disabled = main.disabled; };
+    sync();
+    codeWatch.sync = setInterval(sync, 500);
+  }
+  function changeCodeEmail() { codeFlow = null; stopCodeWatch(); showStartCard(); }
 
   function cooldownFrom(err) {
     return err && err.data && err.data.retryAfterSeconds && err.data.retryAfterSeconds <= 600 ? err.data.retryAfterSeconds : 0;
   }
 
   function closeAuthModal() {
+    stopCodeWatch();
     document.getElementById("auth-modal").hidden = true;
   }
 
@@ -229,6 +290,7 @@
   }
 
   function hideAllAuthCards() {
+    stopCodeWatch();
     ["start-card", "code-card", "email-card", "confirm-card"].forEach(id => {
       document.getElementById(id).hidden = true;
     });
@@ -353,7 +415,10 @@
   }
 
   function initAuthToggle() {
-    document.getElementById("code-back").addEventListener("click", () => { codeFlow = null; showStartCard(); });
+    document.getElementById("code-back").addEventListener("click", changeCodeEmail);
+    document.getElementById("code-help-change").addEventListener("click", changeCodeEmail);
+    document.getElementById("code-delivery-change").addEventListener("click", changeCodeEmail);
+    document.getElementById("code-help-resend").addEventListener("click", () => document.getElementById("code-resend").click());
     document.getElementById("email-back").addEventListener("click", () => { enterPhone = ""; showStartCard(); });
     document.getElementById("confirm-other").addEventListener("click", () => { confirmInfo = null; showStartCard(); });
     document.getElementById("nav-login-btn").addEventListener("click", () => { pendingAfterAuth = null; openAuthModal(); });
@@ -528,6 +593,7 @@
         const ok = document.getElementById("code-error");
         ok.textContent = "Código nuevo enviado.";
         ok.hidden = false;
+        if (codeFlow.kind !== "sms") { const wasHelp = !document.getElementById("code-help").hidden; startCodeWatch(codeFlow); if (wasHelp) showCodeHelp(); }
       } catch (err) {
         setFormError("code-error", err.message);
         startCooldown(btn, cooldownFrom(err), "Reenviar", "auth");

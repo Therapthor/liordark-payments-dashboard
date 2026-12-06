@@ -31,6 +31,7 @@ import {
 import { db } from "../db/db";
 import { allowSend, allowVerify, allowHits, maskEmailDots, issueCode, verifyCode, newTicket, pendingRegistration, RESEND_COOLDOWN_SEC, type Gate } from "../services/email-login.service";
 import { sendEmail, maskEmail } from "../services/email.service";
+import { deliveryStateForTicket } from "../services/resend-webhook.service";
 import { isPhoneBlocked, isIpBlocked, countRegistrationsFromIp, logRegistration, ipLoginFailures, setIpLoginFailures, phoneHasAccounts, hasLoginPass, rememberLoginFailureIp } from "../db/security.repository";
 import { checkLockout, nextCustomerLockoutState, lockoutDurationText } from "../services/login-lockout.service";
 import { clientIp, isPublicIp } from "../services/security.service";
@@ -303,6 +304,25 @@ router.post("/enter-resend", async (req, res) => {
   const sent = await issueCode({ purpose: "register", email: pending.email, phone: pending.phone, customerId: row?.customer_id ?? undefined, ticket });
   if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
   res.json({ ok: true, resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+// GET /enter-status?ticket=… → { state } del último correo de ESE ticket (solo el estado: sin
+// direcciones ni datos). Un ticket que no existe responde igual que uno recién creado.
+const statusHits = new Map<string, { n: number; since: number }>();
+function allowStatusPoll(key: string, max: number): boolean {
+  const now = Date.now();
+  if (statusHits.size > 5000) for (const [k, v] of statusHits) if (now - v.since > 10 * 60_000) statusHits.delete(k);
+  const cur = statusHits.get(key);
+  if (!cur || now - cur.since > 10 * 60_000) { statusHits.set(key, { n: 1, since: now }); return true; }
+  return ++cur.n <= max;
+}
+router.get("/enter-status", (req, res) => {
+  const ticket = String(req.query.ticket ?? "");
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(ticket)) return res.json({ state: "sending" });
+  if (!allowStatusPoll("t:" + ticket, 200) || !allowStatusPoll("ip:" + clientIp(req), 1500)) {
+    return res.status(429).json({ message: "Muchas consultas.", retryAfterSeconds: 30 });
+  }
+  res.json({ state: deliveryStateForTicket(ticket) });
 });
 
 router.post("/enter-verify", async (req, res) => {

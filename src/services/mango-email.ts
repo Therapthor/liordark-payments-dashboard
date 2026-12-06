@@ -73,7 +73,7 @@ export function infoBox(rowsHtml: string, head?: { title: string; tag?: string; 
 export function codeBoxes(code: string): string {
   const cells = String(code).split("").map(d => `<td width="64" align="center" style="width: 64px; background: ${MANGO.soft}; border: 2px solid ${MANGO.band}; border-radius: 14px; padding: 14px 0; font-family: ${MONO}; font-size: 34px; line-height: 38px; font-weight: bold; color: ${MANGO.ink};">${esc(d)}</td>`)
     .join(`<td width="10" style="width: 10px; font-size: 0;">&nbsp;</td>`);
-  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin: 4px auto 16px;"><tr>${cells}</tr></table>`;
+  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" data-code="${esc(code)}" style="margin: 4px auto 16px;"><tr>${cells}</tr></table>`;
 }
 
 /** Párrafo de texto normal dentro del correo. */

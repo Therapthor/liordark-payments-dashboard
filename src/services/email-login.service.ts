@@ -146,8 +146,8 @@ export async function issueCode(p: {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(p.purpose, email, p.customerId ?? null, p.phone ?? "", p.ticket ?? "", salt + ":" + hashCode(salt, code), now + CODE_TTL_MS, now);
   })();
-  const { subject, html } = loginCodeEmail(code, p.purpose);
-  const sent = await sendEmail(email, subject, html);
+  const { subject, html, text } = loginCodeEmail(code, p.purpose);
+  const sent = await sendEmail(email, subject, html, { kind: "access_code", text, ref: p.ticket });
   if (!sent) console.warn("⚠️ código de acceso no enviado a", maskEmail(email));
   return sent;
 }

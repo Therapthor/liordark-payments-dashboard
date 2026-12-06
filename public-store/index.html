@@ -52,9 +52,26 @@
           <p class="form-error" id="code-error" hidden></p>
           <button type="submit" class="btn-primary btn-block" id="code-submit">Entrar</button>
         </form>
+        <div class="code-delivery" id="code-delivery" role="status" aria-live="polite" hidden>
+          <span id="code-delivery-text"></span>
+          <button class="code-delivery-btn" id="code-delivery-change" type="button" hidden>Cambiar correo</button>
+        </div>
         <div class="code-actions">
           <button class="btn-link-small" id="code-resend" type="button">Reenviar</button>
           <button class="btn-link-small" id="code-back" type="button">Cambiar</button>
+        </div>
+        <div class="code-help" id="code-help" hidden>
+          <b class="code-help-title">¿No te llegó?</b>
+          <ul>
+            <li>Revisa <b>Spam</b> y <b>Promociones</b>.</li>
+            <li>Busca «<b>Liordark</b>» en tu correo.</li>
+            <li>Lo enviamos a: <b class="code-help-mail" id="code-help-mail"></b><br><span>¿Está bien escrito?</span></li>
+          </ul>
+          <div class="code-help-acts">
+            <button class="code-help-btn" id="code-help-resend" type="button">Reenviar</button>
+            <button class="code-help-btn" id="code-help-change" type="button">Cambiar correo</button>
+          </div>
+          <a class="code-help-wa" id="code-help-wa" href="https://wa.me/51963081436" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>
         </div>
       </div>
 

@@ -67,3 +67,9 @@
 .mail-stats-table th { border-top: 0; color: #8A6E4B; font-size: 12.5px; }
 .mail-stats-table td.bad { color: #C0391B; font-weight: 700; }
 .mail-stats-table tr.total td { font-weight: 700; }
+
+/* Estado de entrega (webhook de Resend) */
+.rw-steps { margin: 10px 0 12px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: #2B1B0E; }
+.rw-steps li { margin-bottom: 4px; }
+.rw-steps code { background: #FFF1C7; border-radius: 6px; padding: 1px 6px; font-size: 12.5px; word-break: break-all; }
+#rw-totals { margin-top: 10px; }

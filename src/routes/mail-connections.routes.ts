@@ -4,12 +4,24 @@ import {
   startOutlookLogin, outlookLoginStatus, connectGmail, testMailConnection,
 } from "../services/mail-connections.service";
 import { emailStatsLast7Days } from "../services/email.service";
+import { webhookStatus, saveWebhookSecret, deliveryTotals7d } from "../services/resend-webhook.service";
 
 // Panel › Configuración › Correos (requiere sesión del panel).
 const router = Router();
 
 // Diagnóstico: correos de los últimos 7 días por tipo (solo totales, sin direcciones).
 router.get("/stats", (_req, res) => { res.json(emailStatsLast7Days()); });
+
+// Webhook de Resend (estado de entrega). El secreto se guarda en el servidor y NUNCA vuelve: solo sus últimos 4.
+router.get("/resend-webhook", (_req, res) => { res.json({ ...webhookStatus(), totals: deliveryTotals7d() }); });
+router.put("/resend-webhook", (req, res) => {
+  try {
+    saveWebhookSecret(String(req.body?.secret ?? ""));
+    res.json({ ...webhookStatus(), totals: deliveryTotals7d() });
+  } catch (err: any) {
+    res.status(400).json({ message: err.message });
+  }
+});
 
 router.get("/", (_req, res) => {
   res.json({ microsoftClientId: getMicrosoftClientId(), connections: listMailConnections() });

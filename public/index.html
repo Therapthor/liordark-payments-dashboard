@@ -1257,6 +1257,23 @@
           <h3 class="mlc-title">Diagnóstico de correos · últimos 7 días</h3>
           <div class="mlc-card" id="mail-stats"><p class="panel-hint">Cargando…</p></div>
 
+          <h3 class="mlc-title">Estado de entrega (Resend) · opcional</h3>
+          <div class="mlc-card" id="rw-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">📬</span><div><b>Saber si el correo llegó</b><small id="rw-status">Cargando…</small></div></div>
+            <ol class="rw-steps">
+              <li>Entra a <b>resend.com</b> › <b>Webhooks</b> › <b>Add endpoint</b>.</li>
+              <li>En URL pega: <code id="rw-url">https://panel.liordark.com/api/resend/webhook</code></li>
+              <li>Marca los eventos: <b>email.delivered</b>, <b>email.bounced</b>, <b>email.delivery_delayed</b> y <b>email.complained</b>.</li>
+              <li>Guarda, copia el <b>Signing secret</b> (empieza con <code>whsec_</code>) y pégalo aquí abajo.</li>
+            </ol>
+            <form id="rw-form" class="mlc-row" autocomplete="off">
+              <input id="rw-secret" type="password" placeholder="Secreto del webhook de Resend (whsec_…)" spellcheck="false" autocomplete="off" />
+              <button class="btn-secondary" type="submit">Guardar</button>
+            </form>
+            <p class="mlc-note" id="rw-note"></p>
+            <div id="rw-totals"></div>
+          </div>
+
           <h3 class="mlc-title">Correos conectados</h3>
           <div id="mlc-list" class="mlc-list"><p class="panel-hint">Cargando…</p></div>
 

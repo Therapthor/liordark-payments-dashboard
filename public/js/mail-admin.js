@@ -83,8 +83,38 @@
     } catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
   }
 
+  // Estado de entrega: el secreto del webhook nunca vuelve (solo «configurado · …últimos 4»).
+  function paintWebhook(r) {
+    $("rw-status").textContent = r.configured ? `✓ Configurado · …${r.tail}` : "Sin configurar: la tienda solo mostrará «enviado».";
+    $("rw-url").textContent = r.url;
+    const t = r.totals || {};
+    $("rw-totals").innerHTML = r.configured
+      ? `<table class="mail-stats-table"><thead><tr><th>Últimos 7 días</th><th>Correos</th></tr></thead><tbody>
+          <tr><td>Entregados</td><td>${t.delivered || 0}</td></tr>
+          <tr><td>Rebotados</td><td${t.bounced ? ' class="bad"' : ""}>${t.bounced || 0}</td></tr>
+          <tr><td>Demorados</td><td>${t.delayed || 0}</td></tr>
+          <tr><td>Marcados como spam</td><td${t.complained ? ' class="bad"' : ""}>${t.complained || 0}</td></tr></tbody></table>`
+      : "";
+  }
+  async function loadWebhook() {
+    if (!$("rw-card")) return;
+    try { paintWebhook(await api("/resend-webhook")); } catch (err) { $("rw-status").textContent = err.message; }
+  }
+  if ($("rw-form")) $("rw-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = $("rw-note");
+    const secret = $("rw-secret").value.trim();
+    if (!secret) { note.textContent = "Pega el secreto (whsec_…)."; return; }
+    try {
+      paintWebhook(await api("/resend-webhook", { method: "PUT", body: JSON.stringify({ secret }) }));
+      $("rw-secret").value = "";
+      note.textContent = "✓ Guardado. Desde ahora la tienda sabrá si el correo llegó.";
+    } catch (err) { note.textContent = err.message; }
+  });
+
   async function load() {
     loadStats();
+    loadWebhook();
     try { state = await api(""); render(); }
     catch (err) { $("mlc-list").innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
   }

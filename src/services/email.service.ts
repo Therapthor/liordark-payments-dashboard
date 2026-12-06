@@ -4,6 +4,7 @@ import { Resend } from "resend";
 import { env } from "../config/env";
 import { db, ensureColumn } from "../db/db";
 import { alertEmailFailure } from "./system-alerts.service";
+import { htmlToText } from "./email-text";
 
 // ─────────────────────────────────────────────────────────────
 // CORREOS (Resend) — todos los correos al cliente salen por sendEmail().
@@ -11,7 +12,16 @@ import { alertEmailFailure } from "./system-alerts.service";
 //     como fallo «sin clave».
 //   · Resend permite 2 envíos por segundo: todos los correos pasan por una
 //     sola fila con ~0,6 s entre uno y otro, y los errores pasajeros
-//     (límite, 5xx, red) se reintentan 2 veces.
+//     (límite, 5xx, red) se reintentan 2 veces (el reintento espera su turno
+//     sin frenar a los demás).
+//   · La fila tiene PRIORIDAD: código de acceso, restablecer PIN, compra y
+//     bienvenida salen siempre antes que el masivo, los recordatorios y los
+//     avisos (un código vale 10 min: no puede esperar detrás de cientos).
+//   · Todo correo lleva también versión de texto plano (se genera del HTML
+//     si quien lo manda no la da): mejora la bandeja de Gmail.
+//   · Se guarda el id que devuelve Resend (resend_id) y, para los códigos de
+//     la tienda, una huella del ticket (ref): permiten mostrarle al cliente si
+//     su correo llegó o rebotó (webhook, ver resend-webhook.service.ts).
 //   · Cada resultado final queda en email_log (tipo + si salió o falló, SIN
 //     direcciones) para el diagnóstico de Configuración › Correos. En los
 //     logs tampoco se escriben direcciones. Solo cuando Resend RECHAZA la
@@ -43,6 +53,27 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_email_log_created ON email_log(created_at);
 `);
 ensureColumn("email_log", "to_hash", "to_hash TEXT NOT NULL DEFAULT ''");
+ensureColumn("email_log", "resend_id", "resend_id TEXT NOT NULL DEFAULT ''");
+ensureColumn("email_log", "ref", "ref TEXT NOT NULL DEFAULT ''");
+// Eventos de entrega que avisa Resend (webhook): solo id del correo y tipo, sin direcciones ni asuntos.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS email_events (
+    resend_id  TEXT NOT NULL,
+    type       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (resend_id, type)
+  );
+  CREATE INDEX IF NOT EXISTS idx_email_events_created ON email_events(created_at);
+  CREATE INDEX IF NOT EXISTS idx_email_log_resend ON email_log(resend_id) WHERE resend_id != '';
+  CREATE INDEX IF NOT EXISTS idx_email_log_ref ON email_log(ref) WHERE ref != '';
+`);
+
+/** Huella con llave de un ticket de la tienda (el ticket nunca se guarda en claro aquí). */
+export function ticketRef(ticket: string): string {
+  const t = String(ticket || "");
+  if (!t) return "";
+  return crypto.createHmac("sha256", "email-ref:" + env.SESSION_SECRET).update(t).digest("hex").slice(0, 32);
+}
 
 /** Huella con llave de una dirección (no se puede revertir sin la llave del servidor). */
 export function emailHash(email: string): string {
@@ -83,20 +114,26 @@ export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
   access_code: "Código de acceso", support_chat: "Soporte · respuesta en el chat", other: "Otros",
 };
 
-export type SendEmailOptions = { kind?: EmailKind; text?: string };
+/** `ref`: ticket de la tienda al que pertenece el correo (solo se guarda su huella). */
+export type SendEmailOptions = { kind?: EmailKind; text?: string; ref?: string | undefined };
 
-function logResult(kind: EmailKind, ok: boolean, reason = "", to = ""): void {
-  // La huella solo se guarda cuando Resend rechazó la dirección (para avisarle al cliente).
-  const hash = !ok && /^rejected:/.test(reason) ? emailHash(to) : "";
-  try { db.prepare(`INSERT INTO email_log (kind, ok, reason, to_hash) VALUES (?, ?, ?, ?)`).run(kind, ok ? 1 : 0, reason, hash); }
-  catch { /* el registro nunca debe romper un envío */ }
+function logResult(kind: EmailKind, ok: boolean, reason = "", to = "", resendId = "", ref = ""): void {
+  // La huella (HMAC, no reversible) permite reconocer al cliente sin guardar su dirección.
+  const hash = (!ok && /^rejected:/.test(reason)) || (ok && resendId) ? emailHash(to) : "";
+  try {
+    db.prepare(`INSERT INTO email_log (kind, ok, reason, to_hash, resend_id, ref) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(kind, ok ? 1 : 0, reason, hash, resendId, ref ? ticketRef(ref) : "");
+  } catch { /* el registro nunca debe romper un envío */ }
 }
 
 export const isEmailConfigured = (): boolean => !!resend;
 
 /** Correos de los últimos 7 días por tipo — solo totales. */
 export function emailStatsLast7Days(): { configured: boolean; rows: { kind: string; label: string; sent: number; failed: number }[]; sent: number; failed: number } {
-  try { db.prepare(`DELETE FROM email_log WHERE created_at < datetime('now', '-60 days')`).run(); } catch { /* no crítico */ }
+  try {
+    db.prepare(`DELETE FROM email_log WHERE created_at < datetime('now', '-60 days')`).run();
+    db.prepare(`DELETE FROM email_events WHERE created_at < datetime('now', '-60 days')`).run();
+  } catch { /* no crítico (email_events nace en resend-webhook.service) */ }
   const rows = db.prepare(`
     SELECT kind, SUM(ok) AS sent, SUM(1 - ok) AS failed FROM email_log
     WHERE created_at >= datetime('now', '-7 days') GROUP BY kind ORDER BY (SUM(ok) + SUM(1 - ok)) DESC
@@ -116,8 +153,7 @@ function guessKind(subject: string): EmailKind {
   return "other";
 }
 
-const MIN_GAP_MS = 600;
-let chain: Promise<unknown> = Promise.resolve();
+const MIN_GAP_MS = Number(process.env.EMAIL_MIN_GAP_MS) > 0 && env.NODE_ENV !== "production" ? Number(process.env.EMAIL_MIN_GAP_MS) : 600;
 let lastSentAt = 0;
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -145,53 +181,108 @@ export function emailsSentToday(kind?: EmailKind): number {
   return Number((r as { n: number } | undefined)?.n ?? 0);
 }
 
-async function attemptSend(to: string, subject: string, html: string, text?: string): Promise<{ ok: boolean; transient: boolean; reason: string }> {
+async function attemptSend(to: string, subject: string, html: string, text: string): Promise<{ ok: boolean; transient: boolean; reason: string; id: string }> {
   try {
-    const { error } = await resend!.emails.send({ from: env.RESEND_FROM_EMAIL, to, subject, html, ...(text ? { text } : {}) });
+    const { data, error } = await resend!.emails.send({ from: env.RESEND_FROM_EMAIL, to, subject, html, text });
     if (error) {
       // Solo el nombre del error de Resend (ej. daily_quota_exceeded): nunca direcciones ni textos.
       const name = String((error as any)?.name || (error as any)?.statusCode || "error").replace(/[^a-z0-9_]/gi, "").slice(0, 40);
       if (QUOTA_RE.test(name)) quotaHit = { day: limaDay(), kind: name };
-      return { ok: false, transient: isTransient(error), reason: "rejected:" + name };
+      return { ok: false, transient: isTransient(error), reason: "rejected:" + name, id: "" };
     }
-    return { ok: true, transient: false, reason: "" };
+    return { ok: true, transient: false, reason: "", id: String((data as any)?.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80) };
   } catch {
-    return { ok: false, transient: true, reason: "error" };
+    return { ok: false, transient: true, reason: "error", id: "" };
   }
 }
 
-async function deliver(to: string, subject: string, html: string, kind: EmailKind, text?: string): Promise<boolean> {
+// ── Fila con prioridad ──
+// Los correos que el cliente espera con el celular en la mano pasan delante de
+// todo lo demás. Dentro de cada grupo, orden de llegada.
+const HIGH_PRIORITY: ReadonlySet<EmailKind> = new Set<EmailKind>(["access_code", "pin_reset", "purchase", "welcome"]);
+
+type Job = {
+  to: string; subject: string; html: string; text: string; kind: EmailKind; ref: string;
+  high: boolean; seq: number; attempt: number; notBefore: number; resolve: (ok: boolean) => void;
+};
+const queue: Job[] = [];
+let seqCounter = 0;
+let pumping = false;
+
+function pickNext(now: number): Job | undefined {
+  let best: Job | undefined;
+  for (const j of queue) {
+    if (j.notBefore > now) continue;
+    if (!best || (j.high && !best.high) || (j.high === best.high && j.seq < best.seq)) best = j;
+  }
+  return best;
+}
+
+async function pump(): Promise<void> {
+  if (pumping) return;
+  pumping = true;
+  try {
+    while (queue.length) {
+      // El ritmo de Resend manda: se espera ANTES de elegir, así lo urgente que llegue
+      // durante la espera se adelanta a todo lo demás.
+      const gap = lastSentAt + MIN_GAP_MS - Date.now();
+      if (gap > 0) await sleep(gap);
+      const now = Date.now();
+      const job = pickNext(now);
+      if (!job) { // todos esperando su reintento
+        await sleep(Math.max(20, Math.min(...queue.map(j => j.notBefore)) - now));
+        continue;
+      }
+      queue.splice(queue.indexOf(job), 1);
+      lastSentAt = Date.now();
+      const r = await attemptSend(job.to, job.subject, job.html, job.text);
+      if (r.ok) { logResult(job.kind, true, "", job.to, r.id, job.ref); job.resolve(true); continue; }
+      if (r.transient && job.attempt < 2) {
+        // Reintento a los 2 s y luego a los 5 s, sin frenar a los demás.
+        job.attempt++;
+        job.notBefore = Date.now() + (job.attempt === 1 ? 2000 : 5000);
+        queue.push(job);
+        continue;
+      }
+      console.error(`⚠️ Correo «${job.kind}» no salió (${r.reason})`);
+      logResult(job.kind, false, r.reason, job.to, "", job.ref);
+      alertEmailFailure(EMAIL_KIND_LABELS[job.kind] || job.kind, r.reason);
+      job.resolve(false);
+    }
+  } finally {
+    pumping = false;
+    if (queue.length) void pump();
+  }
+}
+
+/** Para pruebas: cuántos correos esperan turno. */
+export const emailQueueLength = (): number => queue.length;
+
+function deliver(to: string, subject: string, html: string, kind: EmailKind, text: string, ref: string): Promise<boolean> {
   if (!resend) {
     const outbox = env.NODE_ENV !== "production" ? process.env.EMAIL_OUTBOX_FILE : "";
     if (outbox) {
-      try { fs.appendFileSync(outbox, JSON.stringify({ to, subject, html, kind }) + "\n"); logResult(kind, true); return true; }
-      catch { /* se avisa abajo */ }
+      try {
+        fs.appendFileSync(outbox, JSON.stringify({ to, subject, html, text, kind }) + "\n");
+        logResult(kind, true, "", to, "local_" + crypto.randomBytes(6).toString("hex"), ref);
+        return Promise.resolve(true);
+      } catch { /* se avisa abajo */ }
     }
     console.warn(`⚠️ RESEND_API_KEY no configurado — correo «${kind}» no enviado`);
     logResult(kind, false, "no_key");
     if (env.NODE_ENV === "production") alertEmailFailure(EMAIL_KIND_LABELS[kind] || kind, "no_key");
-    return false;
+    return Promise.resolve(false);
   }
-  let last = { ok: false, transient: false, reason: "error" };
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const wait = lastSentAt + MIN_GAP_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    lastSentAt = Date.now();
-    last = await attemptSend(to, subject, html, text);
-    if (last.ok) { logResult(kind, true); return true; }
-    if (!last.transient || attempt === 2) break;
-    await sleep(attempt === 0 ? 2000 : 5000);
-  }
-  console.error(`⚠️ Correo «${kind}» no salió (${last.reason})`);
-  logResult(kind, false, last.reason, to);
-  alertEmailFailure(EMAIL_KIND_LABELS[kind] || kind, last.reason);
-  return false;
+  return new Promise<boolean>(resolve => {
+    queue.push({ to, subject, html, text, kind, ref, high: HIGH_PRIORITY.has(kind), seq: ++seqCounter, attempt: 0, notBefore: 0, resolve });
+    void pump();
+  });
 }
 
 /** Nunca lanza error: devuelve false si no salió. */
 export function sendEmail(to: string, subject: string, html: string, opts: SendEmailOptions = {}): Promise<boolean> {
   const kind = opts.kind || guessKind(subject);
-  const run = chain.then(() => deliver(to, subject, html, kind, opts.text));
-  chain = run.catch(() => {});
-  return run.catch(() => false);
+  let text = opts.text;
+  if (!text) { try { text = htmlToText(html); } catch { text = ""; } }
+  return deliver(to, subject, html, kind, text || subject, opts.ref || "").catch(() => false);
 }
