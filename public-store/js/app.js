@@ -83,57 +83,49 @@
   const LINK_PAGES = { "#codigos": "codes", "#soporte": "support" };
   const LINK_LOGIN_TEXTS = {
     codes: {
-      title: "🔑 Tus códigos",
-      subtitle: "Entra con tu correo y un código de 4 dígitos para ver los códigos de tus cuentas.",
+      title: "Tus códigos",
+      subtitle: "Ingresa para ver los códigos de tus cuentas.",
       button: "Ver mis códigos",
     },
     support: {
-      title: "🛟 Soporte",
-      subtitle: "Entra con tu correo y un código de 4 dígitos para reportar un problema con tu cuenta.",
+      title: "Soporte",
+      subtitle: "Ingresa para contarnos qué pasó con tu cuenta.",
       button: "Ir a Soporte",
     },
   };
 
-  function hasAccountBefore() {
-    try { return localStorage.getItem("ldp_has_account") === "1"; } catch { return false; }
-  }
-
-  let authSubmitLabel = "Confirmar y continuar";
+  // Si el servidor dice que la sesión es de otro dispositivo u otra red: { maskedEmail }.
+  // Entonces «Ingresar» muestra «Confirma que eres tú» (un toque envía el código).
+  let confirmInfo = null;
+  let authSubmitLabel = "Entrar";
 
   function openAuthModal(context) {
-    // Links de Códigos/Soporte traen su propio título y botón; la compra usa
-    // los de siempre.
-    document.getElementById("start-title").textContent = (context && context.title) || "Entra a tu cuenta";
-    authSubmitLabel = (context && context.button) || "Confirmar y continuar";
+    // Los links de Códigos/Soporte traen su propio título y botón; la compra usa los de siempre.
+    document.getElementById("start-title").textContent = (context && context.title) || "Ingresar";
+    authSubmitLabel = (context && context.button) || "Entrar";
     document.getElementById("quick-subtitle").textContent = context && context.subtitle ? context.subtitle
-      : context && context.label
-      ? `${context.label}${context.price ? " · S/ " + context.price : ""} — entra o crea tu cuenta con tu correo y pasas directo al pago.`
-      : "Con tu correo y un código de 4 dígitos. Sin contraseñas.";
-    ["login-email-error", "register-error", "code-error", "login-error"].forEach(id => setFormError(id, ""));
-    setAuthTab(hasAccountBefore() ? "login" : "register");
-    showAuthCard("start-card");
+      : context && context.label ? `${context.label}${context.price ? " · S/ " + context.price : ""}. Ingresa para pagar.`
+      : "Te enviamos un código a tu correo.";
+    ["enter-error", "code-error", "email-form-error", "confirm-error"].forEach(id => setFormError(id, ""));
+    if (confirmInfo) showConfirmCard(); else showStartCard();
     document.getElementById("auth-modal").hidden = false;
   }
 
-  // ── Entrar con correo + código de 4 dígitos ──
-  // Pestañas «Entrar» / «Crear cuenta» → pantalla del código (con «Reenviar»
-  // cada 60 s y «Editar correo») → sesión. Los clientes antiguos entran con
-  // celular + PIN por «Ya compré antes» y luego confirman su correo.
-  let authTab = "login";
-  let codeFlow = null; // { kind: "login" | "register", email, ticket }
-  let codeCooldownTimer = null;
-
-  function setAuthTab(tab) {
-    authTab = tab === "register" ? "register" : "login";
-    document.getElementById("tab-login").classList.toggle("active", authTab === "login");
-    document.getElementById("tab-register").classList.toggle("active", authTab === "register");
-    document.getElementById("tab-login").setAttribute("aria-selected", String(authTab === "login"));
-    document.getElementById("tab-register").setAttribute("aria-selected", String(authTab === "register"));
-    document.getElementById("login-email-form").hidden = authTab !== "login";
-    document.getElementById("register-form").hidden = authTab !== "register";
-    const first = document.getElementById(authTab === "login" ? "login-email" : "register-email");
-    if (!document.getElementById("auth-modal").hidden) setTimeout(() => first.focus(), 50);
+  function showStartCard() {
+    showAuthCard("start-card");
+    setTimeout(() => { const i = document.getElementById("enter-id"); if (!document.getElementById("auth-modal").hidden) i.focus(); }, 50);
   }
+
+  function showConfirmCard() {
+    sentText("confirm-text", "Enviaremos un código a ", confirmInfo.maskedEmail, ".");
+    showAuthCard("confirm-card");
+  }
+
+  // ── Ingresar: correo o celular → código de 4 dígitos ──
+  // Una sola pantalla (sin pestañas ni registro). Con celular: si tiene correo, el código va
+  // a ese correo (tapado en pantalla); si no, se pide un correo. Cuenta nueva = correo nuevo.
+  let codeFlow = null; // { ticket, shown } · shown = correo tapado o el que escribió
+  let enterPhone = "";  // celular (9 dígitos) que está esperando su correo
 
   /** Cuenta regresiva en un botón («Reenviar código (45 s)»). */
   function startCooldown(btn, seconds, label, timerKey) {
@@ -200,18 +192,13 @@
 
   function showCodeCard(flow, resendIn) {
     codeFlow = flow;
-    document.getElementById("code-title").textContent = flow.kind === "register" ? "Activa tu cuenta" : "Revisa tu correo";
-    if (flow.kind === "register") sentText("code-text", "Te enviamos un código de 4 dígitos a ", flow.maskedEmail, ". Escríbelo para activar tu cuenta y entrar.");
-    else sentText("code-text", "Si ", flow.email, " está registrado, te enviamos un código de 4 dígitos. Revisa también la carpeta de spam.");
-    document.getElementById("code-edit").textContent = flow.kind === "register" ? "Editar correo" : "Usar otro correo";
+    sentText("code-text", "Lo enviamos a ", flow.shown, ". Revisa también el spam.");
     document.getElementById("code-submit").textContent = authSubmitLabel;
-    document.getElementById("code-edit-form").hidden = true;
     setFormError("code-error", "");
-    setFormError("code-edit-error", "");
     const input = document.getElementById("code-input");
     input.value = "";
     showAuthCard("code-card");
-    startCooldown(document.getElementById("code-resend"), resendIn || 60, "Reenviar código", "auth");
+    startCooldown(document.getElementById("code-resend"), resendIn || 60, "Reenviar", "auth");
     setTimeout(() => input.focus(), 50);
   }
 
@@ -232,7 +219,7 @@
   }
 
   function hideAllAuthCards() {
-    ["start-card", "code-card", "login-card", "forgot-card", "pin-code-card", "pin-new-card", "unlock-card"].forEach(id => {
+    ["start-card", "code-card", "email-card", "confirm-card"].forEach(id => {
       document.getElementById(id).hidden = true;
     });
   }
@@ -356,37 +343,11 @@
   }
 
   function initAuthToggle() {
-    document.getElementById("tab-login").addEventListener("click", () => setAuthTab("login"));
-    document.getElementById("tab-register").addEventListener("click", () => setAuthTab("register"));
-    document.getElementById("show-legacy-btn").addEventListener("click", () => {
-      setFormError("login-error", "");
-      showUnlockButtons(false);
-      showAuthCard("login-card");
-      setTimeout(() => document.getElementById("login-phone").focus(), 50);
-    });
-    document.getElementById("back-to-start-from-login").addEventListener("click", () => showAuthCard("start-card"));
-    document.getElementById("code-back").addEventListener("click", () => { showAuthCard("start-card"); setAuthTab(codeFlow && codeFlow.kind === "register" ? "register" : "login"); });
-    const openForgot = () => {
-      setFormError("forgot-error", "");
-      showUnlockButtons(false);
-      document.getElementById("forgot-login").value = document.getElementById("login-phone").value.trim();
-      showAuthCard("forgot-card");
-      setTimeout(() => document.getElementById("forgot-login").focus(), 50);
-    };
-    document.getElementById("show-forgot-btn-2").addEventListener("click", openForgot);
-    document.getElementById("back-to-start-from-forgot").addEventListener("click", () => showAuthCard("login-card"));
-    document.getElementById("pin-code-back").addEventListener("click", () => { showAuthCard("forgot-card"); setTimeout(() => document.getElementById("forgot-login").focus(), 50); });
-    document.querySelectorAll("[data-unlock]").forEach(btn => btn.addEventListener("click", () => {
-      setFormError("unlock-error", "");
-      document.getElementById("unlock-ok").hidden = true;
-      document.getElementById("unlock-submit").hidden = false;
-      document.getElementById("unlock-phone").value = unlockPhone || "";
-      showAuthCard("unlock-card");
-      setTimeout(() => document.getElementById("unlock-note").focus(), 50);
-    }));
-    document.getElementById("unlock-back").addEventListener("click", () => showAuthCard("login-card"));
+    document.getElementById("code-back").addEventListener("click", () => { codeFlow = null; showStartCard(); });
+    document.getElementById("email-back").addEventListener("click", () => { enterPhone = ""; showStartCard(); });
+    document.getElementById("confirm-other").addEventListener("click", () => { confirmInfo = null; showStartCard(); });
     document.getElementById("nav-login-btn").addEventListener("click", () => { pendingAfterAuth = null; openAuthModal(); });
-    // Cerrar sin registrarse cancela la compra pendiente.
+    // Cerrar sin ingresar cancela la compra pendiente.
     document.getElementById("auth-modal-close").addEventListener("click", () => { pendingAfterAuth = null; closeAuthModal(); });
     document.getElementById("auth-modal").addEventListener("click", (e) => {
       if (e.target.id === "auth-modal") { pendingAfterAuth = null; closeAuthModal(); }
@@ -398,13 +359,6 @@
     if (!message) { el.hidden = true; el.textContent = ""; return; }
     el.textContent = message;
     el.hidden = false;
-  }
-
-  // Estado del «¿Olvidaste tu PIN?» por SMS y del pedido de desbloqueo.
-  let pinSms = { phone: "", token: "" };
-  let unlockPhone = "";
-  function showUnlockButtons(show) {
-    document.querySelectorAll("[data-unlock]").forEach(b => { b.hidden = !show; });
   }
 
   // «gmial.com», «gmail.con», «hotmal.com»…: ofrece corregir antes de enviar.
@@ -437,39 +391,71 @@
   }
 
   function initAuthForms() {
-    // Crear cuenta: correo + celular → código
-    document.getElementById("register-form").addEventListener("submit", async (e) => {
+    const afterCodeSent = (r, shown) => showCodeCard({ ticket: r.ticket, shown: r.maskedEmail || shown }, r.resendInSeconds);
+
+    // Paso 1: correo o celular
+    document.getElementById("enter-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      setFormError("register-error", "");
-      const email = confirmEmailTypo("register-email");
-      const phone = document.getElementById("register-phone").value.trim();
-      if (!isValidEmail(email)) { setFormError("register-error", "Escribe un correo válido."); return; }
-      if (phone.replace(/\D/g, "").length < 9) { setFormError("register-error", "Escribe tu celular de 9 dígitos."); return; }
-      const btn = document.getElementById("register-submit");
+      setFormError("enter-error", "");
+      const input = document.getElementById("enter-id");
+      let id = input.value.trim();
+      if (!id) { setFormError("enter-error", "Escribe tu correo o celular."); return; }
+      if (id.includes("@")) {
+        id = confirmEmailTypo("enter-id");
+        if (!isValidEmail(id)) { setFormError("enter-error", "Ese correo no parece válido."); return; }
+      } else if (id.replace(/\D/g, "").length < 9) {
+        setFormError("enter-error", "Escribe un correo o un celular de 9 dígitos.");
+        return;
+      }
+      const btn = document.getElementById("enter-submit");
       btn.disabled = true;
       try {
-        const r = await api("/auth/register", { method: "POST", body: { email, phone } });
-        showCodeCard({ kind: "register", email, ticket: r.ticket, maskedEmail: r.maskedEmail }, r.resendInSeconds);
+        const r = await api("/auth/enter", { method: "POST", body: { id } });
+        if (r.step === "email") {
+          enterPhone = r.phone;
+          document.getElementById("enter-email").value = "";
+          setFormError("email-form-error", "");
+          showAuthCard("email-card");
+          setTimeout(() => document.getElementById("enter-email").focus(), 50);
+        } else {
+          afterCodeSent(r, id);
+        }
       } catch (err) {
-        setFormError("register-error", err.message);
+        setFormError("enter-error", err.message);
       } finally {
         btn.disabled = false;
       }
     });
 
-    // Entrar: correo → código
-    document.getElementById("login-email-form").addEventListener("submit", async (e) => {
+    // Paso 1b: el celular no tiene correo → se pide uno
+    document.getElementById("email-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      setFormError("login-email-error", "");
-      const email = confirmEmailTypo("login-email");
-      if (!isValidEmail(email)) { setFormError("login-email-error", "Escribe un correo válido."); return; }
-      const btn = document.getElementById("login-email-submit");
+      setFormError("email-form-error", "");
+      const email = confirmEmailTypo("enter-email");
+      if (!isValidEmail(email)) { setFormError("email-form-error", "Ese correo no parece válido."); return; }
+      const btn = document.getElementById("email-form-submit");
       btn.disabled = true;
       try {
-        const r = await api("/auth/login-code", { method: "POST", body: { email } });
-        showCodeCard({ kind: "login", email }, r.resendInSeconds);
+        const r = await api("/auth/enter", { method: "POST", body: { phone: enterPhone, email } });
+        afterCodeSent(r, email);
       } catch (err) {
-        setFormError("login-email-error", err.message);
+        setFormError("email-form-error", err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // «Confirma que eres tú»: un toque envía el código al correo de la cuenta
+    document.getElementById("confirm-send").addEventListener("click", async () => {
+      setFormError("confirm-error", "");
+      const btn = document.getElementById("confirm-send");
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/enter", { method: "POST", body: { again: true } });
+        afterCodeSent(r, confirmInfo ? confirmInfo.maskedEmail : "tu correo");
+      } catch (err) {
+        if (err.data && err.data.restart) { confirmInfo = null; showStartCard(); setFormError("enter-error", err.message); }
+        else setFormError("confirm-error", err.message);
       } finally {
         btn.disabled = false;
       }
@@ -484,22 +470,20 @@
       e.preventDefault();
       setFormError("code-error", "");
       const code = onlyDigits4(codeInput);
-      if (code.length !== 4 || !codeFlow) { setFormError("code-error", "Escribe los 4 dígitos del código."); return; }
+      if (code.length !== 4 || !codeFlow) { setFormError("code-error", "Escribe los 4 dígitos."); return; }
       const btn = document.getElementById("code-submit");
       if (btn.disabled) return;
       btn.disabled = true;
       try {
-        const done = codeFlow.kind === "register"
-          ? await api("/auth/register/verify", { method: "POST", body: { ticket: codeFlow.ticket, code } })
-          : await api("/auth/login-verify", { method: "POST", body: { email: codeFlow.email, code } });
+        const done = await api("/auth/enter-verify", { method: "POST", body: { ticket: codeFlow.ticket, code } });
         if (done && done.created) adTrack("CompleteRegistration", {});
-        try { localStorage.setItem("ldp_has_account", "1"); } catch { /* sin storage */ }
         codeFlow = null;
+        confirmInfo = null;
         await onAuthenticated();
       } catch (err) {
         setFormError("code-error", err.message);
         codeInput.value = "";
-        if (err.data && err.data.expired) { showAuthCard("start-card"); setAuthTab("register"); setFormError("register-error", err.message); }
+        if (err.data && err.data.expired) { codeFlow = null; showStartCard(); setFormError("enter-error", err.message); }
         else codeInput.focus();
       } finally {
         btn.disabled = false;
@@ -512,196 +496,15 @@
       const btn = document.getElementById("code-resend");
       btn.disabled = true;
       try {
-        const r = codeFlow.kind === "register"
-          ? await api("/auth/register/resend", { method: "POST", body: { ticket: codeFlow.ticket } })
-          : await api("/auth/login-code", { method: "POST", body: { email: codeFlow.email } });
-        startCooldown(btn, r.resendInSeconds || 60, "Reenviar código", "auth");
+        const r = await api("/auth/enter-resend", { method: "POST", body: { ticket: codeFlow.ticket } });
+        startCooldown(btn, r.resendInSeconds || 60, "Reenviar", "auth");
         const ok = document.getElementById("code-error");
-        ok.textContent = "✉️ Te enviamos un código nuevo.";
+        ok.textContent = "✉️ Código nuevo enviado.";
         ok.hidden = false;
       } catch (err) {
         setFormError("code-error", err.message);
-        startCooldown(btn, cooldownFrom(err), "Reenviar código", "auth");
-      }
-    });
-
-    document.getElementById("code-edit").addEventListener("click", () => {
-      if (!codeFlow) return;
-      if (codeFlow.kind === "login") { // «Usar otro correo»: vuelve al formulario
-        showAuthCard("start-card"); setAuthTab("login");
-        document.getElementById("login-email").select();
-        return;
-      }
-      const form = document.getElementById("code-edit-form");
-      form.hidden = !form.hidden;
-      document.getElementById("code-edit-email").value = codeFlow.email;
-      if (!form.hidden) setTimeout(() => document.getElementById("code-edit-email").focus(), 50);
-    });
-    document.getElementById("code-edit-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("code-edit-error", "");
-      const email = confirmEmailTypo("code-edit-email");
-      if (!isValidEmail(email)) { setFormError("code-edit-error", "Escribe un correo válido."); return; }
-      const btn = e.target.querySelector("button[type=submit]");
-      btn.disabled = true;
-      try {
-        const r = await api("/auth/register/edit", { method: "POST", body: { ticket: codeFlow.ticket, email } });
-        showCodeCard({ kind: "register", email, ticket: codeFlow.ticket, maskedEmail: r.maskedEmail }, r.resendInSeconds);
-      } catch (err) {
-        setFormError("code-edit-error", err.message);
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // Clientes antiguos: celular + PIN
-    document.getElementById("login-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("login-error", "");
-      const phone    = document.getElementById("login-phone").value.trim();
-      const password = document.getElementById("login-password").value;
-      try {
-        await api("/auth/login", { method: "POST", body: { phone, password } });
-        try { localStorage.setItem("ldp_has_account", "1"); } catch { /* sin storage */ }
-        document.getElementById("login-password").value = "";
-        await onAuthenticated();
-      } catch (err) {
-        setFormError("login-error", err.message);
-        unlockPhone = phone;
-        showUnlockButtons(!!(err.data && err.data.locked));
-        if (err.data && err.data.useEmail) { document.getElementById("login-password").value = ""; }
-      }
-    });
-
-    // ¿Olvidaste tu PIN? por SMS: celular → código → PIN nuevo
-    const pinCodeInput = document.getElementById("pin-code-input");
-
-    // Un bloqueo temporal (429 con locked) deja pedir que lo desbloqueen a mano.
-    function handleLocked(err, errId) {
-      if (err && err.data && err.data.locked) { unlockPhone = pinSms.phone || unlockPhone; showUnlockButtons(true); }
-    }
-
-    function showPinCodeCard(phone, resendIn) {
-      pinSms = { phone, token: "" };
-      unlockPhone = phone;
-      pinCodeInput.value = "";
-      setFormError("pin-code-error", "");
-      showUnlockButtons(false);
-      sentText("pin-code-text", "Si el número ", "***" + phone.slice(-3), " está registrado, te llegará un SMS con un código de 4 dígitos.");
-      showAuthCard("pin-code-card");
-      startCooldown(document.getElementById("pin-code-resend"), resendIn || 60, "Reenviar código", "pinsms");
-      setTimeout(() => pinCodeInput.focus(), 50);
-    }
-
-    document.getElementById("forgot-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("forgot-error", "");
-      const phone = document.getElementById("forgot-login").value.trim().replace(/[\s-]/g, "");
-      if (phone.replace(/\D/g, "").length < 9) { setFormError("forgot-error", "Escribe tu celular de 9 dígitos."); return; }
-      const btn = document.getElementById("forgot-submit");
-      btn.disabled = true;
-      pinSms = { phone, token: "" };
-      try {
-        const r = await api("/auth/pin-sms/send", { method: "POST", body: { phone } });
-        showPinCodeCard(phone, r.resendInSeconds);
-      } catch (err) {
-        setFormError("forgot-error", err.message);
-        unlockPhone = phone;
-        handleLocked(err, "forgot-error");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    pinCodeInput.addEventListener("input", () => {
-      if (onlyDigits4(pinCodeInput).length === 4) document.getElementById("pin-code-form").requestSubmit();
-    });
-    document.getElementById("pin-code-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("pin-code-error", "");
-      const code = onlyDigits4(pinCodeInput);
-      if (code.length !== 4) { setFormError("pin-code-error", "Escribe los 4 dígitos del código."); return; }
-      const btn = document.getElementById("pin-code-submit");
-      if (btn.disabled) return;
-      btn.disabled = true;
-      try {
-        const r = await api("/auth/pin-sms/verify", { method: "POST", body: { phone: pinSms.phone, code } });
-        pinSms.token = r.resetToken;
-        ["pin-new", "pin-new2", "pin-new-email"].forEach(id => { document.getElementById(id).value = ""; });
-        setFormError("pin-new-error", "");
-        showAuthCard("pin-new-card");
-        setTimeout(() => document.getElementById("pin-new").focus(), 50);
-      } catch (err) {
-        setFormError("pin-code-error", err.message);
-        pinCodeInput.value = "";
-        handleLocked(err, "pin-code-error");
-        pinCodeInput.focus();
-      } finally {
-        btn.disabled = false;
-      }
-    });
-    document.getElementById("pin-code-resend").addEventListener("click", async () => {
-      if (!pinSms.phone) return;
-      setFormError("pin-code-error", "");
-      const btn = document.getElementById("pin-code-resend");
-      btn.disabled = true;
-      try {
-        const r = await api("/auth/pin-sms/send", { method: "POST", body: { phone: pinSms.phone } });
-        startCooldown(btn, r.resendInSeconds || 60, "Reenviar código", "pinsms");
-        const ok = document.getElementById("pin-code-error");
-        ok.textContent = "💬 Te enviamos un código nuevo.";
-        ok.hidden = false;
-      } catch (err) {
-        setFormError("pin-code-error", err.message);
-        handleLocked(err, "pin-code-error");
-        startCooldown(btn, cooldownFrom(err), "Reenviar código", "pinsms");
-      }
-    });
-
-    document.getElementById("pin-new-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("pin-new-error", "");
-      const pin = document.getElementById("pin-new").value;
-      const pin2 = document.getElementById("pin-new2").value;
-      const email = document.getElementById("pin-new-email").value.trim();
-      if (!/^\d{4}$/.test(pin)) { setFormError("pin-new-error", "El PIN debe ser de 4 números."); return; }
-      if (pin !== pin2) { setFormError("pin-new-error", "Los dos PIN no son iguales."); return; }
-      if (email && !isValidEmail(email)) { setFormError("pin-new-error", "Escribe un correo válido o déjalo en blanco."); return; }
-      const btn = document.getElementById("pin-new-submit");
-      btn.disabled = true;
-      try {
-        await api("/auth/pin-sms/reset", { method: "POST", body: { resetToken: pinSms.token, pin, email } });
-        try { localStorage.setItem("ldp_has_account", "1"); } catch { /* sin storage */ }
-        pinSms = { phone: "", token: "" };
-        ["pin-new", "pin-new2"].forEach(id => { document.getElementById(id).value = ""; });
-        await onAuthenticated();
-      } catch (err) {
-        setFormError("pin-new-error", err.message);
-        if (err.data && err.data.expired) { showAuthCard("forgot-card"); setFormError("forgot-error", err.message); }
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // Pedir desbloqueo
-    document.getElementById("unlock-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setFormError("unlock-error", "");
-      const phone = document.getElementById("unlock-phone").value.trim().replace(/[\s-]/g, "");
-      const note = document.getElementById("unlock-note").value.trim().slice(0, 200);
-      if (phone.replace(/\D/g, "").length < 9) { setFormError("unlock-error", "Escribe tu celular de 9 dígitos."); return; }
-      const btn = document.getElementById("unlock-submit");
-      btn.disabled = true;
-      try {
-        const r = await api("/auth/unlock-request", { method: "POST", body: { phone, note } });
-        const ok = document.getElementById("unlock-ok");
-        ok.textContent = "✅ " + (r.message || "Listo. Revisaremos tu pedido y te avisaremos.");
-        ok.hidden = false;
-        btn.hidden = true;
-      } catch (err) {
-        setFormError("unlock-error", err.message);
-      } finally {
-        btn.disabled = false;
+        startCooldown(btn, cooldownFrom(err), "Reenviar", "auth");
+        if (err.data && err.data.expired) { codeFlow = null; showStartCard(); }
       }
     });
 
@@ -822,7 +625,7 @@
     if (location.hash === "#manguito") {
       history.replaceState(null, "", location.pathname + location.search);
       pendingAfterAuth = () => location.assign("/manguito/");
-      openAuthModal({ title: "🥭 Manguito Pro", subtitle: "Ingresa con tu celular y tu PIN para usar Manguito Pro.", button: "Entrar" });
+      openAuthModal({ title: "Manguito Pro", subtitle: "Ingresa para usar Manguito Pro.", button: "Entrar" });
       return;
     }
     const linkPage = LINK_PAGES[location.hash];
@@ -2890,6 +2693,8 @@
     try {
       const me = await api("/auth/me");
       if (me.authenticated) { await onAuthenticated(); return; }
+      // Sesión de otro dispositivo o red: se pedirá confirmar con un código.
+      if (me.confirm && me.maskedEmail) confirmInfo = { maskedEmail: me.maskedEmail };
     } catch { /* sin sesión — sigue como invitado */ }
     await enterGuestMode();
   }

@@ -29,148 +29,54 @@
     <div class="modal-card">
       <button class="modal-close" id="auth-modal-close" type="button" aria-label="Cerrar">✕</button>
 
-      <!-- Entrar / crear cuenta: correo + código de 4 dígitos (ver /api/store/auth) -->
+      <!-- Ingresar: correo o celular → código de 4 dígitos. No hay registro ni contraseñas (ver /api/store/auth/enter). -->
       <div class="auth-card" id="start-card">
-        <h1 id="start-title">Entra a tu cuenta</h1>
-        <p class="muted" id="quick-subtitle">Con tu correo y un código de 4 dígitos. Sin contraseñas.</p>
-        <div class="auth-tabs" role="tablist">
-          <button class="auth-tab active" id="tab-login" type="button" role="tab" aria-selected="true">Entrar</button>
-          <button class="auth-tab" id="tab-register" type="button" role="tab" aria-selected="false">Crear cuenta</button>
-        </div>
-
-        <form id="login-email-form" novalidate>
-          <label for="login-email">Tu correo</label>
-          <input type="email" id="login-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email">
-          <p class="quick-hint">Te enviamos un código de 4 dígitos a tu correo. ¿No recuerdas qué correo usaste? Crea una cuenta nueva con otro correo.</p>
-          <button type="button" class="btn-ghost btn-block" data-support="tienda">💬 ¿Problemas para entrar? Escríbenos en Soporte</button>
-          <p class="form-error" id="login-email-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="login-email-submit">Enviarme el código</button>
+        <h1 id="start-title">Ingresar</h1>
+        <p class="muted" id="quick-subtitle">Te enviamos un código a tu correo.</p>
+        <form id="enter-form" novalidate>
+          <label for="enter-id">Correo o celular</label>
+          <input type="text" id="enter-id" required placeholder="tu@correo.com o 9XXXXXXXX" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="120">
+          <p class="form-error" id="enter-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="enter-submit">Continuar</button>
         </form>
-
-        <form id="register-form" novalidate hidden>
-          <label for="register-email">Tu correo</label>
-          <input type="email" id="register-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email">
-          <label for="register-phone">Tu celular (para identificar tus cuentas)</label>
-          <input type="tel" id="register-phone" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel" maxlength="14">
-          <p class="quick-hint">Te enviamos un código de 4 dígitos para activar tu cuenta. Tu celular une tus cuentas de streaming con tu perfil; con el correo entras.</p>
-          <p class="form-error" id="register-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="register-submit">Crear mi cuenta</button>
-        </form>
-
-        <button class="btn-link-small" id="show-legacy-btn" type="button">Ya compré antes (celular y PIN)</button>
+        <button type="button" class="btn-link-small" data-support="tienda">¿Problemas para ingresar? Soporte</button>
       </div>
 
-      <!-- Código de 4 dígitos (registro o entrada) -->
+      <!-- Código de 4 dígitos -->
       <div class="auth-card mp-verify" id="code-card" hidden>
-        <div class="mp-verify-icon" aria-hidden="true">✉️</div>
-        <h1 id="code-title">Revisa tu correo</h1>
+        <h1 id="code-title">Escribe tu código</h1>
         <p class="mp-verify-sent" id="code-text"></p>
         <form id="code-form" novalidate>
-          <label for="code-input" class="mp-verify-label">Código de 4 dígitos</label>
-          <input type="text" id="code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code" required>
+          <input type="text" id="code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code" aria-label="Código de 4 dígitos" required>
           <p class="form-error" id="code-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="code-submit">Confirmar</button>
+          <button type="submit" class="btn-primary btn-block" id="code-submit">Entrar</button>
         </form>
         <div class="code-actions">
-          <button class="btn-link-small" id="code-resend" type="button">Reenviar código</button>
-          <button class="btn-link-small" id="code-edit" type="button">Editar correo</button>
+          <button class="btn-link-small" id="code-resend" type="button">Reenviar</button>
+          <button class="btn-link-small" id="code-back" type="button">Cambiar</button>
         </div>
-        <form id="code-edit-form" class="code-edit" novalidate hidden>
-          <label for="code-edit-email">Tu correo</label>
-          <input type="email" id="code-edit-email" placeholder="tu@correo.com" autocomplete="email" inputmode="email">
-          <p class="form-error" id="code-edit-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block">Enviar código a este correo</button>
-        </form>
-        <p class="code-help" id="code-help">¿No te llega en 2 minutos? Revisa spam y que el correo esté bien escrito. Si te registraste con otro correo o con tu celular, toca «Volver» › «Ya compré antes (celular y PIN)», o escríbenos en <button type="button" class="btn-link-inline" data-support="tienda">Soporte</button>.</p>
-        <div class="divider"><span>o</span></div>
-        <button class="btn-ghost btn-block" id="code-back" type="button">← Volver</button>
       </div>
 
-      <!-- Clientes antiguos: celular + PIN, hasta que confirmen su correo -->
-      <div class="auth-card" id="login-card" hidden>
-        <h1>Ya compré antes</h1>
-        <p class="muted">Entra con tu celular y tu PIN de siempre. Después te pediremos confirmar tu correo: desde ahí entras solo con tu correo y un código.</p>
-        <form id="login-form">
-          <label for="login-phone">Tu celular</label>
-          <input type="tel" id="login-phone" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel">
-          <label for="login-password">Tu PIN</label>
-          <input type="password" id="login-password" required placeholder="••••" autocomplete="current-password" inputmode="numeric" maxlength="20">
-          <p class="form-error" id="login-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block">Ingresar</button>
+      <!-- Celular sin correo (o que no conocemos): se pide un correo -->
+      <div class="auth-card" id="email-card" hidden>
+        <h1>Escribe tu correo</h1>
+        <p class="muted">Ahí te enviamos tu código. Desde ahora ingresas solo con ese correo.</p>
+        <form id="email-form" novalidate>
+          <label for="enter-email">Correo</label>
+          <input type="email" id="enter-email" required placeholder="tu@correo.com" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="120">
+          <p class="form-error" id="email-form-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="email-form-submit">Continuar</button>
         </form>
-        <button class="btn-link-small" id="show-forgot-btn-2" type="button">¿Olvidaste tu PIN?</button>
-        <button class="btn-link-small" id="login-unlock-btn" type="button" data-unlock hidden>🔓 Pedir que me desbloqueen</button>
-        <div class="divider"><span>o</span></div>
-        <button class="btn-ghost btn-block" id="back-to-start-from-login" type="button">← Volver</button>
+        <button class="btn-link-small" id="email-back" type="button">Cambiar</button>
       </div>
 
-      <!-- ¿Olvidaste tu PIN? → 1) celular  2) código por SMS  3) PIN nuevo (+ correo) -->
-      <div class="auth-card mp-verify" id="forgot-card" hidden>
-        <div class="mp-verify-icon" aria-hidden="true">🔐</div>
-        <h1>¿Olvidaste tu PIN?</h1>
-        <p class="mp-verify-sent">Escribe tu celular y te enviamos un SMS con un código de 4 dígitos.</p>
-        <form id="forgot-form" novalidate>
-          <label for="forgot-login" class="mp-verify-label">Tu celular</label>
-          <input type="tel" id="forgot-login" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel" maxlength="14">
-          <p class="form-error" id="forgot-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="forgot-submit">Enviarme el código por SMS</button>
-        </form>
-        <button class="btn-link-small" id="forgot-unlock-btn" type="button" data-unlock hidden>🔓 Pedir que me desbloqueen</button>
-        <button class="btn-link-small" id="forgot-wa" type="button" data-support="tienda">💬 ¿No te llega? Escríbenos en Soporte</button>
-        <div class="divider"><span>o</span></div>
-        <button class="btn-ghost btn-block" id="back-to-start-from-forgot" type="button">← Volver</button>
-      </div>
-
-      <div class="auth-card mp-verify" id="pin-code-card" hidden>
-        <div class="mp-verify-icon" aria-hidden="true">💬</div>
-        <h1>Revisa tus mensajes</h1>
-        <p class="mp-verify-sent" id="pin-code-text">Si tu número está registrado, te llegará un SMS con un código de 4 dígitos.</p>
-        <form id="pin-code-form" novalidate>
-          <label for="pin-code-input" class="mp-verify-label">Código de 4 dígitos</label>
-          <input type="text" id="pin-code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code" required>
-          <p class="form-error" id="pin-code-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="pin-code-submit">Confirmar</button>
-        </form>
-        <div class="code-actions">
-          <button class="btn-link-small" id="pin-code-resend" type="button">Reenviar código</button>
-          <button class="btn-link-small" id="pin-code-back" type="button">Cambiar celular</button>
-        </div>
-        <button class="btn-link-small" id="pin-code-unlock-btn" type="button" data-unlock hidden>🔓 Pedir que me desbloqueen</button>
-      </div>
-
-      <div class="auth-card mp-verify" id="pin-new-card" hidden>
-        <div class="mp-verify-icon" aria-hidden="true">🔑</div>
-        <h1>Crea tu PIN nuevo</h1>
-        <p class="mp-verify-sent">Elige 4 números que recuerdes. Con él entras desde ahora.</p>
-        <form id="pin-new-form" novalidate>
-          <label for="pin-new" class="mp-verify-label">PIN nuevo</label>
-          <input type="password" id="pin-new" required placeholder="••••" autocomplete="new-password" inputmode="numeric" maxlength="4">
-          <label for="pin-new2" class="mp-verify-label">Repite tu PIN</label>
-          <input type="password" id="pin-new2" required placeholder="••••" autocomplete="new-password" inputmode="numeric" maxlength="4">
-          <label for="pin-new-email" class="mp-verify-label">Tu correo (recomendado)</label>
-          <input type="email" id="pin-new-email" placeholder="tu@correo.com" autocomplete="email" inputmode="email">
-          <p class="quick-hint">Con tu correo podrás entrar sin PIN y recuperar tu acceso más fácil. Te pediremos confirmarlo.</p>
-          <p class="form-error" id="pin-new-error" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="pin-new-submit">Guardar y entrar</button>
-        </form>
-      </div>
-
-      <!-- Pedir desbloqueo (lo aprueba el equipo a mano) -->
-      <div class="auth-card mp-verify" id="unlock-card" hidden>
-        <div class="mp-verify-icon" aria-hidden="true">🔓</div>
-        <h1>Pedir desbloqueo</h1>
-        <p class="mp-verify-sent">Tu acceso quedó bloqueado por seguridad. Envíanos tu pedido y lo revisamos.</p>
-        <form id="unlock-form" novalidate>
-          <label for="unlock-phone" class="mp-verify-label">Tu celular</label>
-          <input type="tel" id="unlock-phone" required placeholder="9XXXXXXXX" autocomplete="tel" inputmode="tel" maxlength="14">
-          <label for="unlock-note" class="mp-verify-label">Mensaje (opcional)</label>
-          <input type="text" id="unlock-note" maxlength="200" placeholder="Cuéntanos qué pasó">
-          <p class="form-error" id="unlock-error" hidden></p>
-          <p class="forgot-ok" id="unlock-ok" hidden></p>
-          <button type="submit" class="btn-primary btn-block" id="unlock-submit">Enviar pedido</button>
-        </form>
-        <div class="divider"><span>o</span></div>
-        <button class="btn-ghost btn-block" id="unlock-back" type="button">← Volver</button>
+      <!-- Dispositivo o red nuevos -->
+      <div class="auth-card" id="confirm-card" hidden>
+        <h1>Confirma que eres tú</h1>
+        <p class="muted" id="confirm-text"></p>
+        <button type="button" class="btn-primary btn-block" id="confirm-send">Enviar código</button>
+        <p class="form-error" id="confirm-error" hidden></p>
+        <button class="btn-link-small" id="confirm-other" type="button">Usar otro correo o celular</button>
       </div>
     </div>
   </div>

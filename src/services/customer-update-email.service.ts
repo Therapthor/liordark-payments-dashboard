@@ -272,8 +272,8 @@ export function pinResetEmail(url: string, minutes: number): { subject: string; 
 
 export function loginCodeEmail(code: string, purpose: "register" | "login" | "verify"): { subject: string; html: string } {
   const texts = {
-    register: { kicker: "Activa tu cuenta", title: "Tu código para activar tu cuenta", intro: "Escríbelo en la tienda para terminar de crear tu cuenta." },
-    login:    { kicker: "Entrar a la tienda", title: "Tu código para entrar", intro: "Escríbelo en la tienda para entrar a tu cuenta." },
+    register: { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
+    login:    { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
     verify:   { kicker: "Confirmar correo", title: "Confirma tu correo", intro: "Escribe este código en la tienda para confirmar que este correo es tuyo." },
   }[purpose];
   const box = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 4px 0 14px;"><tr>

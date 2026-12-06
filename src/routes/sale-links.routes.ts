@@ -12,7 +12,7 @@ import {
 } from "../db/sale-links.repository";
 import { sqliteDate } from "../db/code-links.repository";
 import { plansFor, planFor, money } from "../services/plans.service";
-import { hashPassword, createCustomerSessionToken, CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
+import { hashPassword, issueCustomerSession } from "../services/customer-auth.service";
 import { normalizePeruPhone } from "../utils/phone.util";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
@@ -198,10 +198,7 @@ export function openSaleLinkPage(req: Request, res: Response): void {
   if (view && isSaleLinkUsable(view.state)) {
     const customer = findCustomerById(view.link.customerId);
     if (customer && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
-      const { token, expires } = createCustomerSessionToken(customer.id);
-      res.cookie(CUSTOMER_SESSION_COOKIE, token, {
-        httpOnly: true, secure: env.NODE_ENV === "production", sameSite: "lax", expires,
-      });
+      issueCustomerSession(req, res, customer.id);
       markSaleLinkOpened(view.link.code);
     }
   }

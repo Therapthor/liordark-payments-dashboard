@@ -1222,7 +1222,7 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 @keyframes mg-tour-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .mg-tour, .mg-tour-pulse::after { animation: none; } }
 
-/* Entrar / crear cuenta con correo + código de 4 dígitos */
+/* Ingresar con correo/celular + código de 4 dígitos (el modal único va al final del archivo) */
 .auth-tabs {
   display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 14px 0 4px;
   padding: 4px; border-radius: 16px; background: var(--soft);
@@ -1246,12 +1246,7 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 /* ─── Confirmar correo / código de 4 dígitos — estilo Manguito Pro ─────
    Claro y premium: brillo mango arriba, ícono en degradado, 4 casillas,
    botón tinta oscura y acciones en píldoras. */
-#email-reminder-modal .modal-card.mp-verify,
-#auth-modal .modal-card:has(#code-card:not([hidden])),
-#auth-modal .modal-card:has(#forgot-card:not([hidden])),
-#auth-modal .modal-card:has(#pin-code-card:not([hidden])),
-#auth-modal .modal-card:has(#pin-new-card:not([hidden])),
-#auth-modal .modal-card:has(#unlock-card:not([hidden])) {
+#email-reminder-modal .modal-card.mp-verify {
   background: radial-gradient(120% 55% at 50% 0%, #FFF4D6 0%, #FFFBF2 40%, #FFFFFF 75%);
   overflow-x: hidden;
 }
@@ -1365,3 +1360,51 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .sp-chat-txt p { margin: 0; font-size: 14px; color: var(--muted); }
 .sp-chat-btn { width: 100%; padding: 16px 18px; font-size: 17px; }
 @media (min-width: 640px) { .sp-chat-card { grid-template-columns: 1fr auto; align-items: center; } .sp-chat-btn { width: auto; min-width: 280px; } }
+
+
+/* ─── Ingresar (modal único) — estilo Manguito Pro ─────────────────────
+   Crema, logo en chip mango, botón verde, 4 casillas y casi sin texto.
+   Va al final para ganarle a las reglas de .mp-verify (que usa también el
+   cuadro de «Confirma tu correo»). */
+#auth-modal .modal-card { background: var(--cream, #FFF8EC); overflow-x: hidden; }
+#auth-modal .auth-card { text-align: left; }
+#auth-modal .auth-card::before {
+  content: ""; display: block; width: 52px; height: 52px; margin: 0 0 14px; border-radius: 16px;
+  background: var(--mango) url("/assets/logo.webp") center / 38px no-repeat;
+  box-shadow: 0 10px 18px -12px rgba(43,27,14,.55);
+}
+#auth-modal .auth-card h1 { font-size: 26px; line-height: 1.15; letter-spacing: -.01em; color: var(--ink); margin: 0 0 6px; padding-right: 40px; }
+#auth-modal .auth-card > .muted { font-size: 14.5px; font-weight: 600; color: var(--muted-2); margin: 0; }
+#auth-modal .auth-card form { margin-top: 18px; gap: 6px; }
+#auth-modal .auth-card label { margin: 0 0 2px; font-size: 12.5px; }
+#auth-modal .auth-card input { background: #fff; border: 2px solid #EADFC9; border-radius: 16px; min-height: 54px; }
+#auth-modal .auth-card input:focus { border-color: var(--mango-deep); box-shadow: 0 0 0 4px rgba(255,201,60,.30); }
+#auth-modal .auth-card .btn-primary, #auth-modal .mp-verify .btn-primary {
+  background: var(--leaf); color: #fff; border: 0; border-radius: 16px; min-height: 54px; margin-top: 12px;
+  font-size: 16.5px; font-weight: 800; box-shadow: 0 12px 22px -14px rgba(31,107,68,.9), inset 0 1px 0 rgba(255,255,255,.12);
+}
+#auth-modal .auth-card .btn-primary:hover:not(:disabled), #auth-modal .mp-verify .btn-primary:hover:not(:disabled) { background: var(--leaf-hover, #185a38); }
+#auth-modal .auth-card .btn-link-small { display: block; margin: 10px auto 0; color: var(--muted-2); font-weight: 700; }
+#auth-modal .auth-card .btn-link-small:hover { color: var(--leaf); }
+#auth-modal .mp-verify .mp-verify-sent {
+  background: none; border: 0; padding: 0; margin: 0; max-width: none; text-align: left;
+  color: var(--muted-2); font-size: 14.5px; font-weight: 600;
+}
+#auth-modal .mp-verify .mp-verify-sent b { color: var(--ink); }
+#auth-modal .otp { max-width: 300px; margin: 20px auto 6px; gap: 10px; }
+#auth-modal .otp-cell { height: 66px; background: #fff; border: 2px solid #EADFC9; border-radius: 18px; color: var(--ink); }
+#auth-modal .otp-cell.filled { border-color: var(--mango-deep); }
+#auth-modal .otp-cell.active { border-color: var(--mango-deep); box-shadow: 0 0 0 4px rgba(255,201,60,.30); }
+#auth-modal .otp-cell.active:empty::after { background: var(--mango-deep); }
+#auth-modal .mp-verify .form-error, #auth-modal .form-error { text-align: left; margin: 4px 0 0; }
+#auth-modal .mp-verify .code-actions { margin-top: 10px; }
+#auth-modal .mp-verify .code-actions .btn-link-small { background: #fff; border: 2px solid #EADFC9; box-shadow: none; color: var(--ink); border-radius: 14px; }
+#auth-modal .mp-verify .code-actions .btn-link-small:disabled { color: var(--muted-2); background: #FBF3E3; border-color: #F1E6CF; }
+#code-edit::before { content: none; }
+@media (min-width: 560px) { #auth-modal .modal-card { padding: 30px 28px 24px; } }
+#auth-modal .otp > input.code-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: 18px; background: transparent; box-shadow: none; outline: none;
+}
+#auth-modal .mp-verify .code-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#auth-modal .mp-verify .code-actions .btn-link-small { width: 100%; margin: 0; min-height: 46px; }

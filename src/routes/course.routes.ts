@@ -29,7 +29,7 @@ const router = Router();
 const SUPPORT_PHONE = "963 081 436";
 
 function sessionCustomerId(req: Request): number | null {
-  return verifyCustomerSessionToken(req.cookies?.[CUSTOMER_SESSION_COOKIE]);
+  return verifyCustomerSessionToken(req);
 }
 
 /** Borrador: solo el celular de prueba y quien ya tenga acceso. */

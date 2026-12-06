@@ -45,7 +45,7 @@ export function supportWebMode(): "whatsapp" | "chat" { return getAdminSetting(W
 const last9 = (p: string) => String(p || "").replace(/\D/g, "").slice(-9);
 
 function sessionCustomer(req: any): Customer | null {
-  const id = verifyCustomerSessionToken(req.cookies?.[CUSTOMER_SESSION_COOKIE]);
+  const id = verifyCustomerSessionToken(req);
   const c = id ? findCustomerById(id) : null;
   if (!c || isCustomerSuspended(c) || isPhoneBlocked(c.phone)) return null;
   return c;

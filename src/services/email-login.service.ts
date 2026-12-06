@@ -68,6 +68,21 @@ export function allowVerify(subject: string, ip: string): boolean {
   return true;
 }
 
+/** Límite genérico por hora (por conexión, por celular…). Si cabe, anota el intento. */
+export function allowHits(bucket: string, key: string, max: number): boolean {
+  const b = bucket + ":" + digest(key.toLowerCase());
+  if (countHits(b, HOUR) >= max) return false;
+  addHit(b);
+  return true;
+}
+
+/** Correo tapado que se muestra al cliente: «ju•••@gmail.com». */
+export function maskEmailDots(email: string): string {
+  const [user = "", domain = ""] = String(email || "").trim().split("@");
+  if (!user || !domain) return "•••";
+  return `${user.slice(0, user.length > 3 ? 2 : 1)}•••@${domain}`;
+}
+
 export function cleanThrottleAndCodes(): void {
   db.prepare(`DELETE FROM auth_throttle WHERE ts < ?`).run(Date.now() - 2 * HOUR);
   db.prepare(`DELETE FROM email_codes WHERE created_at < ?`).run(Date.now() - 24 * HOUR);
@@ -116,7 +131,7 @@ export function newTicket(): string {
 
 /** Crea el código (anula los anteriores del mismo motivo) y manda el correo. Devuelve si el correo salió. */
 export async function issueCode(p: {
-  purpose: CodePurpose; email: string; customerId?: number; phone?: string; ticket?: string;
+  purpose: CodePurpose; email: string; customerId?: number | undefined; phone?: string; ticket?: string;
 }): Promise<boolean> {
   const email = p.email.trim().toLowerCase();
   const code = String(crypto.randomInt(0, 10000)).padStart(4, "0");
