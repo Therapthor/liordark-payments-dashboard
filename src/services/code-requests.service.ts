@@ -1,3 +1,4 @@
+import { autoApproveResult } from "./auto-approve.service";
 import { db, ensureColumn } from "../db/db";
 import { getAccountById } from "../db/access.repository";
 import { saveIncomingCode, isAccountCodesUnfiltered } from "../db/codes.repository";
@@ -193,6 +194,13 @@ export function foundHtml(token: string): string | null {
   return r?.found_html ?? null;
 }
 
+/** ¿«Aprobar solo» ya confirmó lo entregado en este link? */
+export function foundAutoApproved(token: string): boolean {
+  const r = db.prepare(`SELECT found_extra FROM code_searches WHERE token = ?`).get(token) as { found_extra: string | null } | undefined;
+  if (!r?.found_extra) return false;
+  try { return JSON.parse(r.found_extra)?.auto === true; } catch { return false; }
+}
+
 /** Solicitud de inicio de sesión encontrada (Aprobar = el link entregado). */
 export function foundApproval(token: string, approveUrl: string): LoginApproval | null {
   const r = db.prepare(`SELECT found_extra FROM code_searches WHERE token = ?`).get(token) as { found_extra: string | null } | undefined;
@@ -265,12 +273,14 @@ async function checkRequest(req: CodeRequestRow): Promise<void> {
   if (outcome.state === "found") {
     const r = outcome.result;
     const approval = loginApprovalOf(r);
+    // «Aprobar solo»: se confirma en el servidor antes de entregárselo al cliente.
+    const auto = r.kind === "link" ? await autoApproveResult(r, { accountId: req.accountId, sourceId: req.sourceId }) : null;
     update(req.token, {
       status: "found", attempts: current.attempts + 1, last_check_at: sqlNow(), last_state: "found",
       last_message: `Llegó ${r.kind === "link" ? "el link" : "el código"}${r.subject ? ` («${r.subject}»)` : ""}`, note: "",
       found_kind: r.kind ?? "code", found_value: outcome.value, found_received_at: r.providerReceivedAt ?? "",
       found_html: r.emailHtml ? sanitizeEmailHtml(r.emailHtml, true) : null, found_at: sqlNow(),
-      found_extra: approval ? JSON.stringify({ approval: { denyUrl: approval.denyUrl, device: approval.device } }) : null,
+      found_extra: approval || auto ? JSON.stringify({ ...(approval ? { approval: { denyUrl: approval.denyUrl, device: approval.device } } : {}), ...(auto === "ok" ? { auto: true } : {}) }) : null,
     });
     saveIncomingCode({
       accountId: req.accountId, code: outcome.value,

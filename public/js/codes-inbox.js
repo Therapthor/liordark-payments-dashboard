@@ -60,6 +60,9 @@
   function valueHtml(it, big) {
     if (!it.value) return `<p class="cx-novalue">${esc(it.subject || "Correo sin código")}</p>`;
     // Netflix «Aprueba la nueva solicitud de inicio de sesión» (TV).
+    if (it.kind === "link" && it.autoApproved) {
+      return `<div class="cx-approval"><span class="cx-auto-done">✅ Aprobado automáticamente</span>${it.approval && it.approval.device ? `<span class="cx-approval-device">${esc(it.approval.device)}</span>` : ""}</div>`;
+    }
     if (it.kind === "link" && it.approval) {
       const a = it.approval;
       return `<div class="cx-approval">
@@ -355,6 +358,7 @@
       requests.sort((a, b) => (b.status === "searching") - (a.status === "searching") || String(b.createdAt).localeCompare(String(a.createdAt)));
       renderRequests();
     }
+    if (evt.type === "code_inbox_refresh") { loadInbox(); loadAuto(); return; }
     if (evt.type === "code_inbox" && evt.item) {
       const it = evt.item;
       const idx = items.findIndex(x => x.id === it.id);
@@ -369,6 +373,21 @@
     }
   }
 
+  // ── «Aprobar solo» ──
+  async function loadAuto() {
+    try {
+      const s = await api("/codes/auto-approve");
+      $("cx-auto-netflix").checked = !!s.netflix;
+      $("cx-auto-crunchyroll").checked = !!s.crunchyroll;
+      const l = s.last24h || { ok: 0, fail: 0 };
+      $("cx-auto-sum").textContent = `Últimas 24 h: ${l.ok} confirmados` + (l.fail ? ` · ${l.fail} fallaron (queda el botón Aprobar)` : "");
+    } catch { /* se reintenta al volver */ }
+  }
+  function saveAuto() {
+    api("/codes/auto-approve", { method: "PUT", body: JSON.stringify({ netflix: $("cx-auto-netflix").checked, crunchyroll: $("cx-auto-crunchyroll").checked }) })
+      .then(loadAuto).catch(() => loadAuto());
+  }
+
   let ticker = null;
   function init() {
     if (!$("view-codes")) return;
@@ -377,6 +396,8 @@
     $("cx-inbox-source").addEventListener("change", e => { filters.source = e.target.value; renderInbox(); });
     $("cx-only-codes").addEventListener("change", e => { filters.onlyCodes = e.target.checked; renderInbox(); });
     $("cx-only-problems").addEventListener("change", loadActivity);
+    $("cx-auto-netflix").addEventListener("change", saveAuto);
+    $("cx-auto-crunchyroll").addEventListener("change", saveAuto);
     $("cx-src-toggle").addEventListener("click", (e) => {
       const btn = e.currentTarget;
       const open = btn.getAttribute("aria-expanded") !== "true";
@@ -409,7 +430,7 @@
   // Al entrar a la vista: todo fresco + reloj de «hace X min».
   let reqTicker = null;
   function open() {
-    loadInbox(); loadHealth(); loadRequests();
+    loadInbox(); loadHealth(); loadRequests(); loadAuto();
     if (tab === "activity") loadActivity();
     clearInterval(ticker);
     ticker = setInterval(() => {

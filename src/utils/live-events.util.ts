@@ -19,6 +19,8 @@ export type DashboardLiveEvent =
   | { type: "support_chat"; id: number; kind: "waiting" | "message" | "closed" }
   // Bandeja de códigos: llegó un correo nuevo (ver codes-brain.service.ts).
   | { type: "code_inbox"; item: unknown }
+  // «Aprobar solo» terminó de confirmar algo: la Bandeja se vuelve a leer.
+  | { type: "code_inbox_refresh" }
   | { type: "code_request"; request: unknown }
   // Cambió el stock vendible de alguna plataforma (ver stock-watch.service.ts).
   | { type: "stock_changed" }

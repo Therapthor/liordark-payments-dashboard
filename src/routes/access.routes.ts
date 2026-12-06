@@ -1,6 +1,7 @@
 import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
 import { findCustomerByEmail } from "../db/customer.repository";
 import { Router } from "express";
+import { autoApproveResult, autoApproveSettings, saveAutoApproveSettings, autoApproveSummary } from "../services/auto-approve.service";
 import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { db } from "../db/db";
@@ -703,6 +704,15 @@ router.get("/codes/inbox/:id", (req, res) => {
   res.json(found);
 });
 
+// «Aprobar solo» (Netflix / Crunchyroll): interruptores del panel.
+router.get("/codes/auto-approve", (_req, res) => {
+  res.json({ ...autoApproveSettings(), last24h: autoApproveSummary() });
+});
+router.put("/codes/auto-approve", (req, res) => {
+  const saved = saveAutoApproveSettings({ netflix: req.body?.netflix, crunchyroll: req.body?.crunchyroll });
+  res.json({ ...saved, last24h: autoApproveSummary() });
+});
+
 router.get("/codes/health", (_req, res) => {
   res.json({ sources: sourcesHealth(), watcher: watcherInfo(), lanes: lanesStatus() });
 });
@@ -783,14 +793,16 @@ router.post("/codes/lookup", async (req, res) => {
 
   res.json({
     found: true, kind: found.result.kind, value: found.result.value, sourceLabel: found.label,
-    ...lookupExtras(found.sourceId, email, found.result),
+    ...(await lookupExtras(found.sourceId, email, found.result)),
   });
 });
 
 // Lo que la búsqueda rápida de Códigos muestra junto al resultado: la
 // solicitud de inicio de sesión de Netflix (Aprobar / Rechazar), cuándo
 // llegó el correo y su id en la bandeja (para «Ver correo»).
-function lookupExtras(sourceId: string, email: string, result: CodeLookupResult) {
+async function lookupExtras(sourceId: string, email: string, result: CodeLookupResult) {
+  // «Aprobar solo»: si es una aprobación, se espera a que el servidor la confirme.
+  const auto = await autoApproveResult(result, { sourceId });
   const inbox = inboxInfoFor(sourceId, email, result);
   // «🔒 Solo admin»: llegó y lo ves tú, pero al cliente no se le entrega
   // (ej. Netflix 6 dígitos o cambio de datos).
@@ -798,6 +810,7 @@ function lookupExtras(sourceId: string, email: string, result: CodeLookupResult)
   const received = parseProviderDate(result.providerReceivedAt);
   return {
     approval: loginApprovalOf(result),
+    autoApproved: auto === "ok",
     receivedAt: result.providerReceivedAt ?? null,
     receivedIso: received && !Number.isNaN(received.getTime()) ? received.toISOString() : inbox.seenIso,
     inboxId: inbox.inboxId,
@@ -847,7 +860,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   }
   res.json({
     found: result.found, kind: result.kind, value: result.value, sourceLabel: codeSourceLabel(account.codeSource),
-    ...lookupExtras(account.codeSource, account.email, result),
+    ...(await lookupExtras(account.codeSource, account.email, result)),
   });
 });
 

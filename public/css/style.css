@@ -1840,3 +1840,9 @@ button, input {
 
 /* Agregar cuentas: aviso del tipo de código */
 .bulk-code-hint { margin: -4px 0 10px; padding: 8px 10px; border-radius: 10px; background: rgba(245,166,35,.12); font-size: 12.5px; line-height: 1.4; }
+
+/* «Aprobar solo» (Códigos) */
+.cx-auto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 6px 0 10px; font-size: 13px; }
+.cx-auto-title { font-weight: 700; }
+.cx-auto-sum { opacity: .7; }
+.cx-auto-done { font-weight: 700; color: #1a7f4b; }

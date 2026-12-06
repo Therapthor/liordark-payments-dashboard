@@ -451,7 +451,7 @@
             alert("Todavía no hay código nuevo para esa cuenta.");
           }
         } else {
-          const value = result.approval && safeUrl(result.approval.approveUrl) ? approvalHtml(result.approval) : resultHtml(result.kind, result.value);
+          const value = result.autoApproved ? AUTO_OK_HTML : result.approval && safeUrl(result.approval.approveUrl) ? approvalHtml(result.approval) : resultHtml(result.kind, result.value);
           const head = result.repeated ? "<strong>No llegó uno nuevo · este es el último (ya entregado)</strong>" : "<strong>¡Llegó!</strong>";
           setRowStatus(id, "found", `${head}${value}${result.adminOnly ? ADMIN_ONLY_PILL : ""}`);
         }
@@ -851,6 +851,8 @@
 
   // Netflix «Aprueba la nueva solicitud de inicio de sesión»: igual que en
   // la Bandeja (Aprobar / Rechazar, con el dispositivo que pidió entrar).
+  const AUTO_OK_HTML = `<div class="cx-approval"><span class="cx-auto-done">✅ Aprobado automáticamente</span></div>`;
+
   function approvalHtml(a) {
     const deny = safeUrl(a.denyUrl);
     return `<div class="cx-approval">
@@ -863,6 +865,7 @@
   }
 
   function foundValueHtml(res) {
+    if (res.autoApproved) return AUTO_OK_HTML;
     if (res.approval && safeUrl(res.approval.approveUrl)) return approvalHtml(res.approval);
     if (res.kind === "link") {
       const url = safeUrl(res.value);

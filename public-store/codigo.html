@@ -47,6 +47,10 @@
         <a class="btn light" id="deny-link" href="#" target="_blank" rel="noopener">Rechazar (no fui yo)</a>
         <p class="muted small">El enlace vence en 15 minutos y sirve una sola vez.</p>
       </div>
+      <div class="approval" id="auto-ok" hidden>
+        <p><b>✅ Aprobado automáticamente</b></p>
+        <p class="muted">Ya quedó confirmado. Vuelve a tu dispositivo: la sesión se inicia sola en unos segundos.</p>
+      </div>
       <button class="btn dark" id="copy-btn">Copiar</button>
       <button class="link" id="mail-toggle" hidden>Ver correo completo</button>
       <iframe class="mail" id="mail" sandbox="" title="Correo completo" hidden></iframe>
@@ -236,6 +240,15 @@
           document.getElementById("approve-link").href = ap.approveUrl;
           const deny = document.getElementById("deny-link");
           deny.hidden = true; // solo «Aprobar» (pedido del dueño)
+        }
+        // «Aprobar solo»: el servidor ya lo confirmó, no hace falta tocar nada.
+        const autoOk = isLink && !!data.autoApproved;
+        document.getElementById("auto-ok").hidden = !autoOk;
+        if (autoOk) {
+          a.hidden = true;
+          document.getElementById("approval").hidden = true;
+          document.getElementById("copy-btn").hidden = true;
+          document.getElementById("found-label").textContent = "APROBADO AUTOMÁTICAMENTE";
         }
         const frame = document.getElementById("mail");
         document.getElementById("mail-toggle").hidden = !data.html;

@@ -628,6 +628,28 @@ export function loginApprovalOf(result: CodeLookupResult): LoginApproval | null 
   return { approveUrl, denyUrl, device: device || null };
 }
 
+// Crunchyroll: correo con el enlace para confirmar el dispositivo / inicio de
+// sesión (llega por Vegamig). Solo se reconoce si el enlace es el de
+// confirmar: nunca el de rechazar, restablecer clave ni los de ayuda.
+const CR_CONFIRM_RE = /(confirm|verif|activ|autoriz|authoriz|aprob|approve|dispositivo|device|inicio de sesi|sign-?in|log-?in|s[ií],? (fui|soy) yo|yes,? (it|this)|it was me)/i;
+const CR_NOT_RE = /(deny|deneg|rechaz|reject|no fui yo|not me|wasn.t me|unsubscribe|desuscrib|password|contrase|reset|recuper|forgot|help|ayuda|support|privacy|terms)/i;
+
+export function crunchyrollConfirmLinkOf(result: CodeLookupResult): { url: string } | null {
+  if (!result.found || result.kind !== "link" || !result.value || !/^https:\/\//i.test(result.value)) return null;
+  const html = String(result.emailHtml || "");
+  if (!html) return null;
+  const subject = String(result.subject || "");
+  const text = emailHtmlToText(html);
+  if (!/crunchyroll/i.test(subject + " " + text + " " + result.value)) return null;
+  let label = "";
+  for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (decodeHtmlEntities(m[2] ?? "").trim() === result.value) { label = emailHtmlToText(m[3] ?? "").replace(/\s+/g, " ").trim(); break; }
+  }
+  if (CR_NOT_RE.test(label) || CR_NOT_RE.test(result.value) || CR_NOT_RE.test(subject)) return null;
+  if (!CR_CONFIRM_RE.test(label) && !CR_CONFIRM_RE.test(result.value) && !CR_CONFIRM_RE.test(subject)) return null;
+  return { url: result.value };
+}
+
 /** Búsqueda para el CLIENTE (asistente del chat): en Netflix por Pally
  *  "con opciones" consulta solo «Código Inicio Sesión» (4 dígitos) — no
  *  prueba las demás opciones, así se generan muchas menos consultas al

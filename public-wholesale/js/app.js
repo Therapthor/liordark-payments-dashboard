@@ -1588,6 +1588,15 @@
           deny.hidden = true; // solo «Aprobar» (pedido del dueño)
           document.getElementById("codes-copy").textContent = "Copiar link de Aprobar";
         }
+        // «Aprobar solo»: el servidor ya lo confirmó.
+        const autoOk = isLink && !!data.autoApproved;
+        document.getElementById("codes-auto-ok").hidden = !autoOk;
+        if (autoOk) {
+          a.hidden = true;
+          document.getElementById("codes-approval").hidden = true;
+          document.getElementById("codes-copy").hidden = true;
+          document.getElementById("codes-found-label").textContent = "APROBADO AUTOMÁTICAMENTE";
+        }
         const frame = document.getElementById("codes-mail");
         document.getElementById("codes-mail-toggle").hidden = !data.html;
         if (data.html && frame.srcdoc !== data.html) frame.srcdoc = data.html;

@@ -7,6 +7,7 @@ import {
 } from "./codes-lookup.service";
 import { listCodesEnabledAccounts } from "../db/codes.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
+import { autoApproveResult, autoStatusOfUrl, cleanAutoApprovals } from "./auto-approve.service";
 
 // ─────────────────────────────────────────────────────────────
 // CEREBRO DE CÓDIGOS
@@ -195,6 +196,7 @@ export type InboxItem = {
   id: number; sourceId: string; sourceLabel: string; email: string; accountId: number | null; platform: string;
   subject: string; kind: string; value: string; receivedAt: string; receivedIso: string | null;
   expired: boolean; accountChange: boolean; origin: string; firstSeenAt: string; hasHtml: boolean;
+  autoApproved: boolean; // «Aprobar solo» ya lo confirmó el servidor
   adminOnly: boolean; // ej. correo de Claude que no es el enlace de inicio de sesión
   // Netflix «Aprueba la solicitud de inicio de sesión»: Aprobar = value.
   approval: { approveUrl: string; denyUrl: string | null; device: string | null } | null;
@@ -215,6 +217,7 @@ function rowToItem(r: any): InboxItem {
     receivedAt: r.provider_received_at, receivedIso: r.received_iso ?? null,
     expired: !!r.expired, accountChange: !!r.account_change, origin: r.origin,
     firstSeenAt: r.first_seen_at, hasHtml: !!r.has_html, approval: approvalOfRow(r),
+    autoApproved: r.kind === "link" && !!r.value && autoStatusOfUrl(r.value) === "ok",
     adminOnly: isClaudeAdminOnlySubject(r.source_id, r.subject),
   };
 }
@@ -278,6 +281,7 @@ function fetchBodiesLater(sourceId: string, email: string, origin: string, items
         if (!r) return;
         const id = saveToInbox(sourceId, email, origin, r, item);
         if (id) announce(id);
+        void autoApproveResult(r, { sourceId });
       } catch (err: any) {
         console.warn("⚠️ bandeja de códigos (correo de la lista):", sourceId, err?.message);
       }
@@ -291,6 +295,9 @@ function recordInbox(e: LookupEvent): void {
   if (r.found || r.emailHtml) {
     const id = saveToInbox(e.sourceId, e.email, e.ctx.origin, r);
     if (id) announce(id);
+    // «Aprobar solo»: apenas aparece un aviso de aprobar/confirmar (Netflix,
+    // Crunchyroll) el servidor lo confirma — también desde el vigilante.
+    void autoApproveResult(r, { accountId: e.ctx.accountId ?? null, sourceId: e.sourceId });
   }
   // El resto de correos de la lista: primero el aviso, luego su contenido.
   const others = (r.items ?? []).filter(i => i.ref !== r.providerRef);
@@ -488,6 +495,7 @@ export function startCodeBrain(): void {
   const clean = () => {
     db.prepare(`DELETE FROM code_lookup_log WHERE at < datetime('now', '-7 days')`).run();
     db.prepare(`DELETE FROM code_inbox WHERE first_seen_at < datetime('now', '-7 days')`).run();
+    cleanAutoApprovals();
     db.prepare(`UPDATE code_inbox SET email_html = NULL WHERE email_html IS NOT NULL AND first_seen_at < datetime('now', '-2 days')`).run();
   };
   clean();

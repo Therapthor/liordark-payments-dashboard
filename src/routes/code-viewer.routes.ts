@@ -11,7 +11,7 @@ import {
   type CodeLookupResult, type LookupOrigin,
 } from "../services/codes-lookup.service";
 import {
-  codeWaitMinutes, ensureCodeRequest, markClientSeen, rushRequest, searchAgain, closeCodeRequest, isChecking, foundHtml, foundApproval,
+  codeWaitMinutes, ensureCodeRequest, markClientSeen, rushRequest, searchAgain, closeCodeRequest, isChecking, foundHtml, foundApproval, foundAutoApproved,
 } from "../services/code-requests.service";
 import { getCurrentTotp } from "../utils/totp.util";
 
@@ -201,6 +201,7 @@ codeLinkRoutes.post("/:token/check", async (req, res) => {
       receivedAtLima: when ? limaTime(when) : null,
       html: foundHtml(link.token),
       ...(approval ? { approval } : {}),
+      ...(r.foundKind === "link" && foundAutoApproved(link.token) ? { autoApproved: true } : {}),
     };
   } else {
     body = { status: "waiting", note: r.note, checking: isChecking(link.token) || !r.lastCheckAt };
