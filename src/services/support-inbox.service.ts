@@ -15,6 +15,7 @@ import {
 import { adminClose, supportConfig, withCredential, listSupportCredentials } from "./support-ai.service";
 import { costUsd, usageOf } from "./manguito.service";
 import { listBadEmails, badEmailOf } from "./bad-emails.service";
+import { phoneSearchDigits } from "../utils/phone.util";
 
 // ─────────────────────────────────────────────────────────────
 // PANEL › SOPORTES — una sola bandeja, como WhatsApp Web.
@@ -183,7 +184,7 @@ export function listInbox(filter: "all" | "waiting" | "closed", q: string): { ro
   const incidents = convs.find(c => c.key === "sys")?.tickets.filter(t => t.status !== "attended").length ?? 0;
   const counts: InboxCounts = { waiting: waitingConvs, tickets, unlocks, incidents, badge: waitingConvs + tickets + unlocks + incidents };
   const needle = q.trim().toLowerCase();
-  const digits = needle.replace(/\D/g, "");
+  const digits = phoneSearchDigits(needle);
   let rows = all.filter(r => filter === "all" ? true : filter === "waiting" ? r.state === "waiting" : r.state === "closed");
   if (needle) {
     rows = rows.filter(r => r.title.toLowerCase().includes(needle) || (digits.length >= 2 && r.phone.includes(digits)));

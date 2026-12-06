@@ -1,6 +1,6 @@
 import { randomInt } from "crypto";
 import { db } from "./db";
-import { normalizePeruPhone } from "../utils/phone.util";
+import { normalizePeruPhone, phoneSearchDigits, sqlCleanPhone } from "../utils/phone.util";
 import { createCustomerNotification } from "./customer-notifications.repository";
 import { createWholesalerNotification } from "./wholesaler-notifications.repository";
 import { createManualOverride, deleteManualOverride, findManualOverride, listManualOverridesForClient } from "./manual-overrides.repository";
@@ -1892,7 +1892,7 @@ export function searchAccountsByEmail(term: string): AccessAccountWithProfiles[]
  * contuviera el término TAL CUAL se tipeó, sin ignorar el prefijo).
  */
 export function searchProfilesByPhone(term: string): ProfileWithAccount[] {
-  const digits = term.replace(/\D/g, "");
+  const digits = phoneSearchDigits(term);
   if (!digits) return [];
 
   const rows = db.prepare(`
@@ -1903,7 +1903,7 @@ export function searchProfilesByPhone(term: string): ProfileWithAccount[] {
            a.renewal_pending_at AS renewal_pending_at
     FROM access_profiles p
     JOIN access_accounts a ON a.id = p.account_id
-    WHERE substr(p.client_phone, -9) LIKE '%' || substr(?, -9) || '%'
+    WHERE substr(${sqlCleanPhone("p.client_phone")}, -9) LIKE '%' || substr(?, -9) || '%'
     ORDER BY COALESCE(p.expires_override, a.expires_at) ASC
   `).all(digits) as any[];
 

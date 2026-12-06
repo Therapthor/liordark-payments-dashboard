@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { phoneSearchDigits, sqlCleanPhone } from "../utils/phone.util";
 
 export type ApprovedOrderRow = {
   id:        number;
@@ -31,8 +32,8 @@ export function getRecentApprovedOrders(limit: number): ApprovedOrderRow[] {
 /** Busca en el texto guardado (trae el teléfono tal cual, ej. "👤 51987654321"). */
 export function searchApprovedOrders(term: string, limit: number): ApprovedOrderRow[] {
   return (db.prepare(`
-    SELECT * FROM orders_log WHERE message LIKE ? ORDER BY created_at DESC LIMIT ?
-  `).all("%" + term + "%", limit) as any[]).map(row => ({
+    SELECT * FROM orders_log WHERE ${sqlCleanPhone("message")} LIKE ? ORDER BY created_at DESC LIMIT ?
+  `).all("%" + phoneSearchDigits(term) + "%", limit) as any[]).map(row => ({
     id: row.id, message: row.message, createdAt: row.created_at,
   }));
 }

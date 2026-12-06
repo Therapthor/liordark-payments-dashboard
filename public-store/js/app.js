@@ -1968,7 +1968,7 @@
     return `Vence en ${daysLeft} día(s)`;
   }
 
-  async function startRenewalCheckout(platform, clientEmail, clientPassword) {
+  async function startRenewalCheckout(platform, clientEmail, clientPassword, target) {
     const modal = document.getElementById("checkout-modal");
     modal.hidden = false;
     showCheckoutState("loading");
@@ -1976,7 +1976,7 @@
     try {
       const order = await api("/renewals/checkout", {
         method: "POST",
-        body: { phone: currentPhone, platform, clientEmail, clientPassword },
+        body: { phone: currentPhone, platform, clientEmail, clientPassword, accountEmail: target && target.email, profileName: target && target.profileName },
       });
       await ensureYapeInfo();
 
@@ -1986,11 +1986,10 @@
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
 
-      // Las renovaciones SIEMPRE se aprueban a mano (nunca automático,
-      // aunque Yape detecte el pago al instante) — no hay nada que
-      // "pollear": se le avisa que espere el mensaje de confirmación.
+      // La renovación se confirma sola cuando el bot detecta el pago de Yape
+      // y suma los días a ESTA cuenta (la que eligió en Mis cuentas).
       document.getElementById("checkout-waiting-text").textContent =
-        "En cuanto confirmemos tu pago, tu renovación queda pendiente de aprobación final — te avisamos por la campanita 🔔 y por correo.";
+        "Apenas llegue tu pago se suman los días a esta cuenta" + (target && target.email ? " (" + target.email + ")" : "") + ". Te avisamos por la campanita 🔔 y por correo.";
 
       showCheckoutState("ready");
     } catch (err) {
@@ -2162,7 +2161,7 @@
     // se va a aplicar.
     const hasDays = a.daysLeft !== null && a.daysLeft !== undefined;
     const dueSoon = hasDays && a.daysLeft <= 1;
-    const expired = hasDays && a.daysLeft <= 0;
+    const expired = hasDays && a.daysLeft < 0; // el mismo día que vence aún se puede (los días se suman al instante)
     const nonRenewable = isNonRenewablePlatform(a.platform);
     const forced = forceRenewKey && forceRenewKey === (String(a.platform) + "|" + String(a.email)).toLowerCase();
     const renewOpen = hasDays && (a.daysLeft <= RENEW_WINDOW_DAYS || forced);
@@ -2271,7 +2270,7 @@
         errorEl.hidden = true;
       }
 
-      withEmail(() => startRenewalCheckout(acc.platform, clientEmail, clientPassword));
+      withEmail(() => startRenewalCheckout(acc.platform, clientEmail, clientPassword, { email: acc.email, profileName: acc.profileName }));
     });
   }
 

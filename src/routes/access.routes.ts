@@ -1,3 +1,4 @@
+import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
 import { findCustomerByEmail } from "../db/customer.repository";
 import { Router } from "express";
 import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
@@ -73,6 +74,7 @@ import { lanesStatus, laneIdOf } from "../services/codes-lanes";
 import { getCurrentTotp, normalizeTotpSecret } from "../utils/totp.util";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
+import { phoneSearchDigits, phoneMatches } from "../utils/phone.util";
 
 const router = Router();
 
@@ -127,6 +129,8 @@ function withStatus(account: AccessAccountWithProfiles) {
     daysLeft: daysLeft(account.expiresAt),
     // Cerebro: cada cliente con su fecha; la de la cuenta es la del proveedor.
     brain:    isBrainPlatform(account.platform),
+    // ChatGPT: cuántas filas comparten este correo («🔁 Reemplazar en todas (N)»).
+    chatgptGroup: chatgptGroupSize(account.id, account.platform),
   };
 }
 
@@ -364,6 +368,45 @@ router.put("/accounts/:id", (req, res) => {
   const notice = accountNoticeFor(before, account);
   const notified = notice && req.body?.notifyClients !== false ? notifyActiveSubscribers(id, notice) : 0;
   res.json({ account: withStatus(getAccountById(id)!), notice, notified });
+});
+
+// «🔁 Reemplazar en todas» — SOLO ChatGPT: correo + contraseña nuevos (y
+// opcionalmente fecha del proveedor y clave 2FA) para todas las filas que
+// comparten el correo. Una transacción; avisa una sola vez a cada cliente.
+router.post("/accounts/:id/replace-all", (req, res) => {
+  try {
+    const result = replaceChatgptGroup(Number(req.params.id), req.body ?? {});
+    res.json({ ...result, accounts: result.accountIds.map(id => withStatus(getAccountById(id)!)) });
+  } catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
+});
+
+// Cuentas vacías: «↺ 30 días» y «🗑 Borrar» (con «Deshacer»). El servidor
+// rechaza si hay algún cliente, perfil de mayorista o reemplazo en uso.
+router.post("/accounts/:id/empty-reset", (req, res) => {
+  try { res.json({ account: withStatus(resetEmptyAccountTo30(Number(req.params.id))) }); }
+  catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
+});
+
+router.post("/accounts/:id/empty-delete", (req, res) => {
+  try { res.json({ ok: true, ...deleteEmptyAccount(Number(req.params.id)) }); }
+  catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
+});
+
+router.post("/accounts/restore", (req, res) => {
+  try { res.json({ account: withStatus(restoreDeletedAccount(String(req.body?.token ?? ""))) }); }
+  catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
 });
 
 router.delete("/accounts/:id", (req, res) => {
@@ -1144,7 +1187,7 @@ router.get("/search", (req, res) => {
   const q = String(req.query.q ?? "").trim();
   if (!q) { res.json({ mode: "none", accounts: [], profiles: [] }); return; }
 
-  const looksLikePhone = /^\+?[\d\s-]{6,}$/.test(q);
+  const looksLikePhone = /^\+?[\d\s().-]{6,}$/.test(q) && q.replace(/\D/g, "").length >= 6;
 
   if (looksLikePhone) {
     const profiles = searchProfilesByPhone(q).map(profileWithStatus);
@@ -1152,9 +1195,9 @@ router.get("/search", (req, res) => {
     // (temporal) dejaba de salir aquí — la búsqueda decía que no tenía cuentas.
     const overrides = listManualOverridesByPhone(q).map(overrideWithStatus);
     // Vencidas (historial): solo los perfiles de ESTE cliente, debajo de las activas.
-    const d9 = q.replace(/\D/g, "").slice(-9);
+    const wanted = phoneSearchDigits(q);
     const archived = searchArchivedAccounts(q).slice(0, 30).map(a => ({
-      ...a, profiles: a.profiles.filter(p => String(p.clientPhone || "").replace(/\D/g, "").slice(-9) === d9),
+      ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), wanted)),
     }));
     res.json({ mode: "phone", profiles, overrides, archived });
     return;
@@ -1165,11 +1208,11 @@ router.get("/search", (req, res) => {
   // escribe por WhatsApp y solo da su correo.
   const customer = q.includes("@") ? findCustomerByEmail(q) : null;
   if (customer) {
-    const d9 = customer.phone.replace(/\D/g, "").slice(-9);
+    const d9 = phoneSearchDigits(customer.phone);
     const profiles = searchProfilesByPhone(customer.phone).map(profileWithStatus);
     const overrides = listManualOverridesByPhone(customer.phone).map(overrideWithStatus);
     const archived = searchArchivedAccounts(customer.phone).slice(0, 30).map(a => ({
-      ...a, profiles: a.profiles.filter(p => String(p.clientPhone || "").replace(/\D/g, "").slice(-9) === d9),
+      ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), d9)),
     }));
     res.json({ mode: "phone", profiles, overrides, archived, customer: { email: customer.email, phone: customer.phone } });
     return;

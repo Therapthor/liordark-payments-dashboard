@@ -268,6 +268,10 @@
               <button id="access-platform-compact-toggle" class="btn-secondary">🗜 Compactar todo</button>
             </div>
           </div>
+          <div id="access-platform-focus" class="access-focus-bar" hidden>
+            <span id="access-platform-focus-text"></span>
+            <button type="button" id="access-platform-focus-clear" class="btn-secondary btn-sm" title="Quitar el filtro y ver todas las cuentas">✕ Ver todas</button>
+          </div>
           <div id="access-platform-detail-accounts" class="access-accounts"></div>
         </div>
 
@@ -1805,6 +1809,38 @@
     </form>
   </div>
 
+  <!-- ───────────── MODAL: reemplazar en todas (solo ChatGPT) ───────────── -->
+  <div id="replace-all-modal" class="modal-backdrop" hidden>
+    <form id="replace-all-form" class="modal-card">
+      <div class="modal-head">
+        <h3>🔁 Reemplazar en todas</h3>
+        <button type="button" class="modal-x" data-close-modal="replace-all-modal">✕</button>
+      </div>
+      <p id="replace-all-intro" class="text-muted" style="margin:0 0 8px;font-size:13px"></p>
+      <label>Correo nuevo
+        <input id="replace-all-email" type="email" required autocomplete="off" placeholder="correo@ejemplo.com" />
+      </label>
+      <label>Contraseña nueva
+        <input id="replace-all-password" type="text" required autocomplete="off" />
+      </label>
+      <label>Vencimiento nuevo del proveedor <span class="text-muted">(opcional)</span>
+        <input id="replace-all-expires" type="date" />
+      </label>
+      <label>Clave secreta 2FA nueva <span class="text-muted">(opcional · si la dejas vacía se mantiene el «🔑 Código» actual)</span>
+        <input id="replace-all-totp" type="text" autocomplete="off" placeholder="Clave Base32 de 2FA" />
+      </label>
+      <label class="catalog-checkbox-label">
+        <input id="replace-all-notify" type="checkbox" checked />
+        <span id="replace-all-notify-text">Avisar a los clientes con suscripción vigente</span>
+      </label>
+      <p id="replace-all-error" class="login-error" hidden></p>
+      <div class="modal-actions">
+        <button type="button" id="replace-all-cancel" class="btn-secondary">Cancelar</button>
+        <button type="submit" id="replace-all-submit" class="btn-primary">Reemplazar en todas</button>
+      </div>
+    </form>
+  </div>
+
   <!-- ───────────── MODAL: pedido combo (varias plataformas a un cliente) ───────────── -->
   <div id="combo-order-modal" class="modal-backdrop" hidden>
     <form id="combo-order-form" class="modal-card">
@@ -2362,6 +2398,7 @@
   </div>
 
   <script src="vendor/chart.umd.js"></script>
+  <script src="js/phone-search.js"></script>
   <script src="js/access.js"></script>
   <script src="js/cat.js"></script>
   <script src="js/codes.js"></script>

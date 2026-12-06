@@ -329,9 +329,40 @@
     return "history";
   }
 
-  function switchView(view) {
+  // Cada sección se queda como estaba (scroll, búsqueda, filtros, página) al
+  // irse y volver: solo se carga la PRIMERA vez. Tocar otra vez la pestaña ya
+  // activa (opts.reset) la deja como nueva: arriba, sin filtros y con datos frescos.
+  let activeView = "resumen";
+  const visitedViews = new Set(["resumen"]);
+  const savedScroll = {};
+
+  // Limpia buscadores/filtros de una sección y la vuelve a su primera pantalla.
+  function resetViewState(view) {
+    const root = document.getElementById(view === "resumen" ? "view-live" : "view-" + view);
+    if (!root) return;
+    root.querySelectorAll('input[type="text"], input[type="search"]').forEach(inp => {
+      if (inp.closest(".modal-backdrop, [role='dialog']") || !inp.value) return;
+      inp.value = "";
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Sub-pestañas: vuelven a la primera.
+    ["[data-customers-section]", ".cx-tab", "[data-sx-filter]"].forEach(sel => {
+      const first = root.querySelector(sel);
+      if (first && !first.classList.contains("active")) first.click();
+    });
+    if (view === "config") { try { localStorage.removeItem(ADMIN_CONFIG_SECTION_KEY); } catch { /* sin almacenamiento */ } }
+  }
+
+  function switchView(view, opts) {
     if (view === "pagos") view = lastPagosView();
     if (!VALID_VIEWS.includes(view)) return;
+    const reset = !!(opts && opts.reset);
+    const fresh = reset || !!(opts && opts.refresh) || !visitedViews.has(view);
+    if (activeView) savedScroll[activeView] = window.scrollY;
+    const previous = activeView;
+    activeView = view;
+    visitedViews.add(view);
+    if (reset) resetViewState(view);
     try { localStorage.setItem(ADMIN_VIEW_KEY, view); } catch { /* localStorage bloqueado — no crítico */ }
 
     document.getElementById("view-live").hidden          = view !== "resumen";
@@ -356,6 +387,17 @@
     });
 
     document.dispatchEvent(new CustomEvent("mp:view", { detail: { view } }));
+
+    // Volver a una sección ya abierta: solo mostrarla y poner el scroll donde estaba.
+    const restore = () => window.scrollTo(0, reset ? 0 : (previous !== view ? (savedScroll[view] || 0) : window.scrollY));
+    if (!fresh) {
+      if (view === "codes" && window.LiordarkCodes && window.LiordarkCodes.onOpen) window.LiordarkCodes.onOpen();
+      if (view === "soportes" && window.LiordarkSoporteIA) window.LiordarkSoporteIA.onShow();
+      requestAnimationFrame(restore);
+      return;
+    }
+    requestAnimationFrame(restore);
+    if (reset && view === "resumen") { loadPendingOrders(); loadApprovedOrders(); }
 
     if (view === "history") { loadHistory(); loadChart(); }
     if (view === "renewals") {
@@ -439,7 +481,11 @@
     // Cualquier botón con data-view cambia de vista (barra lateral, barra
     // de pestañas del celular, pantalla «Más», selector de Pagos).
     document.querySelectorAll("[data-view]").forEach(btn => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.view === "pagos" ? lastPagosView() : btn.dataset.view;
+        // Misma pestaña otra vez (o la ya activa) = actualizar y volver al inicio.
+        switchView(target, { reset: target === activeView });
+      });
     });
   }
 
@@ -1038,10 +1084,10 @@
 
   function applyPendingSearch() {
     const orders = pendingSearchDigits
-      ? cachedPendingOrders.filter(o => o.phone.replace(/\D/g, "").includes(pendingSearchDigits))
+      ? cachedPendingOrders.filter(o => window.LiordarkPhone.matches(o.phone, pendingSearchDigits))
       : cachedPendingOrders;
     const activations = pendingSearchDigits
-      ? cachedPendingActivations.filter(a => (a.clientPhones || []).some(p => p.replace(/\D/g, "").includes(pendingSearchDigits)))
+      ? cachedPendingActivations.filter(a => (a.clientPhones || []).some(p => window.LiordarkPhone.matches(p, pendingSearchDigits)))
       : cachedPendingActivations;
     renderPendingList(orders, activations);
   }
@@ -1051,7 +1097,7 @@
     const clearBtn = document.getElementById("pending-search-clear");
 
     input.addEventListener("input", () => {
-      pendingSearchDigits = input.value.replace(/\D/g, "");
+      pendingSearchDigits = window.LiordarkPhone.digits(input.value);
       clearBtn.hidden = !pendingSearchDigits;
       applyPendingSearch();
     });
@@ -1192,7 +1238,7 @@
 
     input.addEventListener("input", () => {
       clearTimeout(approvedSearchTimeout);
-      approvedSearchDigits = input.value.replace(/\D/g, "");
+      approvedSearchDigits = window.LiordarkPhone.digits(input.value);
       clearBtn.hidden = !approvedSearchDigits;
 
       if (!approvedSearchDigits) { loadApprovedOrders(); return; }
@@ -1470,7 +1516,7 @@
 
   function applyRenewalNotifSearch() {
     const filtered = renewalNotifSearchDigits
-      ? currentDayEntries.filter(n => n.clientPhone.replace(/\D/g, "").includes(renewalNotifSearchDigits))
+      ? currentDayEntries.filter(n => window.LiordarkPhone.matches(n.clientPhone, renewalNotifSearchDigits))
       : currentDayEntries;
     renderRenewalNotifTable(filtered);
   }
@@ -1505,7 +1551,7 @@
     const clearBtn = document.getElementById("renewals-notif-search-clear");
 
     input.addEventListener("input", () => {
-      renewalNotifSearchDigits = input.value.replace(/\D/g, "");
+      renewalNotifSearchDigits = window.LiordarkPhone.digits(input.value);
       clearBtn.hidden = !renewalNotifSearchDigits;
       applyRenewalNotifSearch();
     });
@@ -2005,7 +2051,7 @@
     loadProviderRenewalsCount();
     setInterval(loadProviderRenewalsCount, CONNECTORS_POLL_MS);
     document.getElementById("resumen-provider-renewals-btn").addEventListener("click", () => {
-      switchView("renewals");
+      switchView("renewals", { refresh: true });
     });
 
     initLiveResync();
