@@ -93,45 +93,20 @@ window.Curso = (() => {
     return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
   }
 
-  // Formulario de ingreso (celular + PIN). Mismo endpoint que la tienda:
-  // si el celular no tiene cuenta, la crea con ese PIN.
-  function bindLogin(form, onDone) {
-    const err = form.querySelector(".form-err");
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      err.hidden = true;
-      const phone = form.phone.value.replace(/\D/g, "");
-      const pin = form.pin.value.replace(/\D/g, "");
-      if (!/^9\d{8}$/.test(phone.slice(-9)) || phone.length < 9) {
-        err.textContent = "Escribe tu celular de 9 dígitos (empieza con 9).";
-        err.hidden = false; return;
-      }
-      if (!/^\d{4}$/.test(pin)) {
-        err.textContent = "El PIN es de 4 números.";
-        err.hidden = false; return;
-      }
-      const btn = form.querySelector("button[type=submit]");
-      btn.disabled = true;
-      try {
-        await api("/api/store/auth/quick", { method: "POST", body: { phone: phone.slice(-9), password: pin } });
-        onDone();
-      } catch (ex) {
-        err.textContent = ex.message;
-        err.hidden = false;
-      } finally {
-        btn.disabled = false;
-      }
-    });
+  // Ingreso: ya no hay celular + PIN. Se manda a la tienda, que abre «Ingresar» (correo o celular + código)
+  // y, al entrar, vuelve a esta misma página del curso.
+  function goIngresar() {
+    location.assign("/?volver=" + encodeURIComponent(location.pathname + location.search));
+  }
+  function bindLogin(form) {
+    form.addEventListener("submit", (e) => { e.preventDefault(); goIngresar(); });
   }
 
   function loginFormHtml(title, hint) {
     return `<form class="login-form" novalidate>
       ${title ? `<h3>${esc(title)}</h3>` : ""}
       <p class="muted" style="margin:0 0 12px;font-size:13px">${esc(hint)}</p>
-      <div class="field"><label>Tu celular</label><input name="phone" inputmode="numeric" autocomplete="tel" maxlength="12" placeholder="987 654 321"></div>
-      <div class="field" style="margin-top:10px"><label>PIN de 4 dígitos</label><input name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" placeholder="••••"></div>
-      <p class="form-err" hidden style="margin-top:10px"></p>
-      <button type="submit" class="c-btn orange block" style="margin-top:14px">Continuar</button>
+      <button type="submit" class="c-btn orange block" style="margin-top:6px">Ingresar</button>
     </form>`;
   }
 

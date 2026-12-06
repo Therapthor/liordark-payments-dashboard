@@ -1,3 +1,4 @@
+import { isInternalPhone } from "../utils/phone.util";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import axios from "axios";
 import fs from "fs";
@@ -122,7 +123,7 @@ router.post("/checkout", requireStudent, async (req, res) => {
   try {
     const response = await axios.post(
       env.BOT_BASE_URL + "/api/web-orders",
-      { phone: normalizePeruPhone(customer.phone), course: { courseId: COURSE_ID, price, label: COURSE_TITLE } },
+      { phone: normalizePeruPhone(customer.phone), ...(isInternalPhone(customer.phone) ? { emailOnly: true } : {}), course: { courseId: COURSE_ID, price, label: COURSE_TITLE } },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
     const { orderName, amount } = response.data as { orderName: string; amount: string };

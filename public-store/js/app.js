@@ -94,6 +94,14 @@
     },
   };
 
+  // Vuelta a otra página de la tienda (ej. /curso/) después de ingresar: «/?volver=/curso/».
+  function volverPath() {
+    try {
+      const v = new URLSearchParams(location.search).get("volver") || "";
+      return /^\/[A-Za-z0-9._~\/-]*$/.test(v) && !v.startsWith("//") ? v : "";
+    } catch { return ""; }
+  }
+
   // Si el servidor dice que la sesión es de otro dispositivo u otra red: { maskedEmail }.
   // Entonces «Ingresar» muestra «Confirma que eres tú» (un toque envía el código).
   let confirmInfo = null;
@@ -126,6 +134,7 @@
   // a ese correo (tapado en pantalla); si no, se pide un correo. Cuenta nueva = correo nuevo.
   let codeFlow = null; // { ticket, shown } · shown = correo tapado o el que escribió
   let enterPhone = "";  // celular (9 dígitos) que está esperando su correo
+  let enterSmsToken = ""; // prueba de que el celular es suyo (SMS), para poder registrar el correo
 
   /** Cuenta regresiva en un botón («Reenviar código (45 s)»). */
   function startCooldown(btn, seconds, label, timerKey) {
@@ -192,8 +201,9 @@
 
   function showCodeCard(flow, resendIn) {
     codeFlow = flow;
-    sentText("code-text", "Lo enviamos a ", flow.shown, ". Revisa también el spam.");
-    document.getElementById("code-submit").textContent = authSubmitLabel;
+    if (flow.kind === "sms") sentText("code-text", "Te enviamos un SMS a ", flow.shown, ".");
+    else sentText("code-text", "Lo enviamos a ", flow.shown, ". Revisa también el spam.");
+    document.getElementById("code-submit").textContent = flow.kind === "sms" ? "Continuar" : authSubmitLabel;
     setFormError("code-error", "");
     const input = document.getElementById("code-input");
     input.value = "";
@@ -411,8 +421,12 @@
       btn.disabled = true;
       try {
         const r = await api("/auth/enter", { method: "POST", body: { id } });
-        if (r.step === "email") {
-          enterPhone = r.phone;
+        if (r.step === "sms") {
+          // Celular antiguo sin correo: primero un SMS a ese celular.
+          enterPhone = r.phone; enterSmsToken = "";
+          showCodeCard({ kind: "sms", phone: r.phone, shown: "el celular •••" + r.phone.slice(-3) }, r.resendInSeconds);
+        } else if (r.step === "email") {
+          enterPhone = r.phone; enterSmsToken = "";
           document.getElementById("enter-email").value = "";
           setFormError("email-form-error", "");
           showAuthCard("email-card");
@@ -436,10 +450,11 @@
       const btn = document.getElementById("email-form-submit");
       btn.disabled = true;
       try {
-        const r = await api("/auth/enter", { method: "POST", body: { phone: enterPhone, email } });
+        const r = await api("/auth/enter", { method: "POST", body: { phone: enterPhone, email, smsToken: enterSmsToken } });
         afterCodeSent(r, email);
       } catch (err) {
         setFormError("email-form-error", err.message);
+        if (err.data && err.data.needSms) { enterSmsToken = ""; showStartCard(); setFormError("enter-error", err.message); }
       } finally {
         btn.disabled = false;
       }
@@ -475,6 +490,16 @@
       if (btn.disabled) return;
       btn.disabled = true;
       try {
+        if (codeFlow.kind === "sms") {
+          const r = await api("/auth/enter-sms-verify", { method: "POST", body: { phone: codeFlow.phone, code } });
+          enterSmsToken = r.smsToken;
+          codeFlow = null;
+          document.getElementById("enter-email").value = "";
+          setFormError("email-form-error", "");
+          showAuthCard("email-card");
+          setTimeout(() => document.getElementById("enter-email").focus(), 50);
+          return;
+        }
         const done = await api("/auth/enter-verify", { method: "POST", body: { ticket: codeFlow.ticket, code } });
         if (done && done.created) adTrack("CompleteRegistration", {});
         codeFlow = null;
@@ -496,10 +521,12 @@
       const btn = document.getElementById("code-resend");
       btn.disabled = true;
       try {
-        const r = await api("/auth/enter-resend", { method: "POST", body: { ticket: codeFlow.ticket } });
+        const r = codeFlow.kind === "sms"
+          ? await api("/auth/enter", { method: "POST", body: { id: codeFlow.phone } })
+          : await api("/auth/enter-resend", { method: "POST", body: { ticket: codeFlow.ticket } });
         startCooldown(btn, r.resendInSeconds || 60, "Reenviar", "auth");
         const ok = document.getElementById("code-error");
-        ok.textContent = "✉️ Código nuevo enviado.";
+        ok.textContent = "Código nuevo enviado.";
         ok.hidden = false;
       } catch (err) {
         setFormError("code-error", err.message);
@@ -622,6 +649,12 @@
     await loadCatalog();
     // Llegó por liordark.com/codigos o /soporte sin sesión: primero inicia
     // sesión y después cae directo en esa sección.
+    const back = volverPath();
+    if (back) {
+      pendingAfterAuth = () => location.assign(back);
+      openAuthModal({ title: "Ingresar", subtitle: "Ingresa para continuar.", button: "Entrar" });
+      return;
+    }
     if (location.hash === "#manguito") {
       history.replaceState(null, "", location.pathname + location.search);
       pendingAfterAuth = () => location.assign("/manguito/");
@@ -2692,7 +2725,11 @@
 
     try {
       const me = await api("/auth/me");
-      if (me.authenticated) { await onAuthenticated(); return; }
+      if (me.authenticated) {
+        const back = volverPath();
+        if (back) { location.replace(back); return; }
+        await onAuthenticated(); return;
+      }
       // Sesión de otro dispositivo o red: se pedirá confirmar con un código.
       if (me.confirm && me.maskedEmail) confirmInfo = { maskedEmail: me.maskedEmail };
     } catch { /* sin sesión — sigue como invitado */ }

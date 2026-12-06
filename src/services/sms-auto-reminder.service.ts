@@ -6,6 +6,7 @@ import {
 } from "../db/sms-reminder-runs.repository";
 import { createSystemIncident } from "../db/support-tickets.repository";
 import { sendSmsQuiet } from "./sms.service";
+import { isInternalPhone } from "../utils/phone.util";
 import { alertSmsFailure } from "./system-alerts.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
@@ -86,7 +87,7 @@ function markSent(profileId: number, expiresOn: string, stage: number): void {
 }
 
 // Solo celulares de Perú (mismo criterio que el envío a mano).
-const validPhone = (p: string) => { const d = p.replace(/\D/g, ""); return d.length === 9 || (d.length === 11 && d.startsWith("51")); };
+const validPhone = (p: string) => { const d = p.replace(/\D/g, ""); return !isInternalPhone(d) && (d.length === 9 || (d.length === 11 && d.startsWith("51"))); };
 const normPhone = (p: string) => { const d = p.replace(/\D/g, ""); return d.length === 9 ? "51" + d : d; };
 const scrub = (s: string) => String(s || "").replace(/\d{6,}/g, "(número)").replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g, "(correo)").slice(0, 160);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));

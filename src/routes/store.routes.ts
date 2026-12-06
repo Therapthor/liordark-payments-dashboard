@@ -8,6 +8,7 @@ import manguitoPublicRoutes from "./manguito-public.routes";
 import { supportAiPublicRoutes } from "./support-ai.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
 import { env } from "../config/env";
+import { isInternalPhone } from "../utils/phone.util";
 import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
 import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
@@ -126,6 +127,9 @@ function isSafeClientPassword(v: unknown): boolean {
   return s.length <= 64 && !/[<>\u0000-\u001f\u007f]/.test(s);
 }
 
+/** Cliente solo-correo (celular interno 000…): se avisa al bot para que NO le escriba por WhatsApp; todo va por correo y campanita. */
+const emailOnlyFlag = (phone: string): { emailOnly?: true } => (isInternalPhone(phone) ? { emailOnly: true } : {});
+
 const router = Router();
 
 // ─────────────────────────────────────────────────────────────
@@ -216,7 +220,7 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
   try {
     const response = await axios.post(
       env.BOT_BASE_URL + "/api/web-orders",
-      { phone, platform, clientEmail, clientPassword, isRenewal: true },
+      { phone, platform, clientEmail, clientPassword, isRenewal: true, ...emailOnlyFlag(phone) },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
     res.json({ orderName: response.data.orderName, amount: response.data.amount });
@@ -290,7 +294,7 @@ async function renewalCheckout(
   try {
     const response = await axios.post(
       env.BOT_BASE_URL + "/api/web-orders",
-      { phone, platform, clientEmail, clientPassword, isRenewal: true },
+      { phone, platform, clientEmail, clientPassword, isRenewal: true, ...emailOnlyFlag(phone) },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
     return { status: 200, body: { orderName: response.data.orderName, amount: response.data.amount } };
@@ -517,6 +521,7 @@ router.post("/renew-pack/:code/order", async (req, res) => {
       env.BOT_BASE_URL + "/api/web-orders",
       {
         phone: link.clientPhone,
+        ...emailOnlyFlag(link.clientPhone),
         isRenewal: true,
         renewalBundle: { platforms: chosen.flatMap(c => c.platforms), totalPrice: parseFloat(pricing.total), label },
       },
@@ -988,6 +993,7 @@ router.post("/checkout", async (req, res) => {
       env.BOT_BASE_URL + "/api/web-orders",
       {
         phone: normalizePeruPhone(customer.phone),
+        ...emailOnlyFlag(customer.phone),
         platform, comboId, clientEmail, clientPassword,
         ...(plan ? { planPrice: plan.price, planMonths: plan.months } : {}),
         customCombo: customComboPlatforms

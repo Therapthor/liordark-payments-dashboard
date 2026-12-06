@@ -61,7 +61,7 @@
 
   function showLogin() {
     const box = document.getElementById("gate-login");
-    box.innerHTML = `<h1>ENTRA A TU CURSO</h1>` + loginFormHtml("", "Usa el celular y el PIN con los que compraste.");
+    box.innerHTML = `<h1>ENTRA A TU CURSO</h1>` + loginFormHtml("", "Ingresa con tu correo o celular.");
     box.hidden = false;
     bindLogin(box.querySelector("form"), () => { box.hidden = true; init(); });
   }

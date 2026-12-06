@@ -25,6 +25,7 @@ function ddmmyyyy(iso: string | null | undefined): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
 }
 
+import { isInternalPhone } from "../utils/phone.util";
 function maskPhone(phone: string): string {
   const d = String(phone || "").replace(/\D/g, "").slice(-9);
   return d.length < 6 ? "" : `${d.slice(0, 3)} *** ${d.slice(-3)}`;
@@ -174,7 +175,7 @@ export function purchaseEmail(accounts: DeliveredAccount[], welcome?: { phone: s
       note("💡 Usa solo tu perfil y no cambies la contraseña de la cuenta. Si algo no funciona, repórtalo en <b>Soporte</b> dentro de la tienda y lo resolvemos.") +
       (welcome ? infoBox(infoRows([
         { label: "Entras con", value: "Tu correo y un código de 4 dígitos" },
-        { label: "Tus cuentas", value: `Unidas a tu celular ${maskPhone(welcome.phone)}` },
+        { label: "Tus cuentas", value: isInternalPhone(welcome.phone) ? "Unidas a tu correo" : `Unidas a tu celular ${maskPhone(welcome.phone)}` },
       ]), { title: "Tu acceso a la tienda" }) +
         note("Cada vez que entres te mandamos un código a este correo. Si cambias de correo, avísanos desde la tienda.") : ""),
     cta: { label: "Ver mis cuentas", url: STORE_URL },
@@ -235,7 +236,7 @@ export function welcomeEmail(customer: Pick<Customer, "phone" | "email">): { sub
       intro: "Desde la tienda compras, renuevas y ves tus cuentas cuando quieras, y a este correo te llegan tus datos de acceso y los avisos.",
       body: infoBox(infoRows([
         { label: "Entras con", value: "Tu correo y un código de 4 dígitos" },
-        { label: "Tus cuentas", value: `Unidas a tu celular ${maskPhone(customer.phone)}` },
+        { label: "Tus cuentas", value: isInternalPhone(customer.phone) ? "Unidas a tu correo" : `Unidas a tu celular ${maskPhone(customer.phone)}` },
       ])) +
         note("Cada vez que entres a la tienda te mandamos un código a este correo. No lo compartas con nadie."),
       cta: { label: "Ir a la tienda", url: STORE_URL },

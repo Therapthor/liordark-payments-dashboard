@@ -1,3 +1,4 @@
+import { isInternalPhone } from "../utils/phone.util";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -1589,7 +1590,7 @@ export async function startAiPurchase(customer: { id: number; phone: string }, p
   try {
     const r = await axios.post(
       env.BOT_BASE_URL + "/api/web-orders",
-      { phone: normalizePeruPhone(customer.phone), course: { courseId: "manguito-creditos", price, label } },
+      { phone: normalizePeruPhone(customer.phone), ...(isInternalPhone(customer.phone) ? { emailOnly: true } : {}), course: { courseId: "manguito-creditos", price, label } },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 },
     );
     const { orderName, amount } = r.data as { orderName: string; amount: string };

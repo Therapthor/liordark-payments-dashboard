@@ -9,3 +9,12 @@ export function normalizePeruPhone(raw: string): string {
   const digits = raw.replace(/\D/g, "");
   return digits.length === 9 ? "51" + digits : digits;
 }
+
+/**
+ * Celular INTERNO («000» + 8 dígitos): lo recibe quien ingresa solo con correo, porque la tabla de
+ * clientes exige un celular. NO es un número real: nunca se manda SMS, WhatsApp ni se arma un wa.me
+ * con él. Todo aviso a esos clientes va por correo y campanita.
+ */
+export function isInternalPhone(phone: string): boolean {
+  return /^000\d{8}$/.test(String(phone ?? "").replace(/\D/g, ""));
+}

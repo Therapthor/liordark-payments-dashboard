@@ -25,7 +25,11 @@
     return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  // Celular interno «000…»: cliente que entra solo con correo. No es un número real (nunca WhatsApp ni SMS).
+  const isInternal = (phone) => /^000\d{8}$/.test(String(phone ?? "").replace(/\D/g, ""));
+
   function waLink(phone, text) {
+    if (isInternal(phone)) return "#";
     let digits = String(phone).replace(/\D/g, "");
     if (digits.length === 9) digits = "51" + digits;
     return "https://api.whatsapp.com/send?phone=" + digits + "&text=" + encodeURIComponent(text);
@@ -47,6 +51,7 @@
   // En la lista se ve solo el número (9 dígitos), sin el 51.
   function localPhone(phone) {
     const d = String(phone ?? "").replace(/\D/g, "");
+    if (isInternal(d)) return "solo correo";
     return d.length === 11 && d.startsWith("51") ? d.slice(2) : d;
   }
 

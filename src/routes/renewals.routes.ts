@@ -12,6 +12,7 @@ import {
   listSmsReminderRuns, logSmsReminderResult, listSmsReminderLogOn,
 } from "../db/sms-reminder-runs.repository";
 import { sendSms } from "../services/sms.service";
+import { isInternalPhone } from "../utils/phone.util";
 import { buildSmsReminderText, isNonRenewablePlatform } from "../services/sms-reminder-message.service";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createSmsRenewalLink, cleanExpiredSmsRenewalLinks } from "../db/sms-renewal-links.repository";
@@ -123,6 +124,7 @@ function sleep(ms: number): Promise<void> {
 // tanda siga de corrido con el resto de clientes.
 function isValidSmsPhone(phone: string): boolean {
   const digits = phone.replace(/\D/g, "");
+  if (isInternalPhone(digits)) return false; // cliente solo-correo: nunca SMS
   return digits.length === 9 || (digits.length === 11 && digits.startsWith("51"));
 }
 

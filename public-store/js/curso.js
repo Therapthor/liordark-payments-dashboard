@@ -100,7 +100,7 @@
       </section>`;
     const btn = document.getElementById("soon-login");
     if (btn) btn.addEventListener("click", () => {
-      openModal(loginFormHtml("Entrar", "Con tu celular y tu PIN de Manguitope."));
+      openModal(loginFormHtml("Entrar", "Ingresa con tu correo o celular."));
       bindLogin(body.querySelector("form"), () => location.reload());
     });
   }
@@ -131,7 +131,7 @@
   function onBuy() {
     if (info && info.owned) { location.href = "/curso/aprender/"; return; }
     if (info && info.loggedIn) { startCheckout(); return; }
-    openModal(loginFormHtml("Entra para comprar", "Si ya compraste en Manguitope, usa tu mismo PIN. Si es tu primera vez, crea un PIN de 4 números."));
+    openModal(loginFormHtml("Entra para comprar", "Ingresa con tu correo o celular y vuelves aquí."));
     bindLogin(body.querySelector("form"), async () => {
       if (info) info.loggedIn = true;
       await load();

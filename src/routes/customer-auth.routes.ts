@@ -36,8 +36,9 @@ import { checkLockout, nextCustomerLockoutState, lockoutDurationText } from "../
 import { clientIp, isPublicIp } from "../services/security.service";
 import { oneAtATime, phoneKey } from "../utils/one-at-a-time.util";
 import { isSafeEmail } from "../utils/email.util";
+import { isInternalPhone } from "../utils/phone.util";
 import { createPinLink, PIN_EMAIL_LINK_MINUTES } from "../db/pin-links.repository";
-import { allowSmsSend, issueSmsCode, verifySmsCode, consumeResetToken, smsAvailable, SMS_RESEND_SEC } from "../services/sms-pin-reset.service";
+import { allowSmsSend, issueSmsCode, verifySmsCode, consumeResetToken, peekResetToken, smsAvailable, SMS_RESEND_SEC } from "../services/sms-pin-reset.service";
 import { unlockCustomerLogin } from "../services/login-unlock.service";
 import { revokeCustomerSessions } from "../db/security.repository";
 import { hasPendingUnlockRequest, countUnlockRequestsFromIp, createUnlockRequest, unlockIpHash } from "../db/login-unlock-requests.repository";
@@ -173,13 +174,13 @@ function registrationConflict(email: string, phone: string): { status: number; m
 //    apaga phone_login_off).
 // ───────────────────────────────────────────────────────────────────────────
 
+const SMS_FAIL = "No pudimos enviar el SMS, escríbenos por WhatsApp.";
 const MAX_PHONE_LOOKUPS_PER_IP_HOUR = 12; // evita recorrer números para ver sus correos tapados
 const MAX_ATTACH_PER_IP_HOUR = 4;         // asociar un correo a un celular sin correo
 const MAX_ATTACH_PER_PHONE_HOUR = 3;
 
 /** Los que entran solo con correo no tienen celular: guardan uno interno que nunca coincide con uno real (empieza con 000). */
-const PLACEHOLDER_PHONE_RE = /^000\d{8}$/;
-export function isPlaceholderPhone(phone: string): boolean { return PLACEHOLDER_PHONE_RE.test(String(phone || "")); }
+const isPlaceholderPhone = isInternalPhone;
 function newPlaceholderPhone(): string {
   for (let i = 0; i < 20; i++) {
     const p = "000" + String(crypto.randomInt(0, 100_000_000)).padStart(8, "0");
@@ -226,7 +227,7 @@ router.post("/enter", async (req, res) => {
   const rawPhone = req.body?.phone !== undefined ? cleanPhone(req.body.phone) : null;
   const rawEmail = req.body?.email !== undefined ? cleanNewEmail(req.body.email) : null;
 
-  // 2.º paso del celular: {phone, email}
+  // 2.º paso del celular: {phone, email, smsToken}
   if (req.body?.phone !== undefined && req.body?.email !== undefined) {
     if (!rawPhone) return res.status(400).json({ message: "Escribe tu celular de 9 dígitos (empieza con 9)." });
     if (!rawEmail) return res.status(400).json({ message: "Ese correo no es válido. Revísalo." });
@@ -236,8 +237,15 @@ router.post("/enter", async (req, res) => {
       // Ese celular ya tiene correo (o está suspendido): no se puede poner otro desde aquí.
       return res.status(409).json({ message: "Ese celular ya tiene un correo. Escribe tu celular de nuevo para recibir el código allí." });
     }
-    if (existing && !(allowHits("attach-ip", ip || "?", MAX_ATTACH_PER_IP_HOUR) && allowHits("attach-phone", rawPhone.slice(-9), MAX_ATTACH_PER_PHONE_HOUR))) {
-      return res.status(429).json({ message: "Demasiados intentos. Prueba de nuevo en una hora o escríbenos en Soporte." });
+    if (existing) {
+      // Cliente antiguo sin correo: antes hay que probar que el celular es suyo (SMS).
+      const proven = peekResetToken(String(req.body?.smsToken ?? ""));
+      if (!proven || proven !== rawPhone.slice(-9)) {
+        return res.status(403).json({ message: "Primero confirma tu celular con el código del SMS.", needSms: true });
+      }
+      if (!(allowHits("attach-ip", ip || "?", MAX_ATTACH_PER_IP_HOUR) && allowHits("attach-phone", rawPhone.slice(-9), MAX_ATTACH_PER_PHONE_HOUR))) {
+        return res.status(429).json({ message: "Demasiados intentos. Prueba de nuevo en una hora o escríbenos en Soporte." });
+      }
     }
     return reply(await startCode(req, rawEmail, { phone: existing ? existing.phone : "" }, false));
   }
@@ -265,8 +273,37 @@ router.post("/enter", async (req, res) => {
   if (isPhoneBlocked(phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
   const c = findCustomerByPhone(phone);
   if (c && isCustomerSuspended(c)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
-  if (!c || !c.email) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
+  if (!c) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
+  if (!c.email) {
+    // Celular antiguo sin correo: primero un SMS a ESE celular (prueba que es suyo); recién después se pide el correo.
+    if (!smsAvailable()) return res.status(503).json({ message: SMS_FAIL, whatsapp: true });
+    const sg = allowSmsSend(phone, ip);
+    if (!sg.ok) {
+      if (sg.reason === "global") return res.status(503).json({ message: SMS_FAIL, whatsapp: true });
+      if (sg.reason === "cooldown") return res.status(429).json({ message: `Espera ${sg.retryAfterSec} s para pedir otro código.`, retryAfterSeconds: sg.retryAfterSec });
+      return res.status(429).json({ message: "Pediste demasiados códigos hoy. Prueba mañana o escríbenos por WhatsApp.", retryAfterSeconds: sg.retryAfterSec, whatsapp: true });
+    }
+    if ((await issueSmsCode(phone)) !== "sent") return res.status(502).json({ message: SMS_FAIL, whatsapp: true });
+    return res.json({ ok: true, step: "sms", phone: phone.slice(-9), resendInSeconds: SMS_RESEND_SEC });
+  }
   return reply(await startCode(req, c.email, { customerId: c.id }, true));
+});
+
+// POST /enter-sms-verify {phone, code} → {smsToken}: el celular demostró que es suyo; ahora se pide el correo.
+router.post("/enter-sms-verify", (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ message: BAD_CODE });
+  if (!allowVerify("entersms:" + phone.slice(-9), clientIp(req))) {
+    return res.status(429).json({ message: "Demasiados intentos. Espera un rato y vuelve a probar." });
+  }
+  const result = verifySmsCode(phone, String(req.body?.code ?? ""));
+  if (!result.ok) {
+    return res.status(400).json({
+      message: result.reason === "locked" ? "Demasiados intentos con ese código. Toca «Reenviar» para recibir uno nuevo." : BAD_CODE,
+      locked: result.reason === "locked",
+    });
+  }
+  res.json({ ok: true, smsToken: result.resetToken });
 });
 
 router.post("/enter-resend", async (req, res) => {

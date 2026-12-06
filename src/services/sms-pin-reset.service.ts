@@ -128,7 +128,7 @@ export async function issueSmsCode(phone: string): Promise<SmsDelivery> {
     db.prepare(`INSERT INTO sms_pin_codes (phone9, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`)
       .run(p9, salt + ":" + codeHash(salt, code), now + SMS_CODE_TTL_MS, now);
   })();
-  return deliverSms("51" + p9, `Liordark: tu código es ${code}. Vence en 10 min. No lo compartas con nadie.`);
+  return deliverSms("51" + p9, `Liordark: tu codigo es ${code}. Vence en 10 min. No lo compartas con nadie.`);
 }
 
 type Row = { id: number; code_hash: string; attempts: number; expires_at: number; used_at: number | null };
@@ -181,4 +181,12 @@ export function consumeResetToken(token: string): string | null {
   if (!row) return null;
   const changed = db.prepare(`UPDATE sms_pin_codes SET token_used_at = ? WHERE id = ? AND token_used_at IS NULL`).run(Date.now(), row.id).changes;
   return changed === 1 ? row.phone9 : null;
+}
+
+/** Mira si el resetToken sirve (SIN gastarlo) y devuelve el celular (9 dígitos). Lo usa «Ingresar» para
+ *  probar que quien pone un correo nuevo es dueño del celular; vale 15 min y no abre ninguna sesión por sí solo. */
+export function peekResetToken(token: string): string | null {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+  const row = db.prepare(`SELECT phone9 FROM sms_pin_codes WHERE token_hash = ? AND token_expires > ?`).get(mac("smstoken", token), Date.now()) as { phone9: string } | undefined;
+  return row?.phone9 ?? null;
 }
