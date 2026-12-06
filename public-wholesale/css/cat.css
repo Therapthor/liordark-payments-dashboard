@@ -14,8 +14,11 @@
 .ld-cat--idle .cat-tail { transform-box: fill-box; transform-origin: 0% 100%; animation: ldCatTail 2.6s ease-in-out infinite alternate; }
 @keyframes ldCatTail { from { transform: rotate(-5deg); } to { transform: rotate(6deg); } }
 
-.ld-cat--searching .cat-lens { transform-box: fill-box; transform-origin: 100% 100%; animation: ldCatLens 1.1s ease-in-out infinite alternate; }
-@keyframes ldCatLens { from { transform: translate(0, 0) rotate(0deg); } to { transform: translate(-2px, -3px) rotate(-5deg); } }
+/* La lupa sube y baja apenas (sin girar: girando parecía que la cabeza se torcía). */
+.ld-cat--searching .cat-lens { animation: ldCatLens 1.8s ease-in-out infinite alternate; }
+@keyframes ldCatLens { from { transform: translateY(0); } to { transform: translateY(-1.6px); } }
+/* Buscando: los dos ojos parpadean juntos (el de la lupa iba a destiempo). */
+.ld-cat--searching .cat-blink { animation-duration: 5s; }
 
 .ld-cat--found .cat-sparkle { transform-box: fill-box; transform-origin: center; animation: ldCatTwinkle 1.6s ease-in-out infinite; }
 .ld-cat--found .cat-sparkle.s2 { animation-delay: 0.5s; }
