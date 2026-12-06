@@ -78,6 +78,29 @@ export function isAllowedAutoUrl(raw: string): boolean {
   return ALLOWED_DOMAINS.some(d => host === d || host.endsWith("." + d));
 }
 
+/** Hosts de bandeja (p. ej. la de Juanpa): sus enlaces vienen firmados
+ *  (/codigos/enlace/<id>?expires=…&signature=…) y redirigen a Netflix. Solo
+ *  se admiten como PUENTE: el host del link de bandeja guardado en ESA cuenta. */
+function allowedHop(raw: string, extra: Set<string>): boolean {
+  if (isAllowedAutoUrl(raw)) return true;
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.username || u.password || !extra.has(u.hostname.toLowerCase())) return false;
+  if (u.port && u.port !== "443" && !testHosts().length) return false;
+  return u.protocol === "https:" || (testHosts().length > 0 && u.protocol === "http:");
+}
+
+function inboxHostOf(_accountId: number | null): Set<string> {
+  // Los hosts de los links de bandeja configurados en Accesos (son pocos:
+  // uno por proveedor). Un link de otra web nunca entra.
+  const out = new Set<string>();
+  try {
+    const rows = db.prepare(`SELECT DISTINCT code_inbox_url AS u FROM access_accounts WHERE COALESCE(code_inbox_url, '') <> ''`).all() as { u: string }[];
+    for (const r of rows) { try { out.add(new URL(r.u).hostname.toLowerCase()); } catch { /* inválido */ } }
+  } catch { /* sin columna */ }
+  return out;
+}
+
 // ── Qué enlace se aprueba solo ──
 
 const MAX_MAIL_AGE_MS = 20 * 60 * 1000; // el enlace de Netflix vence a los 15 min
@@ -98,7 +121,16 @@ export function autoTargetOf(result: CodeLookupResult | null | undefined): AutoT
 
 // ── Estado guardado ──
 
-const hashOf = (url: string) => crypto.createHash("sha256").update(url.trim()).digest("hex");
+// La firma y el vencimiento del link de bandeja cambian en cada consulta: no
+// cuentan para saber si es el mismo enlace (si no, se reintentaría siempre).
+function stableKey(url: string): string {
+  try {
+    const u = new URL(url.trim());
+    for (const k of ["expires", "signature", "sig", "ts"]) u.searchParams.delete(k);
+    return u.toString();
+  } catch { return url.trim(); }
+}
+const hashOf = (url: string) => crypto.createHash("sha256").update(stableKey(url)).digest("hex");
 
 /** Resultado ya guardado para un enlace: «ok», «fail» o null (no hay / en curso). */
 export function autoStatusOfUrl(url: string | null | undefined): AutoStatus | null {
@@ -130,12 +162,12 @@ function attr(tag: string, name: string): string | null {
 type Jar = Map<string, string>;
 type Page = { status: number; url: string; html: string };
 
-async function step(url: string, jar: Jar, method: "GET" | "POST", body?: string): Promise<Page> {
+async function step(url: string, jar: Jar, method: "GET" | "POST", body?: string, extra: Set<string> = new Set()): Promise<Page> {
   let current = url;
   let m = method;
   let data = body;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
-    if (!isAllowedAutoUrl(current)) throw new StepError("dominio_no_permitido");
+    if (!allowedHop(current, extra)) throw new StepError("dominio_no_permitido");
     const res = await axios.request({
       url: current, method: m, data, maxRedirects: 0, validateStatus: () => true, timeout: 15_000,
       responseType: "text", maxContentLength: 2_000_000, transformResponse: x => x,
@@ -213,11 +245,32 @@ function hasPendingApproveControl(html: string): boolean {
 
 /** Abre el enlace como lo haría el cliente: redirecciones, formulario de
  *  confirmación si lo hay, y revisa que la página final no diga «vencido». */
-async function openAndConfirm(url: string): Promise<string> {
+/** Página puente de la bandeja (no redirigió con 3xx): el enlace a Netflix /
+ *  Crunchyroll que trae (meta refresh, location en JS o el único botón). */
+function bridgeTarget(html: string, pageUrl: string): string | null {
+  const cands: string[] = [];
+  const meta = html.match(/<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*url=([^"'>]+)/i);
+  if (meta?.[1]) cands.push(meta[1]);
+  for (const m of html.matchAll(/(?:location(?:\.href)?|location\.replace\(|location\.assign\()\s*=?\s*["']([^"']+)["']/gi)) cands.push(m[1] ?? "");
+  for (const m of html.matchAll(/<a\b[^>]*href=["']([^"']+)["']/gi)) cands.push(m[1] ?? "");
+  for (const c of cands) {
+    try { const abs = new URL(decodeEntities(c.trim()), pageUrl).toString(); if (isAllowedAutoUrl(abs)) return abs; } catch { /* sigue */ }
+  }
+  return null;
+}
+
+async function openAndConfirm(url: string, extra: Set<string> = new Set()): Promise<string> {
   const jar: Jar = new Map();
-  let page = await step(url, jar, "GET");
+  let page = await step(url, jar, "GET", undefined, extra);
   let sent = false;
   if (page.status >= 400) return `http_${page.status}`;
+  // Se quedó en la bandeja (puente sin redirección): seguir su enlace.
+  for (let i = 0; i < 2 && !isAllowedAutoUrl(page.url); i++) {
+    const next = bridgeTarget(page.html, page.url);
+    if (!next) return "puente_sin_enlace";
+    page = await step(next, jar, "GET", undefined, extra);
+    if (page.status >= 400) return `http_${page.status}`;
+  }
   const form = pickApproveForm(page.html, page.url);
   if (form) {
     sent = true;
@@ -262,8 +315,9 @@ async function run(target: AutoTarget, accountId: number | null, sourceId: strin
 
   let detail = "ok";
   try {
-    if (!isAllowedAutoUrl(target.url)) detail = "dominio_no_permitido";
-    else detail = await openAndConfirm(target.url);
+    const extra = inboxHostOf(accountId);
+    if (!allowedHop(target.url, extra)) detail = "dominio_no_permitido";
+    else detail = await openAndConfirm(target.url, extra);
   } catch (err: any) {
     detail = err instanceof StepError ? err.message : (err?.code ? `red_${String(err.code).slice(0, 20)}` : "error_de_red");
   }
