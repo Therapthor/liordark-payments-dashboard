@@ -1693,13 +1693,33 @@ button.mp-kpi:active { transform: scale(0.98); }
 #access-platform-detail .mp-toolbar-tools { flex-wrap: wrap; }
 .access-empty-list { display: grid; gap: 6px; }
 .access-empty-row {
-  display: grid; grid-template-columns: minmax(0, 2.2fr) auto auto auto; align-items: center; gap: 6px 14px;
+  display: grid; grid-template-columns: minmax(0, 2.2fr) auto auto auto auto; align-items: center; gap: 6px 14px;
   padding: 9px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--mp-line); font-size: 13.5px;
 }
 .access-empty-email { font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
 .access-empty-plat { font-size: 12px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: var(--mp-soft); }
 .access-empty-exp { color: var(--mp-muted, #6b5b45); white-space: nowrap; }
 .access-empty-free { font-weight: 800; color: var(--mp-green-ink); white-space: nowrap; }
+.access-empty-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+/* «Borrada · Deshacer» */
+.access-undo-host {
+  position: fixed; left: 16px; right: 16px; bottom: 84px; z-index: 1200;
+  display: grid; justify-items: center; gap: 8px; pointer-events: none;
+}
+.access-undo {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--mp-ink); color: #fff;
+  font-weight: 700; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.22);
+  pointer-events: auto; max-width: 100%;
+  animation: access-undo-in var(--mp-dur-slow) var(--mp-ease) both;
+}
+@keyframes access-undo-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.access-undo-btn {
+  border: 0; border-radius: 10px; padding: 7px 14px; min-height: 36px; cursor: pointer;
+  font: inherit; font-weight: 800; background: var(--mp-mango); color: var(--mp-ink);
+}
+.access-undo-btn:disabled { opacity: .6; }
+@media (max-width: 899px) { .access-undo-host { bottom: calc(160px + env(safe-area-inset-bottom)); } }
 @media (max-width: 899px) {
   #access-platform-detail .mp-toolbar-tools > :is(.btn-secondary) { flex: 1 1 auto; }
   .access-empty-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1707,6 +1727,8 @@ button.mp-kpi:active { transform: scale(0.98); }
   .access-empty-plat { justify-self: start; grid-column: 1 / -1; }
   .access-empty-exp { white-space: normal; grid-column: 1 / 2; }
   .access-empty-free { text-align: right; }
+  .access-empty-actions { grid-column: 1 / -1; justify-content: stretch; }
+  .access-empty-actions .btn-secondary { flex: 1 1 0; min-height: 40px; }
 }
 .access-row-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
 

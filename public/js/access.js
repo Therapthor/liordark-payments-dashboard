@@ -340,12 +340,78 @@
   // Una fila compacta por cuenta: correo, plataforma, vencimiento y perfiles libres.
   function renderEmptyRow(a) {
     const total = a.profiles.length, free = freeProfileCount(a);
+    const hasOverrides = (a.overrides || []).length > 0; // reemplazos «en uso»: no está vacía de verdad
     return `<div class="access-empty-row" data-account-id="${a.id}">
       <span class="access-empty-email">📧 ${escapeHtml(a.email)}</span>
       <span class="access-empty-plat">${escapeHtml(a.platform)}</span>
       <span class="access-empty-exp" title="${a.brain ? "Vence con el proveedor" : "Vencimiento de la cuenta"}">${a.brain ? "Proveedor: " : ""}${fmtDateLong(a.expiresAt)} · ${daysLabel(a.status, a.daysLeft)}</span>
       <span class="access-empty-free">${a.hasProfiles ? `${free}/${total} libres` : "🟢 Libre"}</span>
+      ${hasOverrides ? `<span class="access-empty-actions text-muted">🔄 Con reemplazos en uso</span>` : `<span class="access-empty-actions">
+        <button type="button" class="btn-secondary btn-sm access-empty-reset" data-account-id="${a.id}" title="Que venza en 30 días desde hoy">↺ 30 días</button>
+        <button type="button" class="btn-secondary btn-sm access-empty-del" data-account-id="${a.id}" title="Borrar la cuenta (puedes deshacer unos segundos)">🗑 Borrar</button>
+      </span>`}
     </div>`;
+  }
+
+  // ── Cuentas vacías: «↺ 30 días» y «🗑 Borrar» (sin confirmar, con «Deshacer») ──
+  function wireEmptyRows(target) {
+    target.querySelectorAll(".access-empty-reset").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const { account } = await api("/accounts/" + btn.dataset.accountId + "/empty-reset", { method: "POST" });
+          const idx = activePlatformAccounts.findIndex(x => x.id === account.id);
+          if (idx >= 0) activePlatformAccounts[idx] = account;
+          renderPlatformAccounts();
+          if (window.MP && MP.toast) MP.toast("↺ Vence en 30 días");
+        } catch (err) { btn.disabled = false; alert(err.message); }
+      });
+    });
+    target.querySelectorAll(".access-empty-del").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        const id = Number(btn.dataset.accountId);
+        try {
+          const { token } = await api("/accounts/" + id + "/empty-delete", { method: "POST" });
+          const gone = activePlatformAccounts.find(x => x.id === id);
+          activePlatformAccounts = activePlatformAccounts.filter(x => x.id !== id);
+          renderPlatformAccounts();
+          if (gone) refreshPlatformSummaryText(gone.platform);
+          showUndo("Borrada", async () => {
+            const { account } = await api("/accounts/restore", { method: "POST", body: JSON.stringify({ token }) });
+            if (activePlatformDetail && String(account.platform).toUpperCase() === String(activePlatformDetail).toUpperCase()) {
+              activePlatformAccounts.push(account);
+              renderPlatformAccounts();
+            }
+            refreshPlatformSummaryText(account.platform);
+          });
+        } catch (err) { btn.disabled = false; alert(err.message); }
+      });
+    });
+  }
+
+  // Aviso «Borrada · Deshacer» de ~6 s (abajo, sobre la barra del celular).
+  function showUndo(label, onUndo) {
+    let host = document.getElementById("access-undo-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "access-undo-host";
+      host.className = "access-undo-host";
+      host.setAttribute("role", "status");
+      host.setAttribute("aria-live", "polite");
+      document.body.appendChild(host);
+    }
+    const item = document.createElement("div");
+    item.className = "access-undo";
+    item.innerHTML = `<span>🗑 ${escapeHtml(label)}</span><button type="button" class="access-undo-btn">Deshacer</button>`;
+    host.appendChild(item);
+    const timer = setTimeout(() => item.remove(), 6000);
+    item.querySelector("button").addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      clearTimeout(timer);
+      try { await onUndo(); item.remove(); if (window.MP && MP.toast) MP.toast("↩ Cuenta restaurada"); }
+      catch (err) { item.remove(); alert(err.message); }
+    });
   }
 
   function updateSortToggleLabel() {
@@ -365,6 +431,7 @@
       target.innerHTML = rows.length
         ? `<div class="access-empty-list">${rows.map(renderEmptyRow).join("")}</div>`
         : `<p class="feed-empty">No hay cuentas vacías en esta plataforma.</p>`;
+      wireEmptyRows(target);
       return;
     }
     target.innerHTML = sortedPlatformAccounts()
@@ -568,6 +635,7 @@
               ${renderRenewControls(account)}
               ${canGiveFullAccount(account) ? `<button class="btn-secondary btn-sm access-full-client" data-account-id="${account.id}" title="Dar la cuenta entera (todos los perfiles) a un cliente">👤 Cuenta completa</button>` : ""}
               ${account.hasProfiles ? `<button class="btn-secondary btn-sm access-pin-mode" data-account-id="${account.id}" data-on="${account.pinMode ? 1 : 0}" title="Cada perfil con su PIN: el cliente solo entra al suyo">${account.pinMode ? "🔓 Quitar PIN" : "🔒 Perfiles con PIN"}</button>` : ""}
+              ${account.chatgptGroup ? `<button class="btn-secondary btn-sm access-replace-all" data-account-id="${account.id}" title="ChatGPT cayó: cambia el correo y la contraseña de todas las cuentas con este mismo correo">🔁 Reemplazar en todas (${account.chatgptGroup})</button>` : ""}
               <button class="btn-secondary btn-sm access-edit-account" data-account-id="${account.id}">✏️ Editar cuenta</button>
               <button class="btn-secondary btn-sm access-delete-account" data-account-id="${account.id}">🗑 Eliminar cuenta</button>
             </div>
@@ -848,6 +916,10 @@
     target.querySelectorAll(".access-full-client").forEach(btn => {
       btn.addEventListener("click", () => openFullClientModal(Number(btn.dataset.accountId)));
     });
+    target.querySelectorAll(".access-replace-all").forEach(btn => {
+      btn.addEventListener("click", () => openReplaceAllModal(Number(btn.dataset.accountId)));
+    });
+
     target.querySelectorAll(".access-edit-account").forEach(btn => {
       btn.addEventListener("click", () => openEditModal(Number(btn.dataset.accountId)));
     });
@@ -1613,6 +1685,63 @@
     });
   }
 
+
+  // ─────────────────────────────────────────────────────────────
+  // MODAL — «🔁 Reemplazar en todas» (solo ChatGPT)
+  // ─────────────────────────────────────────────────────────────
+  let replaceAllId = null;
+  async function openReplaceAllModal(accountId) {
+    const { account, activeClientCount } = await api("/accounts/" + accountId);
+    replaceAllId = accountId;
+    const n = account.chatgptGroup || 1;
+    document.getElementById("replace-all-form").reset();
+    document.getElementById("replace-all-error").hidden = true;
+    document.getElementById("replace-all-intro").textContent =
+      `Se cambian las ${n} cuenta(s) de ChatGPT que usan ${account.email}. Sus clientes, perfiles y fechas se quedan igual.`;
+    document.getElementById("replace-all-notify-text").textContent = activeClientCount > 0
+      ? "Avisar a los clientes con suscripción vigente (una sola vez a cada uno)"
+      : "Avisar a los clientes (ahora no hay ninguno con suscripción vigente)";
+    document.getElementById("replace-all-modal").hidden = false;
+    document.getElementById("replace-all-email").focus();
+  }
+
+  function initReplaceAllModal() {
+    const modal = document.getElementById("replace-all-modal");
+    document.getElementById("replace-all-cancel").addEventListener("click", () => { modal.hidden = true; });
+    document.getElementById("replace-all-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errorEl = document.getElementById("replace-all-error");
+      const submit = document.getElementById("replace-all-submit");
+      errorEl.hidden = true;
+      const totp = document.getElementById("replace-all-totp").value.trim();
+      if (totp && !normalizeTotpSecret(totp)) { errorEl.textContent = TOTP_INVALID_MSG; errorEl.hidden = false; return; }
+      submit.disabled = true;
+      try {
+        const res = await api("/accounts/" + replaceAllId + "/replace-all", { method: "POST", body: JSON.stringify({
+          email: document.getElementById("replace-all-email").value,
+          password: document.getElementById("replace-all-password").value,
+          expiresAt: document.getElementById("replace-all-expires").value || null,
+          totpSecret: totp,
+          notifyClients: document.getElementById("replace-all-notify").checked,
+        }) });
+        modal.hidden = true;
+        // Las tarjetas cambiaron de correo: se vuelve a cargar la plataforma abierta.
+        if (activePlatformDetail) {
+          const open = openPlatformAccountIds;
+          const { accounts } = await api("/platforms/" + encodeURIComponent(activePlatformDetail) + "/accounts");
+          activePlatformAccounts = accounts;
+          openPlatformAccountIds = open;
+          renderPlatformAccounts();
+        } else { await refresh(); }
+        loadPasswordChangePending();
+        if (window.MP && MP.toast) MP.toast(`🔁 ${res.updated} cuenta(s) reemplazadas · ${res.notified} cliente(s) avisados`, 4200);
+      } catch (err) {
+        errorEl.textContent = err.message;
+        errorEl.hidden = false;
+      } finally { submit.disabled = false; }
+    });
+  }
+
   // ─────────────────────────────────────────────────────────────
   // MODAL — asignar/cambiar el teléfono de un perfil
   // ─────────────────────────────────────────────────────────────
@@ -2330,6 +2459,7 @@
     initialized = true;
     initBulkModal();
     initEditModal();
+    initReplaceAllModal();
     initProfileModal();
     initFullClientModal();
     initSearch();

@@ -73,6 +73,11 @@ export function setAccountCodeInboxUrl(accountId: number, url: string | null): v
   db.prepare(`UPDATE access_accounts SET code_inbox_url = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(url ?? "", accountId);
 }
 
+/** Ids de todas las cuentas del mismo correo y plataforma (incluida esta). */
+export function sameEmailGroupIds(accountId: number): number[] {
+  return (db.prepare(`SELECT id FROM (${SAME_EMAIL_GROUP}) ORDER BY id`).all(accountId) as { id: number }[]).map(r => r.id);
+}
+
 /** Cuentas del mismo correo y plataforma que comparten el «🔑 Código» (sin contar esta). */
 export function countCodeSiblings(accountId: number): number {
   const row = db.prepare(`SELECT COUNT(*) AS n FROM (${SAME_EMAIL_GROUP})`).get(accountId) as { n: number };

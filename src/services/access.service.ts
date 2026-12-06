@@ -173,10 +173,19 @@ export function listActiveSubscribers(accountId: number): SubscriberProfile[] {
 
 /** Avisa por la campanita (cliente de la tienda o su mayorista) con los
  *  datos que la cuenta YA tiene guardados. Devuelve a cuántos se avisó. */
-export function notifyActiveSubscribers(accountId: number, notice: AccountNotice): number {
+export function notifyActiveSubscribers(accountId: number, notice: AccountNotice, alreadyNotified?: Set<string>): number {
   const account = getAccountById(accountId);
   if (!account) return 0;
-  const active = listActiveSubscribers(accountId);
+  let active = listActiveSubscribers(accountId);
+  // «Reemplazar en todas»: un cliente con perfiles en varias cuentas del grupo se avisa una sola vez.
+  if (alreadyNotified) {
+    active = active.filter(p => {
+      const key = p.wholesalerId != null ? "w:" + p.wholesalerId : "c:" + p.clientPhone.replace(/\D/g, "").slice(-9);
+      if (alreadyNotified.has(key)) return false;
+      alreadyNotified.add(key);
+      return true;
+    });
+  }
   for (const p of active) {
     if (notice === "password") {
       if (p.wholesalerId != null) createWholesalerNotification(p.wholesalerId, "password_changed", account.platform, account.email, account.password);

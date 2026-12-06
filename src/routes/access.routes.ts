@@ -1,3 +1,4 @@
+import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
 import { findCustomerByEmail } from "../db/customer.repository";
 import { Router } from "express";
 import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
@@ -127,6 +128,8 @@ function withStatus(account: AccessAccountWithProfiles) {
     daysLeft: daysLeft(account.expiresAt),
     // Cerebro: cada cliente con su fecha; la de la cuenta es la del proveedor.
     brain:    isBrainPlatform(account.platform),
+    // ChatGPT: cuántas filas comparten este correo («🔁 Reemplazar en todas (N)»).
+    chatgptGroup: chatgptGroupSize(account.id, account.platform),
   };
 }
 
@@ -364,6 +367,45 @@ router.put("/accounts/:id", (req, res) => {
   const notice = accountNoticeFor(before, account);
   const notified = notice && req.body?.notifyClients !== false ? notifyActiveSubscribers(id, notice) : 0;
   res.json({ account: withStatus(getAccountById(id)!), notice, notified });
+});
+
+// «🔁 Reemplazar en todas» — SOLO ChatGPT: correo + contraseña nuevos (y
+// opcionalmente fecha del proveedor y clave 2FA) para todas las filas que
+// comparten el correo. Una transacción; avisa una sola vez a cada cliente.
+router.post("/accounts/:id/replace-all", (req, res) => {
+  try {
+    const result = replaceChatgptGroup(Number(req.params.id), req.body ?? {});
+    res.json({ ...result, accounts: result.accountIds.map(id => withStatus(getAccountById(id)!)) });
+  } catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
+});
+
+// Cuentas vacías: «↺ 30 días» y «🗑 Borrar» (con «Deshacer»). El servidor
+// rechaza si hay algún cliente, perfil de mayorista o reemplazo en uso.
+router.post("/accounts/:id/empty-reset", (req, res) => {
+  try { res.json({ account: withStatus(resetEmptyAccountTo30(Number(req.params.id))) }); }
+  catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
+});
+
+router.post("/accounts/:id/empty-delete", (req, res) => {
+  try { res.json({ ok: true, ...deleteEmptyAccount(Number(req.params.id)) }); }
+  catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
+});
+
+router.post("/accounts/restore", (req, res) => {
+  try { res.json({ account: withStatus(restoreDeletedAccount(String(req.body?.token ?? ""))) }); }
+  catch (err) {
+    if (err instanceof BulkError) { res.status(err.status).json({ message: err.message }); return; }
+    throw err;
+  }
 });
 
 router.delete("/accounts/:id", (req, res) => {
