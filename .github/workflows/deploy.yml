@@ -42,6 +42,16 @@ jobs:
             [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
             cd ~/liordark-payments-dashboard
             git pull
-            npm install
+            # Librerías del sistema para el navegador sin ventana de «Aprobar solo»
+            # (Netflix arma esa página con JavaScript). Solo la primera vez; si
+            # falla, el panel sigue igual (el cliente ve el botón «Aprobar»).
+            if ! dpkg -s libnss3 libgbm1 libatk-bridge2.0-0 libxkbcommon0 >/dev/null 2>&1; then
+              (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+                libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 \
+                libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2 libxshmfence1 fonts-liberation >/dev/null) \
+                || echo "⚠️ No se pudieron instalar las librerías del navegador"
+            fi
+            PUPPETEER_SKIP_DOWNLOAD=1 npm install
+            npx --no-install puppeteer browsers install chrome >/dev/null 2>&1 || echo "⚠️ No se pudo bajar el navegador de «Aprobar solo»"
             npm run build
             pm2 restart 1

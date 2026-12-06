@@ -1,0 +1,115 @@
+// ─────────────────────────────────────────────────────────────
+// APROBAR SOLO CON NAVEGADOR (Netflix / Crunchyroll)
+//
+// La página de «Aprobar» de Netflix se arma con JavaScript: abrir el enlace
+// con una simple petición HTTP NO aprueba nada. Aquí se abre en un Chromium
+// sin ventana (puppeteer), como lo haría el cliente: si aparece el botón
+// «Aprobar / Confirmar / Sí, fui yo» se toca, y solo cuenta como aprobado si
+// la página termina diciendo «¡Todo listo!» (o equivalente).
+//
+// Seguridad: solo navega (documentos) a los hosts permitidos que le pasa
+// auto-approve.service; nunca toca «Rechazar»; no guarda ni registra el
+// enlace; un navegador a la vez y se cierra al terminar.
+// ─────────────────────────────────────────────────────────────
+
+export type BrowserOutcome = { ran: false; why: string } | { ran: true; detail: string };
+
+/** Texto de la página final que confirma la aprobación. */
+export const SUCCESS_RE = /(todo listo|ya puedes disfrutar|you'?re all set|all set|enjoy netflix|inicio de sesi[oó]n aprobado|sign-?in approved|approved|aprobad[oa]|confirmad[oa]|verificad[oa]|confirmed|verified|dispositivo (autorizado|vinculado)|device (authorized|linked|activated)|listo para ver)/i;
+const APPROVE_RE = /^(s[ií],?\s*)?(aprobar|approve|aprovar|confirmar|confirm|continuar|continue|autorizar|authorize|allow|permitir|aceptar|accept|s[ií],? (fui|soy) yo|yes,? (it was|this was) me|fui yo|verificar|verify|activar|activate)\b/i;
+const DENY_RE = /(rechaz|deny|reject|recus|no fui|not me|wasn.?t me|cancel|no,? gracias|no soy|cerrar sesi)/i;
+const ERROR_RE = /(expir|venci[oó]|ya no es v[aá]lid|no longer valid|algo sali[oó] mal|something went wrong|enlace (inv[aá]lido|caducado)|link (is )?(invalid|expired))/i;
+const LOGIN_RE = /(inicia sesi[oó]n|sign in to|log ?in to|contrase[ñn]a|password)/i;
+
+let busy: Promise<unknown> = Promise.resolve();
+
+async function loadPuppeteer(): Promise<any | null> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require("puppeteer");
+    return mod?.default ?? mod;
+  } catch { return null; }
+}
+
+async function bodyText(page: any): Promise<string> {
+  // El código corre dentro de la página (por eso «globalThis» y no tipos del DOM).
+  try { return String(await page.evaluate(() => (((globalThis as any).document?.body?.innerText) || "").replace(/\s+/g, " ").slice(0, 4000))); } catch { return ""; }
+}
+
+/** Toca el botón de aprobar visible (nunca el de rechazar). Devuelve si tocó algo. */
+async function clickApprove(page: any): Promise<boolean> {
+  const handles = await page.$$("button, a, input[type=submit], [role=button]");
+  for (const h of handles) {
+    let label = "";
+    try {
+      label = String(await h.evaluate((el: any) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim()));
+      const visible = await h.evaluate((el: any) => { const r = el.getBoundingClientRect(); const s = (globalThis as any).getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; });
+      if (!visible) continue;
+    } catch { continue; }
+    if (!label || label.length > 40 || DENY_RE.test(label) || !APPROVE_RE.test(label)) continue;
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: "networkidle2", timeout: 20_000 }).catch(() => null),
+      h.click().catch(() => null),
+    ]);
+    return true;
+  }
+  return false;
+}
+
+async function attempt(url: string, allowDoc: (u: string) => boolean): Promise<BrowserOutcome> {
+  const puppeteer = await loadPuppeteer();
+  if (!puppeteer) return { ran: false, why: "sin_puppeteer" };
+  let browser: any = null;
+  try {
+    browser = await puppeteer.launch({
+      headless: true,
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run", "--no-zygote", "--lang=es-PE"],
+      ...(process.env.AUTO_APPROVE_CHROME ? { executablePath: process.env.AUTO_APPROVE_CHROME } : {}),
+    });
+  } catch {
+    return { ran: false, why: "sin_navegador" };
+  }
+  try {
+    const page = await browser.newPage();
+    await page.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+    await page.setExtraHTTPHeaders({ "Accept-Language": "es-PE,es;q=0.9,en;q=0.6" });
+    await page.setViewport({ width: 1200, height: 900 });
+    await page.setRequestInterception(true);
+    let blocked = false;
+    page.on("request", (req: any) => {
+      const u = String(req.url());
+      const isDoc = req.isNavigationRequest() && req.frame() === page.mainFrame();
+      if (isDoc && !allowDoc(u)) { blocked = true; req.abort().catch(() => {}); return; }
+      if (!/^https?:|^data:|^blob:/i.test(u)) { req.abort().catch(() => {}); return; }
+      req.continue().catch(() => {});
+    });
+    await page.goto(url, { waitUntil: "networkidle2", timeout: 35_000 }).catch(() => null);
+    if (blocked) return { ran: true, detail: "dominio_no_permitido" };
+    await new Promise(r => setTimeout(r, 1500));
+    let text = await bodyText(page);
+    if (SUCCESS_RE.test(text)) return { ran: true, detail: "ok" };
+    if (ERROR_RE.test(text)) return { ran: true, detail: "pagina_dice_error" };
+    const clicked = await clickApprove(page);
+    if (clicked) {
+      await new Promise(r => setTimeout(r, 2500));
+      text = await bodyText(page);
+      if (blocked) return { ran: true, detail: "dominio_no_permitido" };
+      if (SUCCESS_RE.test(text)) return { ran: true, detail: "ok" };
+      if (ERROR_RE.test(text)) return { ran: true, detail: "pagina_dice_error" };
+      return { ran: true, detail: "toco_sin_confirmacion" };
+    }
+    if (LOGIN_RE.test(text) && (await page.$("input[type=password]"))) return { ran: true, detail: "pide_sesion" };
+    return { ran: true, detail: text ? "sin_boton_ni_confirmacion" : "pagina_vacia" };
+  } catch {
+    return { ran: true, detail: "error_navegador" };
+  } finally {
+    try { await browser?.close(); } catch { /* ya cerrado */ }
+  }
+}
+
+/** Uno a la vez (el servidor tiene poca memoria). */
+export function approveWithBrowser(url: string, allowDoc: (u: string) => boolean): Promise<BrowserOutcome> {
+  const run = busy.then(() => attempt(url, allowDoc));
+  busy = run.catch(() => {});
+  return run;
+}

@@ -1,3 +1,4 @@
+import { approveWithBrowser, SUCCESS_RE } from "./auto-approve-browser.service";
 import crypto from "crypto";
 import axios from "axios";
 import { db } from "../db/db";
@@ -260,6 +261,15 @@ function bridgeTarget(html: string, pageUrl: string): string | null {
 }
 
 async function openAndConfirm(url: string, extra: Set<string> = new Set()): Promise<string> {
+  // 1) Navegador real (la página de Netflix aprueba con JavaScript).
+  const br = await approveWithBrowser(url, u => allowedHop(u, extra));
+  if (br.ran) return br.detail;
+  // 2) Sin navegador en el servidor: petición simple, y SOLO cuenta como
+  //    aprobado si la página final lo confirma («¡Todo listo!»…).
+  return openAndConfirmHttp(url, extra);
+}
+
+async function openAndConfirmHttp(url: string, extra: Set<string> = new Set()): Promise<string> {
   const jar: Jar = new Map();
   let page = await step(url, jar, "GET", undefined, extra);
   let sent = false;
@@ -284,7 +294,9 @@ async function openAndConfirm(url: string, extra: Set<string> = new Set()): Prom
   if (/type\s*=\s*["']?password/i.test(page.html) || /name\s*=\s*["']?userLoginId/i.test(page.html)) return "pide_sesion";
   if (PAGE_ERROR.test(textOf(page.html))) return "pagina_dice_error";
   if (hasPendingApproveControl(page.html)) return sent ? "sigue_pidiendo_confirmar" : "boton_sin_formulario";
-  return "ok";
+  // Antes se daba por aprobado si no había botón: falso «aprobado» cuando
+  // la página se arma con JavaScript. Ahora tiene que decirlo.
+  return SUCCESS_RE.test(textOf(page.html)) ? "ok" : "sin_confirmacion";
 }
 
 // ── Orquestación ──
