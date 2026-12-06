@@ -1,5 +1,9 @@
 import { db } from "../db/db";
-import { extendClientDate } from "../db/brain-platforms";
+import { extendClientDate, limaToday } from "../db/brain-platforms";
+import { getAviso, saveAviso, type AvisoTarget } from "../db/avisos.repository";
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 
 // ─────────────────────────────────────────────────────────────
 // ARREGLOS DE DATOS DE UNA SOLA VEZ (corren al arrancar, quedan anotados)
@@ -45,8 +49,49 @@ function fixRenewals891(): string {
   return tx();
 }
 
+
+// Dic-2026: aviso «Volvimos a WhatsApp» (diseño de nieve elegido por el
+// dueño) en la tienda y en mayoristas, una vez al día durante 3 días.
+function avisoWhatsapp(): string {
+  const src = path.resolve(process.cwd(), "assets/one-time/aviso-whatsapp-nieve.jpg");
+  if (!fs.existsSync(src)) return "sin cambios: falta la imagen";
+  const buf = fs.readFileSync(src);
+  const dir = path.resolve(process.cwd(), "data/avisos-media");
+  fs.mkdirSync(dir, { recursive: true });
+  const hash = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 16);
+  const ends = new Date(Date.parse(limaToday() + "T12:00:00Z") + 2 * 864e5).toISOString().slice(0, 10);
+  const out: string[] = [];
+  for (const target of ["store", "wholesale"] as AvisoTarget[]) {
+    const name = `${target}-${hash}.jpg`;
+    fs.writeFileSync(path.join(dir, name), buf);
+    const prev = getAviso(target);
+    saveAviso({
+      ...prev, target, active: true,
+      imageUrl: "/api/aviso-img/" + name, imagePublicId: "", imageW: 1080, imageH: 1350,
+      title: "Volvimos a WhatsApp", buttonType: "link", productId: null,
+      linkUrl: "https://wa.me/51963081436", buttonText: "Escribir por WhatsApp",
+      frequency: "daily", endsOn: ends, rev: crypto.randomBytes(6).toString("hex"),
+    });
+    out.push(target);
+  }
+  return "aplicado: aviso en " + out.join(" y ") + " hasta el " + ends;
+}
+
+// Dic-2026: las cuentas de Veguita sin fuente de códigos usan la web de
+// Veguita (la misma que ya tienen sus otras cuentas).
+function veguitaSources(): string {
+  const r = db.prepare(`
+    UPDATE access_accounts SET code_source = 'vegamig_web', codes_enabled = 1, updated_at = datetime('now')
+    WHERE LOWER(TRIM(COALESCE(provider, ''))) = 'veguita' AND COALESCE(code_source, '') = ''
+      AND UPPER(TRIM(platform)) IN ('HBO', 'AMAZON', 'CRUNCHYROLL')
+  `).run();
+  return "aplicado: " + r.changes + " cuenta(s) de Veguita con la fuente web";
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-renovaciones-891": fixRenewals891,
+  "2026-12-aviso-whatsapp": avisoWhatsapp,
+  "2026-12-veguita-fuente-web": veguitaSources,
 };
 
 export function runOneTimeFixes(): void {

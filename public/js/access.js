@@ -1772,7 +1772,7 @@
           renderPlatformAccounts();
         } else { await refresh(); }
         loadPasswordChangePending();
-        if (window.MP && MP.toast) MP.toast(`🔁 ${res.updated} cuenta(s) reemplazadas · ${res.notified} cliente(s) avisados`, 4200);
+        if (window.MP && MP.toast) MP.toast(`🔁 ${res.updated} cuenta(s) reemplazadas${res.merged ? ` (se juntaron ${res.merged} del otro grupo)` : ""} · ${res.notified} cliente(s) avisados`, 4200);
       } catch (err) {
         errorEl.textContent = err.message;
         errorEl.hidden = false;

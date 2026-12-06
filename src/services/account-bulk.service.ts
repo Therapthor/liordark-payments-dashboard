@@ -29,7 +29,7 @@ export function chatgptGroupSize(accountId: number, platform: string): number | 
   return isChatgptPlatform(platform) ? sameEmailGroupIds(accountId).length : null;
 }
 
-export type ReplaceAllResult = { updated: number; accountIds: number[]; notified: number; email: string };
+export type ReplaceAllResult = { updated: number; accountIds: number[]; notified: number; email: string; merged: number };
 
 export function replaceChatgptGroup(accountId: number, input: {
   email?: unknown; password?: unknown; expiresAt?: unknown; totpSecret?: unknown; notifyClients?: boolean;
@@ -48,16 +48,20 @@ export function replaceChatgptGroup(accountId: number, input: {
   const totp = rawTotp ? normalizeTotpSecret(rawTotp) : null;
   if (rawTotp && !totp) throw new BulkError("La clave 2FA no es válida (mínimo 16 caracteres, solo letras A–Z y números 2–7).");
 
-  const ids = sameEmailGroupIds(accountId);
+  const ids = [...sameEmailGroupIds(accountId)];
   const groupRows = ids.map(id => getAccountById(id)!).filter(Boolean);
   if (groupRows.some(a => !isChatgptPlatform(a.platform))) throw new BulkError("El grupo incluye cuentas que no son de ChatGPT.");
 
-  // El correo nuevo no puede ser el de otras cuentas de ChatGPT que no están en el grupo (se mezclarían).
-  const clash = db.prepare(`
-    SELECT COUNT(*) AS n FROM access_accounts
+  // Si el correo nuevo ya lo usan otras cuentas de ChatGPT, los dos grupos se
+  // juntan (pedido del dueño): esas cuentas quedan con la misma contraseña,
+  // fecha y «🔑 Código» que el resto.
+  const others = (db.prepare(`
+    SELECT id FROM access_accounts
     WHERE UPPER(TRIM(platform)) = UPPER(TRIM(?)) AND LOWER(TRIM(email)) = LOWER(?) AND id NOT IN (${ids.map(() => "?").join(",")})
-  `).get(base.platform, email, ...ids) as { n: number };
-  if (clash.n > 0) throw new BulkError(`Ese correo ya lo usan ${clash.n} cuenta(s) de ChatGPT que no son de este grupo.`, 409);
+  `).all(base.platform, email, ...ids) as { id: number }[]).map(r => r.id);
+  const prevPassword = new Map<number, string>();
+  for (const id of others) { const a = getAccountById(id); if (a) prevPassword.set(id, a.password); }
+  ids.push(...others);
 
   const same = email.toLowerCase() === base.email.trim().toLowerCase() && password === base.password;
   if (same && !expiresAt && !totp) throw new BulkError("No hay nada que cambiar: el correo y la contraseña son los mismos.");
@@ -84,12 +88,16 @@ export function replaceChatgptGroup(accountId: number, input: {
       WHERE id = ?
     `);
     for (const id of ids) upd.run(email, password, expiresAt, cfg.enabled, cfg.source, cfg.totp, cfg.inbox, id);
-    if (notice && input.notifyClients !== false) {
-      for (const id of ids) notified += notifyActiveSubscribers(id, notice, seen);
+    if (input.notifyClients !== false) {
+      for (const id of ids) {
+        // Las cuentas que se sumaron ya tenían ese correo: solo se avisa si cambió su contraseña.
+        const n = prevPassword.has(id) ? (prevPassword.get(id) !== password ? "password" as const : null) : notice;
+        if (n) notified += notifyActiveSubscribers(id, n, seen);
+      }
     }
   })();
 
-  return { updated: ids.length, accountIds: ids, notified, email };
+  return { updated: ids.length, accountIds: ids, notified, email, merged: others.length };
 }
 
 // ── Cuentas vacías ──
