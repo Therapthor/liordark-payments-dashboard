@@ -73,6 +73,8 @@
 
   let isAuthenticated = false;
   let customerHasEmail = false;
+  let soloEmail = false;       // entró solo con correo (sin celular real): puede unirse a su registro de celular
+  let soloNoAccounts = false;  // …y todavía no ve ninguna cuenta
   let emailNeedsFix = false; // el dueño reinició su correo (o el guardado es un error de dominio): se pide con mensaje claro
   // Compra que el cliente quiso hacer sin sesión: se retoma sola apenas
   // termina el registro rápido, sin que tenga que buscar el producto otra vez.
@@ -292,7 +294,7 @@
 
   function hideAllAuthCards() {
     stopCodeWatch();
-    ["start-card", "code-card", "email-card", "confirm-card"].forEach(id => {
+    ["start-card", "code-card", "email-card", "confirm-card", "link-card", "link-code-card"].forEach(id => {
       document.getElementById(id).hidden = true;
     });
   }
@@ -620,6 +622,8 @@
       currentPhone = me.phone || "";
       // hasEmail = correo verificado con código (el único que sirve para entrar y comprar).
       customerHasEmail = !!me.hasEmail;
+      soloEmail = !!me.soloEmail;
+      soloNoAccounts = soloEmail && !me.hasAccounts;
       emailNeedsFix = !customerHasEmail && (!!me.emailReset || !!EMAIL_DOMAIN_FIXES[String(me.storedEmail || "").split("@")[1] || ""]);
       // Códigos: el botón solo aparece si tiene alguna cuenta con códigos.
       await refreshCodesAvailability();
@@ -631,6 +635,7 @@
     }
     updateDashboardNotifyBtn();
     updateEmailBanner();
+    updateLinkOffer();
     refreshEmailStatus();
     startNotifPolling();
     initVisibilityResync();
@@ -708,9 +713,11 @@
     isAuthenticated = false;
     currentPhone = "";
     customerHasEmail = false;
+    soloEmail = false; soloNoAccounts = false;
     setNavMode(false);
     updateDashboardNotifyBtn();
     updateEmailBanner();
+    updateLinkOffer();
     switchPage("catalog");
     startStockPolling();
     await loadCatalog();
@@ -1972,6 +1979,132 @@
     document.getElementById("email-banner").hidden = true;
   }
 
+  // ── Unir con mi celular ──
+  // Quien entró con un correo NUEVO y no ve sus cuentas de siempre (están ligadas a su celular) escribe ese
+  // celular: se une directo (celular sin correo o con correo bloqueado) o con un código al correo de ese
+  // celular (tapado). Al terminar la sesión queda en el registro del celular y «Mis cuentas» se recarga.
+  const LINK_BANNER_KEY = "ldp_link_banner_closed";
+  let linkFlow = null; // { ticket, phone }
+
+  function updateLinkOffer() {
+    const ask = document.getElementById("link-ask");
+    const banner = document.getElementById("link-banner");
+    if (ask) ask.hidden = !(isAuthenticated && soloEmail);
+    let closed = false;
+    try { closed = sessionStorage.getItem(LINK_BANNER_KEY) === "1"; } catch { /* sin storage */ }
+    if (banner) banner.hidden = !(isAuthenticated && soloEmail && soloNoAccounts && !closed);
+  }
+
+  function openLinkModal() {
+    setFormError("link-error", "");
+    document.getElementById("link-phone").value = "";
+    linkFlow = null;
+    showAuthCard("link-card");
+    document.getElementById("auth-modal").hidden = false;
+    setTimeout(() => document.getElementById("link-phone").focus(), 50);
+  }
+
+  async function finishLinked() {
+    linkFlow = null;
+    soloEmail = false; soloNoAccounts = false;
+    await onAuthenticated();   // recarga «me» (ya con celular real), catálogo y avisos
+    updateLinkOffer();
+    switchPage("dashboard");   // «Mis cuentas» con todo lo de siempre
+  }
+
+  function initLinkPhone() {
+    document.getElementById("link-ask-btn").addEventListener("click", openLinkModal);
+    document.getElementById("link-banner-add").addEventListener("click", openLinkModal);
+    document.getElementById("link-banner-close").addEventListener("click", () => {
+      try { sessionStorage.setItem(LINK_BANNER_KEY, "1"); } catch { /* sin storage */ }
+      document.getElementById("link-banner").hidden = true;
+    });
+    document.getElementById("link-cancel").addEventListener("click", closeAuthModal);
+    document.getElementById("link-code-back").addEventListener("click", () => { linkFlow = null; showAuthCard("link-card"); document.getElementById("link-phone").focus(); });
+
+    const sendPhone = async (phone) => {
+      const r = await api("/auth/link-phone", { method: "POST", body: { phone } });
+      if (r.merged) { await finishLinked(); return; }
+      linkFlow = { ticket: r.ticket, phone };
+      sentText("link-code-text", "Enviamos un código a ", r.maskedEmail, ". Es el correo con el que compraste antes. Revisa también el spam.");
+      const input = document.getElementById("link-code-input");
+      input.value = "";
+      setFormError("link-code-error", "");
+      showAuthCard("link-code-card");
+      startCooldown(document.getElementById("link-code-resend"), r.resendInSeconds || 60, "Reenviar", "link");
+      setTimeout(() => input.focus(), 50);
+      watchLinkDelivery(r.ticket, phone);
+    };
+
+    // Si ese correo resulta bloqueado/rebotado, el celular se une directo (sin código): se reintenta una vez.
+    const watchLinkDelivery = (ticket, phone) => {
+      let n = 0;
+      const poll = async () => {
+        if (!linkFlow || linkFlow.ticket !== ticket) return;
+        try {
+          const r = await api("/auth/enter-status?ticket=" + encodeURIComponent(ticket));
+          if (r.state === "blocked" || r.state === "bounced") {
+            try { await sendPhone(phone); } catch (err) { setFormError("link-code-error", err.message); }
+            return;
+          }
+          if (r.state === "delivered") return;
+        } catch { /* se vuelve a intentar */ }
+        if (++n < 12) setTimeout(poll, 5000);
+      };
+      setTimeout(poll, 4000);
+    };
+
+    document.getElementById("link-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("link-error", "");
+      const phone = document.getElementById("link-phone").value.replace(/\D/g, "");
+      if (phone.length < 9) { setFormError("link-error", "Escribe tu celular de 9 dígitos."); return; }
+      const btn = document.getElementById("link-submit");
+      btn.disabled = true;
+      try { await sendPhone(phone); }
+      catch (err) { setFormError("link-error", err.message); }
+      finally { btn.disabled = false; }
+    });
+
+    const codeInput = document.getElementById("link-code-input");
+    codeInput.addEventListener("input", () => {
+      if (onlyDigits4(codeInput).length === 4) document.getElementById("link-code-form").requestSubmit();
+    });
+    document.getElementById("link-code-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormError("link-code-error", "");
+      const code = onlyDigits4(codeInput);
+      if (code.length !== 4 || !linkFlow) { setFormError("link-code-error", "Escribe los 4 dígitos."); return; }
+      const btn = document.getElementById("link-code-submit");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await api("/auth/link-phone-verify", { method: "POST", body: { ticket: linkFlow.ticket, code } });
+        await finishLinked();
+      } catch (err) {
+        setFormError("link-code-error", err.message);
+        codeInput.value = "";
+        if (err.data && err.data.expired) { linkFlow = null; showAuthCard("link-card"); setFormError("link-error", err.message); }
+        else codeInput.focus();
+      } finally { btn.disabled = false; }
+    });
+    document.getElementById("link-code-resend").addEventListener("click", async () => {
+      if (!linkFlow) return;
+      const btn = document.getElementById("link-code-resend");
+      btn.disabled = true;
+      try {
+        const r = await api("/auth/link-phone-resend", { method: "POST", body: { ticket: linkFlow.ticket } });
+        startCooldown(btn, r.resendInSeconds || 60, "Reenviar", "link");
+        const ok = document.getElementById("link-code-error");
+        ok.textContent = "Código nuevo enviado.";
+        ok.hidden = false;
+      } catch (err) {
+        setFormError("link-code-error", err.message);
+        startCooldown(btn, cooldownFrom(err), "Reenviar", "link");
+      }
+    });
+  }
+
   function initEmailBanner() {
     document.getElementById("email-banner-close").addEventListener("click", closeEmailBanner);
     document.getElementById("email-banner-add").addEventListener("click", () => openEmailReminderModal("reminder"));
@@ -2786,6 +2919,7 @@
     initCodesView();
     initEmailReminderModal();
     initEmailBanner();
+    initLinkPhone();
     enhanceCodeInputs();
     initSupportPage();
 

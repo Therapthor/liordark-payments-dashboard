@@ -563,6 +563,10 @@
           <div class="feed-search">
             <input id="web-customers-search" type="text" placeholder="Buscar por celular o correo…" />
             <button id="web-customers-search-clear" class="icon-btn-sm" title="Limpiar búsqueda" hidden>✕</button>
+            <select id="web-customers-filter" title="Filtrar la lista">
+              <option value="all">Todos</option>
+              <option value="solo-compras">Solo-correo con compras</option>
+            </select>
             <select id="web-customers-sort">
               <option value="recent">Más recientes</option>
               <option value="purchases-desc">Quién compró más</option>
@@ -2439,6 +2443,31 @@
       <div class="cv-linkbox"><span id="pin-link-url">Generando…</span><button type="button" class="cv-btn light" id="pin-link-copy">Copiar</button></div>
       <a class="cv-btn green big" id="pin-link-wa" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
       <span class="cv-share-status" id="pin-link-status">Vale 10 min · se usa una sola vez</span>
+    </div>
+  </div>
+
+  <div class="cv-modal-back" id="merge-back" hidden>
+    <div class="cv-modal" role="dialog" aria-label="Unir con otro registro">
+      <div class="cv-modal-top">
+        <div><b>Unir con otro registro</b><span id="merge-sub"></span></div>
+        <button type="button" class="cv-x" id="merge-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="merge-step-search">
+        <p class="panel-hint" id="merge-hint"></p>
+        <div class="feed-search" style="margin:8px 0">
+          <input id="merge-search" type="text" placeholder="Buscar por correo o celular…" autocomplete="off" />
+        </div>
+        <div id="merge-results" class="web-customers-list"></div>
+      </div>
+      <div id="merge-step-confirm" hidden>
+        <div id="merge-compare"></div>
+        <p class="panel-hint" id="merge-explain"></p>
+        <div class="web-customer-actions">
+          <button type="button" class="btn-secondary btn-sm" id="merge-back-btn">← Elegir otro</button>
+          <button type="button" class="btn-primary btn-sm" id="merge-confirm">Unir ahora</button>
+        </div>
+      </div>
+      <p class="form-error" id="merge-error" hidden></p>
     </div>
   </div>
 

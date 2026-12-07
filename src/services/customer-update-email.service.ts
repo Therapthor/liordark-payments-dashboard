@@ -282,10 +282,11 @@ export function pinResetEmail(url: string, minutes: number): { subject: string; 
 
 // ── Código de acceso (entrar / activar cuenta / confirmar correo) ──
 
-export function loginCodeEmail(code: string, purpose: "register" | "login" | "verify"): { subject: string; html: string; text: string } {
+export function loginCodeEmail(code: string, purpose: "register" | "login" | "verify" | "merge"): { subject: string; html: string; text: string } {
   const texts = {
     register: { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
     login:    { kicker: "Ingresar", title: "Tu código para ingresar", intro: "Escríbelo en la tienda para ingresar." },
+    merge:    { kicker: "Unir tus compras", title: "Tu código para unir tus compras", intro: "Escríbelo en la tienda para unir este registro con tus compras de siempre." },
     verify:   { kicker: "Confirmar correo", title: "Confirma tu correo", intro: "Escribe este código en la tienda para confirmar que este correo es tuyo." },
   }[purpose];
   const html = mangoEmail({

@@ -30,6 +30,8 @@ import { unlockCustomerLogin, unlockWholesalerLogin, unlockAllTemporaryBlocks, a
 import { listUnlockRequests } from "../db/login-unlock-requests.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { findWholesalerById, listLockedWholesalers } from "../db/wholesaler.repository";
+import { mergePair, mergeCustomers, mergeSummary } from "../services/customer-merge.service";
+import { isInternalPhone } from "../utils/phone.util";
 
 // ─────────────────────────────────────────────────────────────
 // CLIENTES DE LA TIENDA WEB (panel admin) — muestra la contraseña de
@@ -147,6 +149,35 @@ router.get("/stats", (_req, res) => {
     customersWithEmail: countCustomersWithEmail(),
     registrationsThisMonth: series,
   });
+});
+
+// ── Unir dos registros: el «solo correo» (celular interno) se une al de celular real ──
+// El panel manda los dos ids (en cualquier orden); el servidor decide cuál se queda.
+
+function mergeCard(c: { id: number; phone: string; email: string; emailVerified: boolean; createdAt: string }) {
+  return {
+    id: c.id,
+    phone: isInternalPhone(c.phone) ? "" : c.phone,
+    soloEmail: isInternalPhone(c.phone),
+    email: c.email,
+    emailVerified: c.emailVerified,
+    createdAt: c.createdAt,
+    summary: mergeSummary(c.id),
+  };
+}
+
+router.get("/merge-preview", (req, res) => {
+  const pair = mergePair(Number(req.query.a), Number(req.query.b));
+  if (!pair.ok) return res.status(pair.status).json({ message: pair.message });
+  res.json({ keep: mergeCard(pair.keep), drop: mergeCard(pair.drop) });
+});
+
+router.post("/merge", (req, res) => {
+  const pair = mergePair(Number(req.body?.a), Number(req.body?.b));
+  if (!pair.ok) return res.status(pair.status).json({ message: pair.message });
+  const r = mergeCustomers(pair.keep.id, pair.drop.id);
+  if (!r.ok) return res.status(r.status).json({ message: r.message });
+  res.json({ ok: true, keepId: r.keep.id, moved: r.moved });
 });
 
 router.post("/:id/suspend", (req, res) => {

@@ -96,6 +96,33 @@
         <p class="form-error" id="confirm-error" hidden></p>
         <button class="btn-link-small" id="confirm-other" type="button">Usar otro correo o celular</button>
       </div>
+
+      <!-- «Unir con mi celular»: quien entró con un correo nuevo y no ve sus cuentas de siempre (ver /api/store/auth/link-phone) -->
+      <div class="auth-card" id="link-card" hidden>
+        <h1>Une tus compras</h1>
+        <p class="muted">Escribe el celular con el que comprabas antes y verás tus cuentas de siempre.</p>
+        <form id="link-form" novalidate>
+          <label for="link-phone">Celular</label>
+          <input type="tel" id="link-phone" required placeholder="9XXXXXXXX" autocomplete="tel-national" inputmode="numeric" maxlength="15">
+          <p class="form-error" id="link-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="link-submit">Unir mis compras</button>
+        </form>
+        <button class="btn-link-small" id="link-cancel" type="button">Ahora no</button>
+      </div>
+
+      <div class="auth-card mp-verify" id="link-code-card" hidden>
+        <h1>Escribe tu código</h1>
+        <p class="mp-verify-sent" id="link-code-text"></p>
+        <form id="link-code-form" novalidate>
+          <input type="text" id="link-code-input" class="code-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="····" autocomplete="one-time-code" aria-label="Código de 4 dígitos" required>
+          <p class="form-error" id="link-code-error" hidden></p>
+          <button type="submit" class="btn-primary btn-block" id="link-code-submit">Unir mis compras</button>
+        </form>
+        <div class="code-actions">
+          <button class="btn-link-small" id="link-code-resend" type="button">Reenviar</button>
+          <button class="btn-link-small" id="link-code-back" type="button">Cambiar celular</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -197,6 +224,17 @@
         <button class="email-banner-close" id="email-banner-close" type="button" aria-label="Cerrar">✕</button>
       </div>
 
+      <!-- Registro «solo correo» sin cuentas: se ofrece unirlo a su celular (ver updateLinkOffer en app.js). -->
+      <div class="email-banner" id="link-banner" hidden>
+        <span class="email-banner-icon" aria-hidden="true">🔗</span>
+        <div class="email-banner-text">
+          <span class="email-banner-title">¿Ya habías comprado con tu celular?</span>
+          <span class="email-banner-desc">Únelo aquí y verás tus cuentas de siempre.</span>
+        </div>
+        <button class="email-banner-add" id="link-banner-add" type="button">Unir</button>
+        <button class="email-banner-close" id="link-banner-close" type="button" aria-label="Cerrar">✕</button>
+      </div>
+
       <section id="page-catalog" class="page">
         <a class="course-banner" href="/curso/" id="course-banner" hidden>
           <span class="course-banner-txt"><b>Curso: Tus Primeros S/ 1,000</b><small>Aprende a vender cuentas streaming desde cero · Episodio 1 gratis</small></span>
@@ -252,6 +290,11 @@
         <div class="rs-ask" id="review-ask" hidden>
           <div class="rs-ask-txt"><b id="review-ask-title">¿Qué tal tu experiencia?</b><span id="review-ask-sub">Cuéntanos en una reseña, nos ayuda muchísimo.</span></div>
           <button class="btn-primary btn-sm" id="review-ask-btn" type="button">Dejar reseña</button>
+        </div>
+
+        <div class="rs-ask" id="link-ask" hidden>
+          <div class="rs-ask-txt"><b>¿Ya habías comprado con tu celular?</b><span>Únelo aquí y verás tus cuentas de siempre.</span></div>
+          <button class="btn-primary btn-sm" id="link-ask-btn" type="button">Unir</button>
         </div>
 
         <div id="dashboard-active-section">

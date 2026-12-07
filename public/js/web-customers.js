@@ -140,6 +140,7 @@
         <button class="btn-secondary btn-sm web-customer-resetpin-btn" type="button">♻️ Resetear PIN y cerrar sesión</button>
         <button class="btn-secondary btn-sm web-customer-codes-reset-btn" type="button" title="Sus consultas de «Códigos» de hoy dejan de contar: puede volver a pedir su código">🔁 Restablecer intentos</button>
         ${emailArea}
+        <button class="${isInternal(c.phone) ? "btn-primary" : "btn-secondary"} btn-sm web-customer-merge-btn"${isInternal(c.phone) ? " data-mp-main" : ""} type="button" title="Une este registro con otro del mismo cliente (el de celular real con el «solo correo»)">🔗 Unir con otro registro</button>
         ${letInBtn}
         <button class="btn-secondary btn-sm web-customer-suspend-btn" type="button">⏸ Suspender</button>
         <button class="btn-danger btn-sm web-customer-ban-btn" type="button">🚫 Banear</button>
@@ -326,6 +327,7 @@
       if (e.target.closest(".web-customer-access-btn")) createAccess(row.dataset.phone);
       if (e.target.closest(".web-customer-pinlink-btn")) openPinLink(id, row.dataset.phone);
       if (e.target.closest(".web-customer-fraud-btn")) markFraud(row.dataset.phone);
+      if (e.target.closest(".web-customer-merge-btn")) openMerge(id);
     });
   }
 
@@ -339,6 +341,7 @@
   let webSearchText = ""; // si escribe letras o @: busca por correo
   let registroSearchDigits = "";
   let webSort = "recent";
+  let webFilter = "all"; // all | solo-compras
 
   function sortWebCustomers(list) {
     if (webSort === "purchases-desc") return [...list].sort((a, b) => b.purchaseCount - a.purchaseCount);
@@ -349,7 +352,8 @@
   function renderWebList() {
     const list  = document.getElementById("web-customers-list");
     const empty = document.getElementById("web-customers-empty");
-    const webCustomers = cachedCustomers.filter(c => c.id !== null);
+    // «Solo-correo con compras»: registros sin celular real que ya tienen cuentas (el cliente suele ser de celular y no las ve).
+    const webCustomers = cachedCustomers.filter(c => c.id !== null && (webFilter !== "solo-compras" || (isInternal(c.phone) && c.purchaseCount > 0)));
     const filtered = webSearchText
       ? webCustomers.filter(c => String(c.email || "").toLowerCase().includes(webSearchText))
       : webSearchDigits
@@ -359,7 +363,9 @@
     list.innerHTML = "";
     if (filtered.length === 0) {
       empty.hidden = false;
-      empty.textContent = webSearchDigits
+      empty.textContent = webFilter === "solo-compras"
+        ? "Ningún registro «solo correo» tiene compras."
+        : webSearchDigits
         ? "Sin resultados para ese número."
         : "Todavía no hay clientes con cuenta en liordark.com.";
     } else {
@@ -403,6 +409,11 @@
       webSearchDigits = "";
       webSearchText = "";
       webClearBtn.hidden = true;
+      renderWebList();
+    });
+
+    document.getElementById("web-customers-filter").addEventListener("change", (e) => {
+      webFilter = e.target.value;
       renderWebList();
     });
 
@@ -456,6 +467,102 @@
     loadSecurity();
     loadLockedWholesalers();
   }
+
+  // ─── 🔗 Unir con otro registro ───
+  // El que tiene celular real se queda; el «solo correo» se une a él (el servidor decide cuál es cuál).
+  // Se busca entre los registros ya cargados (por correo o celular), se ve qué trae cada uno y se confirma.
+  let mergeFrom = null; // id del registro desde donde se abrió
+  let mergeTo = null;   // id del otro registro elegido
+
+  const $m = (x) => document.getElementById(x);
+  const mergeErr = (msg) => { const el = $m("merge-error"); el.hidden = !msg; el.textContent = msg || ""; };
+
+  function openMerge(id) {
+    const me = cachedCustomers.find(c => c.id === id);
+    if (!me) return;
+    mergeFrom = id; mergeTo = null;
+    $m("merge-sub").textContent = isInternal(me.phone) ? "Registro solo correo" : localPhone(me.phone);
+    $m("merge-hint").textContent = isInternal(me.phone)
+      ? "Busca el registro con CELULAR REAL de este cliente (por su celular o por su correo antiguo)."
+      : "Busca el registro «solo correo» de este cliente (por el correo con el que entró).";
+    $m("merge-search").value = "";
+    $m("merge-step-search").hidden = false;
+    $m("merge-step-confirm").hidden = true;
+    mergeErr("");
+    renderMergeResults();
+    $m("merge-back").hidden = false;
+    setTimeout(() => $m("merge-search").focus(), 50);
+  }
+  function closeMerge() { $m("merge-back").hidden = true; mergeFrom = null; mergeTo = null; }
+
+  function renderMergeResults() {
+    const me = cachedCustomers.find(c => c.id === mergeFrom);
+    const box = $m("merge-results");
+    box.innerHTML = "";
+    if (!me) return;
+    const raw = $m("merge-search").value.trim().toLowerCase();
+    const text = /[a-z@]/.test(raw) ? raw : "";
+    const digits = text ? "" : window.LiordarkPhone.digits(raw);
+    // Solo el «lado contrario»: a un solo-correo se le ofrecen los de celular real, y al revés.
+    let list = cachedCustomers.filter(c => c.id !== null && c.id !== me.id && isInternal(c.phone) !== isInternal(me.phone));
+    if (text) list = list.filter(c => String(c.email || "").toLowerCase().includes(text));
+    else if (digits) list = list.filter(c => !isInternal(c.phone) && window.LiordarkPhone.matches(c.phone, digits));
+    else list = list.slice(0, 6); // sin buscar: los más recientes
+    if (!list.length) { box.innerHTML = `<p class="feed-empty">Sin resultados.</p>`; return; }
+    list.slice(0, 8).forEach(c => {
+      const row = document.createElement("div");
+      row.className = "web-customer-row";
+      row.innerHTML = `
+        <div class="web-customer-main"><span class="web-customer-phone">${escapeHtml(localPhone(c.phone))}</span>
+          <span class="web-customer-email">${c.email ? "✉️ " + escapeHtml(c.email) : "Sin correo"}</span></div>
+        <div class="web-customer-sub">${formatDate(c.createdAt)} · ${c.purchaseCount === 1 ? "1 compra" : c.purchaseCount + " compras"}</div>
+        <div class="web-customer-actions"><button class="btn-secondary btn-sm" type="button">Elegir</button></div>`;
+      row.querySelector("button").addEventListener("click", () => pickMerge(c.id));
+      box.appendChild(row);
+    });
+  }
+
+  function mergeCardHtml(title, c) {
+    const s = c.summary;
+    return `<div class="web-customer-row">
+      <div class="web-customer-main"><b>${title}</b></div>
+      <div class="web-customer-main"><span class="web-customer-phone">${c.soloEmail ? "solo correo" : escapeHtml(localPhone(c.phone))}</span>
+        <span class="web-customer-email">${c.email ? "✉️ " + escapeHtml(c.email) + (c.emailVerified ? " (verificado)" : "") : "Sin correo"}</span></div>
+      <div class="web-customer-sub">${formatDate(c.createdAt)} · ${s.accounts} cuenta(s) · ${s.history} pedido(s) · ${s.tickets} soporte(s) · ${s.notifications} aviso(s) · ${s.other} otros</div>
+    </div>`;
+  }
+
+  async function pickMerge(otherId) {
+    mergeErr("");
+    try {
+      const r = await api(`/merge-preview?a=${encodeURIComponent(mergeFrom)}&b=${encodeURIComponent(otherId)}`);
+      mergeTo = otherId;
+      $m("merge-compare").innerHTML = mergeCardHtml("Se queda (celular real)", r.keep) + mergeCardHtml("Se une y desaparece (solo correo)", r.drop);
+      $m("merge-explain").textContent = "Todo lo del registro «solo correo» pasa al de celular real y su correo verificado reemplaza al que tenía. Queda un respaldo del registro que se va.";
+      $m("merge-step-search").hidden = true;
+      $m("merge-step-confirm").hidden = false;
+    } catch (err) { mergeErr(err.message); }
+  }
+
+  $m("merge-search")?.addEventListener("input", renderMergeResults);
+  $m("merge-close")?.addEventListener("click", closeMerge);
+  $m("merge-back")?.addEventListener("click", (e) => { if (e.target.id === "merge-back") closeMerge(); });
+  $m("merge-back-btn")?.addEventListener("click", () => {
+    mergeTo = null; mergeErr("");
+    $m("merge-step-search").hidden = false; $m("merge-step-confirm").hidden = true;
+  });
+  $m("merge-confirm")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (mergeFrom == null || mergeTo == null) return;
+    btn.disabled = true; mergeErr("");
+    try {
+      const r = await api("/merge", { method: "POST", body: JSON.stringify({ a: mergeFrom, b: mergeTo }) });
+      closeMerge();
+      alert(`✅ Registros unidos (${r.moved} filas movidas). El cliente ya ve todas sus cuentas con su correo.`);
+      await load();
+    } catch (err) { mergeErr(err.message); }
+    finally { btn.disabled = false; }
+  });
 
   // ─── Bloqueo temporal por intentos fallidos de PIN ───
   let blockedCounts = { locked: 0, phones: 0, ips: 0, wholesalers: 0 };

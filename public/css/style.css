@@ -1846,3 +1846,10 @@ button, input {
 .cx-auto-title { font-weight: 700; }
 .cx-auto-sum { opacity: .7; }
 .cx-auto-done { font-weight: 700; color: #1a7f4b; }
+
+/* Ventana «Unir con otro registro» (Clientes): las filas son claras dentro de la ventana oscura. */
+#merge-back .web-customer-row { background: #fffaf3; color: #2b1b0e; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+#merge-back .web-customer-row b, #merge-back .web-customer-phone, #merge-back .web-customer-email { color: #2b1b0e; }
+#merge-back .web-customer-sub { color: #6b5a48; }
+#merge-back .web-customers-list { max-height: 40vh; overflow-y: auto; }
+#merge-back .panel-hint { color: #cdb79e; }

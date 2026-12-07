@@ -26,7 +26,7 @@ export const MAX_VERIFY_PER_EMAIL_HOUR = 20;
 export const MAX_VERIFY_PER_IP_HOUR = 60;
 const HOUR = 3600_000;
 
-export type CodePurpose = "register" | "login" | "verify";
+export type CodePurpose = "register" | "login" | "verify" | "merge";
 
 function digest(value: string): string {
   return crypto.createHmac("sha256", env.SESSION_SECRET).update("throttle|" + value).digest("hex").slice(0, 32);
@@ -102,7 +102,8 @@ function sameHash(stored: string, salt: string, code: string): boolean {
 export type CodeScope =
   | { purpose: "login"; email: string }
   | { purpose: "verify"; customerId: number }
-  | { purpose: "register"; ticket: string };
+  | { purpose: "register"; ticket: string }
+  | { purpose: "merge"; ticket: string };
 
 type CodeRow = {
   id: number; purpose: CodePurpose; email: string; customer_id: number | null; phone: string; ticket: string;
@@ -113,6 +114,7 @@ function newestRow(scope: CodeScope): CodeRow | undefined {
   const where =
     scope.purpose === "login" ? [`purpose = 'login' AND email = ?`, scope.email.toLowerCase()]
     : scope.purpose === "verify" ? [`purpose = 'verify' AND customer_id = ?`, scope.customerId]
+    : scope.purpose === "merge" ? [`purpose = 'merge' AND ticket = ?`, scope.ticket]
     : [`purpose = 'register' AND ticket = ?`, scope.ticket];
   return db.prepare(`SELECT * FROM email_codes WHERE ${where[0]} ORDER BY id DESC LIMIT 1`).get(where[1]) as CodeRow | undefined;
 }
@@ -129,6 +131,14 @@ export function newTicket(): string {
   return crypto.randomBytes(24).toString("base64url");
 }
 
+/** Pedido pendiente de «unir con mi celular» (ticket + registro que lo pidió): para reenviar. */
+export function pendingMerge(ticket: string, customerId: number): { email: string; phone: string } | null {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(ticket)) return null;
+  const row = newestRow({ purpose: "merge", ticket });
+  if (!row || row.customer_id !== customerId || row.created_at < Date.now() - 24 * HOUR) return null;
+  return { email: row.email, phone: row.phone };
+}
+
 /** Crea el código (anula los anteriores del mismo motivo) y manda el correo. Devuelve si el correo salió. */
 export async function issueCode(p: {
   purpose: CodePurpose; email: string; customerId?: number | undefined; phone?: string; ticket?: string;
@@ -138,7 +148,7 @@ export async function issueCode(p: {
   const salt = crypto.randomBytes(8).toString("hex");
   const now = Date.now();
   db.transaction(() => {
-    if (p.purpose === "register") db.prepare(`UPDATE email_codes SET used_at = ? WHERE purpose = 'register' AND ticket = ? AND used_at IS NULL`).run(now, p.ticket ?? "");
+    if (p.purpose === "register" || p.purpose === "merge") db.prepare(`UPDATE email_codes SET used_at = ? WHERE purpose = ? AND ticket = ? AND used_at IS NULL`).run(now, p.purpose, p.ticket ?? "");
     else if (p.purpose === "verify") db.prepare(`UPDATE email_codes SET used_at = ? WHERE purpose = 'verify' AND customer_id = ? AND used_at IS NULL`).run(now, p.customerId ?? 0);
     else db.prepare(`UPDATE email_codes SET used_at = ? WHERE purpose = 'login' AND email = ? AND used_at IS NULL`).run(now, email);
     db.prepare(`

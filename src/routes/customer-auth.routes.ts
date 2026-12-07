@@ -29,7 +29,8 @@ import {
   type RequestWithCustomer,
 } from "../services/customer-auth.service";
 import { db } from "../db/db";
-import { allowSend, allowVerify, allowHits, maskEmailDots, issueCode, verifyCode, newTicket, pendingRegistration, RESEND_COOLDOWN_SEC, type Gate } from "../services/email-login.service";
+import { allowSend, allowVerify, allowHits, maskEmailDots, issueCode, verifyCode, newTicket, pendingRegistration, pendingMerge, RESEND_COOLDOWN_SEC, type Gate } from "../services/email-login.service";
+import { mergeCustomers, mergeSummary, emailIsDead } from "../services/customer-merge.service";
 import { sendEmail, maskEmail } from "../services/email.service";
 import { deliveryStateForTicket } from "../services/resend-webhook.service";
 import { isPhoneBlocked, isIpBlocked, countRegistrationsFromIp, logRegistration, ipLoginFailures, setIpLoginFailures, phoneHasAccounts, hasLoginPass, rememberLoginFailureIp } from "../db/security.repository";
@@ -234,8 +235,9 @@ router.post("/enter", async (req, res) => {
     if (!rawEmail) return res.status(400).json({ message: "Ese correo no es válido. Revísalo." });
     if (isPhoneBlocked(rawPhone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
     const existing = findCustomerByPhone(rawPhone);
-    if (existing && (existing.email || isCustomerSuspended(existing))) {
-      // Ese celular ya tiene correo (o está suspendido): no se puede poner otro desde aquí.
+    if (existing && (isCustomerSuspended(existing) || (existing.email && !emailIsDead(existing.email)))) {
+      // Ese celular ya tiene un correo que funciona (o está suspendido): no se puede poner otro desde aquí.
+      // Si su correo está bloqueado por Resend (no le llega nada), sí se acepta uno nuevo: queda en el MISMO registro.
       return res.status(409).json({ message: "Ese celular ya tiene un correo. Escribe tu celular de nuevo para recibir el código allí." });
     }
     if (existing) {
@@ -272,8 +274,9 @@ router.post("/enter", async (req, res) => {
   const c = findCustomerByPhone(phone);
   if (c && isCustomerSuspended(c)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
   if (!c) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
-  // Celular antiguo sin correo: se le pide el correo (el código llega a ese correo).
-  if (!c.email) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
+  // Celular antiguo sin correo, o con un correo que Resend bloquea (el código no llegaría): se le pide
+  // un correo nuevo. La respuesta es la misma en los dos casos: no se delata nada del correo guardado.
+  if (!c.email || emailIsDead(c.email)) return res.json({ ok: true, step: "email", phone: phone.slice(-9) });
   return reply(await startCode(req, c.email, { customerId: c.id }, true));
 });
 
@@ -340,14 +343,29 @@ router.post("/enter-verify", async (req, res) => {
   }
   const { email, phone, customerId } = result.row;
 
-  // ¿Quién es? Primero la cuenta a la que se envió el código; luego la dueña de ese correo;
-  // luego el celular (solo si no tiene correo); si no hay ninguna, es cliente nuevo.
+  // ¿Quién es? Primero la cuenta a la que se envió el código; luego el celular (si no tiene correo, o su
+  // correo está bloqueado por Resend); luego la dueña de ese correo; si no hay ninguna, es cliente nuevo.
   let customer: Customer | null = customerId ? findCustomerById(customerId) : null;
-  if (!customer) customer = findCustomerByEmail(email);
   let created = false;
-  if (!customer && phone) {
-    const byPhone = findCustomerByPhone(phone);
-    if (byPhone && !byPhone.email) customer = byPhone; // se le asocia el correo más abajo
+  if (!customer) {
+    const owner = findCustomerByEmail(email);
+    const byPhone = phone ? findCustomerByPhone(phone) : null;
+    const phoneUsable = !!byPhone && !isInternalPhone(byPhone.phone) && (!byPhone.email || byPhone.email === email || emailIsDead(byPhone.email));
+    if (byPhone && phoneUsable) {
+      if (isCustomerSuspended(byPhone)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
+      if (isPhoneBlocked(byPhone.phone)) return res.status(403).json({ message: BLOCKED_MESSAGE });
+      if (owner && owner.id !== byPhone.id && isInternalPhone(owner.phone)) {
+        // El correo nuevo ya tenía un registro «solo correo»: se une al del celular (no se crean dos).
+        if (isCustomerSuspended(owner)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
+        const merged = mergeCustomers(byPhone.id, owner.id);
+        if (!merged.ok) return res.status(merged.status).json({ message: merged.message });
+        customer = merged.keep;
+      } else {
+        customer = owner && owner.id !== byPhone.id ? owner : byPhone; // correo de otro cliente con celular: entra a ese
+      }
+    } else {
+      customer = owner;
+    }
   }
   if (customer) {
     if (isCustomerSuspended(customer)) return res.status(403).json({ message: SUSPENDED_MESSAGE });
@@ -367,7 +385,8 @@ router.post("/enter-verify", async (req, res) => {
     created = true;
   }
   // El código llegó a ese correo: queda confirmado y el ingreso con celular + PIN se apaga.
-  const mailTo = customer.email || email;
+  // Si el correo guardado estaba bloqueado por Resend, lo reemplaza el que acaba de confirmar.
+  const mailTo = !customer.email || (customer.email !== email && emailIsDead(customer.email)) ? email : customer.email;
   if (!customer.emailVerified || !customer.phoneLoginOff || customer.email !== mailTo) {
     const owner = findCustomerByEmail(mailTo);
     if (!owner || owner.id === customer.id) customer = markCustomerEmailVerified(customer.id, mailTo) ?? customer;
@@ -772,6 +791,96 @@ router.post("/email/verify", requireCustomerSession, (req, res) => {
   res.json({ ok: true, email: updated?.email ?? email, firstVerification: !customer.emailVerified });
 });
 
+// ═════════ Unir con mi celular («solo correo» → registro de siempre) ═════════
+//
+//  Quien entró con un correo NUEVO y no ve sus cuentas de siempre (están ligadas a su celular) escribe
+//  su celular y se une al registro de ese celular:
+//   · celular sin correo, o con un correo que Resend bloquea → se une directo (misma política que
+//     «Ingresar» con celulares sin correo), con tope por conexión y por celular;
+//   · celular con otro correo que funciona → código de 4 dígitos a ESE correo (se muestra tapado);
+//   · celular sin compras o que no existe → «No encontramos compras con ese celular».
+//  Nunca se devuelve el correo completo del otro registro ni nada más de lo necesario.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MAX_LINK_PER_IP_HOUR = 8;
+const MAX_LINK_PER_PHONE_HOUR = 4;
+const LINK_NOT_FOUND = "No encontramos compras con ese celular. Revisa que esté bien escrito.";
+const LINK_HELP = `No pudimos unir ese celular desde aquí. ${HELP}`;
+
+function soloEmailCustomer(req: import("express").Request): Customer | null {
+  const me = findCustomerById((req as RequestWithCustomer).customerId);
+  return me && isInternalPhone(me.phone) ? me : null;
+}
+
+/** Une el registro «solo correo» de la sesión con el registro del celular y deja la sesión en este último. */
+function finishLink(req: import("express").Request, res: import("express").Response, me: Customer, target: Customer) {
+  const merged = mergeCustomers(target.id, me.id);
+  if (!merged.ok) return res.status(merged.status).json({ message: merged.message });
+  recordCustomerLoginSuccess(merged.keep.phone);
+  setSessionCookie(req, res, merged.keep.id);
+  return res.json({ ok: true, merged: true });
+}
+
+router.post("/link-phone", requireCustomerSession, async (req, res) => {
+  const me = soloEmailCustomer(req);
+  if (!me) return res.status(400).json({ message: "Tu registro ya está unido a un celular." });
+  const phone = cleanPhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ message: "Escribe tu celular de 9 dígitos (empieza con 9)." });
+  const ip = clientIp(req);
+  if (!(allowHits("link-ip", ip || "?", MAX_LINK_PER_IP_HOUR) && allowHits("link-phone", phone.slice(-9), MAX_LINK_PER_PHONE_HOUR))) {
+    return res.status(429).json({ message: "Demasiados intentos. Prueba de nuevo en una hora o escríbenos en Soporte." });
+  }
+  const target = findCustomerByPhone(phone);
+  // Sin registro, o sin compras que unir: misma respuesta (no se delata si el celular existe).
+  if (!target || isInternalPhone(target.phone) || mergeSummary(target.id).total === 0) return res.status(404).json({ message: LINK_NOT_FOUND });
+  if (isPhoneBlocked(target.phone) || isCustomerSuspended(target)) return res.status(403).json({ message: LINK_HELP });
+
+  if (!target.email || emailIsDead(target.email)) return finishLink(req, res, me, target);
+
+  // Tiene un correo que funciona: el código va a ESE correo.
+  const gate = allowSend(target.email, ip);
+  if (!gate.ok) return gateResponse(res, gate);
+  const ticket = newTicket();
+  const sent = await issueCode({ purpose: "merge", email: target.email, phone: target.phone, customerId: me.id, ticket });
+  if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
+  res.json({ ok: true, step: "code", ticket, maskedEmail: maskEmailDots(target.email), resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+router.post("/link-phone-resend", requireCustomerSession, async (req, res) => {
+  const me = soloEmailCustomer(req);
+  const ticket = String(req.body?.ticket ?? "");
+  const pending = me ? pendingMerge(ticket, me.id) : null;
+  if (!me || !pending) return res.status(410).json({ message: "Tu código venció. Vuelve a empezar.", expired: true });
+  const gate = allowSend(pending.email, clientIp(req));
+  if (!gate.ok) return gateResponse(res, gate);
+  const sent = await issueCode({ purpose: "merge", email: pending.email, phone: pending.phone, customerId: me.id, ticket });
+  if (!sent) return res.status(502).json({ message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." });
+  res.json({ ok: true, resendInSeconds: RESEND_COOLDOWN_SEC });
+});
+
+router.post("/link-phone-verify", requireCustomerSession, (req, res) => {
+  const me = soloEmailCustomer(req);
+  const ticket = String(req.body?.ticket ?? "");
+  if (!me || !pendingMerge(ticket, me.id)) return res.status(410).json({ message: "Tu código venció. Vuelve a empezar.", expired: true });
+  if (!allowVerify("merge:" + ticket, clientIp(req))) {
+    return res.status(429).json({ message: "Demasiados intentos. Espera un rato y vuelve a probar." });
+  }
+  const result = verifyCode({ purpose: "merge", ticket }, String(req.body?.code ?? ""));
+  if (!result.ok) {
+    return res.status(400).json({
+      message: result.reason === "locked" ? "Demasiados intentos con ese código. Toca «Reenviar» para recibir uno nuevo." : BAD_CODE,
+      locked: result.reason === "locked",
+    });
+  }
+  const target = findCustomerByPhone(result.row.phone);
+  // El código se mandó al correo que tenía ese celular: si cambió o el celular ya no está, no se une.
+  if (!target || isInternalPhone(target.phone) || (target.email && target.email !== result.row.email)) {
+    return res.status(409).json({ message: LINK_HELP });
+  }
+  if (isPhoneBlocked(target.phone) || isCustomerSuspended(target)) return res.status(403).json({ message: LINK_HELP });
+  return finishLink(req, res, me, target);
+});
+
 router.post("/logout", (_req, res) => {
   res.clearCookie(CUSTOMER_SESSION_COOKIE);
   res.json({ ok: true });
@@ -796,6 +905,9 @@ router.get("/me", (req, res) => {
     // Quien entra solo con correo no tiene celular real: no se muestra el interno.
     phone: isPlaceholderPhone(customer.phone) ? "" : customer.phone,
     hasEmail: customer.emailVerified,
+    // «Solo correo»: sin celular real. La tienda le ofrece unirse a su registro de celular («Mis cuentas»).
+    soloEmail: isPlaceholderPhone(customer.phone),
+    hasAccounts: phoneHasAccounts(customer.phone),
     emailVerified: customer.emailVerified,
     storedEmail: customer.email && !customer.emailVerified ? customer.email : "",
     // El dueño reinició su correo (estaba mal escrito): la tienda lo pide de nuevo con un mensaje claro.
