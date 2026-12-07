@@ -60,6 +60,7 @@ import {
   setAccountCodesUnfiltered,
   setAccountCodeSource,
   setAccountTotpSecret,
+  setAccountCodeSourceSecret,
   setAccountCodeInboxUrl,
   listCodesEnabledAccounts,
   getLatestCodeForAccount,
@@ -68,7 +69,7 @@ import {
   inheritCodeConfigFromSiblings,
   countCodeSiblings,
 } from "../db/codes.repository";
-import { lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, type CodeLookupResult } from "../services/codes-lookup.service";
+import { lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, TIOJ_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
 import { listInbox, getInboxHtml, listActivity, sourcesHealth, runCodeWatch, watcherInfo, inboxInfoFor } from "../services/codes-brain.service";
 import { listCodeRequests, rushRequest, typicalArrivalSeconds } from "../services/code-requests.service";
 import { lanesStatus, laneIdOf } from "../services/codes-lanes";
@@ -231,6 +232,7 @@ router.post("/accounts/bulk", async (req, res) => {
   }
   const needsInbox = !!codeSource && INBOX_LINK_SOURCES.includes(codeSource);
   const needsTotp  = codeSource === TOTP_SOURCE_ID;
+  const needsKey   = codeSource === TIOJ_ID;
 
   if (!platform?.trim()) { res.status(400).json({ message: "Elige una plataforma." }); return; }
   if (!expiresAt || !DATE_RE.test(expiresAt)) { res.status(400).json({ message: "Fecha de vencimiento inválida." }); return; }
@@ -254,6 +256,7 @@ router.post("/accounts/bulk", async (req, res) => {
     const line = i + 1;
     let inboxUrl: string | undefined;
     let totpSecret: string | undefined;
+    let sourceSecret: string | undefined;
     if (needsTotp) {
       // 2FA: correo:contraseña CLAVE2FA — la clave va después del primer
       // espacio (puede venir en bloques separados por espacios).
@@ -263,6 +266,12 @@ router.post("/accounts/bulk", async (req, res) => {
       if (!key) { lineErrors.push({ line, message: "la clave 2FA no es válida (mínimo 16 caracteres, solo letras A–Z y números 2–7)." }); return; }
       totpSecret = key;
       rest = rest.slice(0, sep).trim();
+    } else if (needsKey) {
+      // Tío J: la clave que da el proveedor va al final de la línea (después de un espacio).
+      const m = rest.match(/\s+(\S+)$/);
+      if (!m || m[1]!.length < 3 || m[1]!.length > 200) { lineErrors.push({ line, message: "falta la clave de Tío J al final (correo:contraseña CLAVE)." }); return; }
+      sourceSecret = m[1]!;
+      rest = rest.slice(0, m.index).trim();
     } else if (needsInbox) {
       // Bandeja del proveedor (Juanpa): el link va al final de cada línea.
       const m = rest.match(/\s+(\S+)$/);
@@ -275,7 +284,7 @@ router.post("/accounts/bulk", async (req, res) => {
     const email    = idx === -1 ? "" : rest.slice(0, idx).trim();
     const password = idx === -1 ? "" : rest.slice(idx + 1).trim();
     if (!email || !password) { lineErrors.push({ line, message: "debe tener el formato correo:contraseña." }); return; }
-    pairs.push({ email, password, ...(inboxUrl ? { inboxUrl } : {}), ...(totpSecret ? { totpSecret } : {}) });
+    pairs.push({ email, password, ...(inboxUrl ? { inboxUrl } : {}), ...(totpSecret ? { totpSecret } : {}), ...(sourceSecret ? { sourceSecret } : {}) });
   });
 
   if (lineErrors.length > 0) {
@@ -665,6 +674,28 @@ router.post("/accounts/:id/totp-secret", (req, res) => {
   if (raw && !secret) { res.status(400).json({ message: TOTP_SECRET_INVALID_MESSAGE }); return; }
   setAccountTotpSecret(accountId, secret);
   res.json({ account: withStatus(getAccountById(accountId)!) });
+});
+
+// Clave del proveedor para esta cuenta (Tío J — code.xrecm.es). Solo se
+// GUARDA: nunca se devuelve (la cuenta solo dice «hay clave guardada»).
+// '' o null = la quita.
+router.post("/accounts/:id/code-source-secret", (req, res) => {
+  const accountId = Number(req.params.id);
+  if (!getAccountById(accountId)) { res.status(404).json({ message: "Cuenta no encontrada." }); return; }
+  const raw = typeof req.body?.secret === "string" ? req.body.secret.trim() : "";
+  if (raw && (raw.length < 3 || raw.length > 200 || /[\s\x00-\x1f]/.test(raw))) { res.status(400).json({ message: "La clave de Tío J no es válida (sin espacios, entre 3 y 200 caracteres)." }); return; }
+  setAccountCodeSourceSecret(accountId, raw || null);
+  res.json({ account: withStatus(getAccountById(accountId)!) });
+});
+
+// Solo admin: la FORMA de lo que responde Tío J (nombres de campos, tipos,
+// cantidades, largos). Nunca valores, correos, asuntos ni códigos.
+router.get("/codes/tioj-shape/:accountId", async (req, res) => {
+  try {
+    res.json({ shape: await tiojShape(Number(req.params.accountId)) });
+  } catch (err: any) {
+    res.status(502).json({ message: describeLookupError(err).message });
+  }
 });
 
 // Link privado de la bandeja del proveedor (Juanpa: https://…/buzon/<id>).

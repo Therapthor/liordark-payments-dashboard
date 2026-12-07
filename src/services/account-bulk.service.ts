@@ -79,15 +79,16 @@ export function replaceChatgptGroup(accountId: number, input: {
       source: totp ? TOTP_SOURCE_ID : base.codeSource,
       totp: totp ?? base.totpSecret,
       inbox: base.codeInboxUrl ?? "",
+      secret: (db.prepare(`SELECT code_source_secret AS s FROM access_accounts WHERE id = ?`).get(base.id) as { s: string } | undefined)?.s ?? "",
     };
     const upd = db.prepare(`
       UPDATE access_accounts
       SET email = ?, password = ?, expires_at = COALESCE(?, expires_at),
-          codes_enabled = ?, code_source = ?, totp_secret = ?, code_inbox_url = ?,
+          codes_enabled = ?, code_source = ?, totp_secret = ?, code_inbox_url = ?, code_source_secret = ?,
           password_change_pending = 0, updated_at = datetime('now')
       WHERE id = ?
     `);
-    for (const id of ids) upd.run(email, password, expiresAt, cfg.enabled, cfg.source, cfg.totp, cfg.inbox, id);
+    for (const id of ids) upd.run(email, password, expiresAt, cfg.enabled, cfg.source, cfg.totp, cfg.inbox, cfg.secret, id);
     if (input.notifyClients !== false) {
       for (const id of ids) {
         // Las cuentas que se sumaron ya tenían ese correo: solo se avisa si cambió su contraseña.

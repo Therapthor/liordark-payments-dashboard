@@ -66,6 +66,7 @@ export type AccessAccount = {
   codeSource:   string | null;
   totpSecret:   string | null;
   codeInboxUrl: string;         // link privado de la bandeja del proveedor (solo admin)
+  hasCodeSourceSecret: boolean; // hay una clave de proveedor guardada (la clave en sí NUNCA sale del servidor)
   // Corte automático del ciclo — ver runRenewalCutover en access.service.ts.
   renewalCleanupDueAt:   string | null;
   passwordChangePending: boolean;
@@ -126,7 +127,7 @@ export function createAccount(params: {
 
 /** Una línea de "+ Agregar cuentas" ya separada: link de bandeja (fuentes
  *  de bandeja) o clave 2FA ya validada (fuente 2FA), según el código elegido. */
-export type BulkAccountPair = { email: string; password: string; inboxUrl?: string; totpSecret?: string };
+export type BulkAccountPair = { email: string; password: string; inboxUrl?: string; totpSecret?: string; sourceSecret?: string };
 
 /** Crea varias cuentas de una — formato "correo:contraseña" ya parseado en pares. */
 export function createAccountsBulk(params: {
@@ -147,9 +148,9 @@ export function createAccountsBulk(params: {
     INSERT INTO access_accounts (
       platform, email, password, provider, has_profiles, expires_at,
       provider_renewal_enabled, provider_renewal_cost, provider_renewal_currency, provider_renewal_next_date,
-      codes_enabled, code_source, code_inbox_url, totp_secret
+      codes_enabled, code_source, code_inbox_url, totp_secret, code_source_secret
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertProfile = db.prepare(`
     INSERT INTO access_profiles (account_id, slot_number, profile_name)
@@ -173,7 +174,8 @@ export function createAccountsBulk(params: {
         params.codeSource ? 1 : 0,
         params.codeSource ?? null,
         params.codeSource ? (pair.inboxUrl ?? "") : "",
-        params.codeSource ? (pair.totpSecret ?? null) : null
+        params.codeSource ? (pair.totpSecret ?? null) : null,
+        params.codeSource ? (pair.sourceSecret ?? "") : ""
       );
       const id = result.lastInsertRowid as number;
       for (let slot = 1; slot <= slots; slot++) {
@@ -272,8 +274,8 @@ export function duplicateAccount(id: number, hasProfiles: boolean): AccessAccoun
   });
   db.prepare(`
     UPDATE access_accounts
-    SET (link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url) =
-        (SELECT link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url
+    SET (link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url, code_source_secret) =
+        (SELECT link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url, code_source_secret
          FROM access_accounts WHERE id = ?)
     WHERE id = ?
   `).run(id, copy!.id);
@@ -1948,6 +1950,7 @@ function toAccount(row: any): AccessAccount {
     codeSource:   row.code_source ?? null,
     totpSecret:   row.totp_secret ?? null,
     codeInboxUrl: row.code_inbox_url ?? "",
+    hasCodeSourceSecret: !!row.code_source_secret,
     renewalCleanupDueAt:   row.renewal_cleanup_due_at ?? null,
     passwordChangePending: row.password_change_pending === 1,
     createdAt:   row.created_at,

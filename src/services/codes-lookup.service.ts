@@ -1,4 +1,5 @@
 import axios from "axios";
+import { createHash } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
 import { env } from "../config/env";
 import { laneFor, laneIsSlow } from "./codes-lanes";
@@ -534,7 +535,7 @@ export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): b
 // Netflix por Pally y por José Streaming: solo inicio de sesión — el
 // código de 4 dígitos o el link de inicio de sesión. Ni 6 dígitos, ni
 // Hogar, ni cambios de cuenta. Disney+ y ChatGPT no entran acá.
-const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "juanpa_bandeja"];
+const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "juanpa_bandeja", "tioj_xrecm"];
 
 /** Fuentes cuya página ya es para clientes: TODO lo que llega se entrega
  *  (también lo que parece cambio de datos). Hoy solo Vegamig. */
@@ -544,7 +545,7 @@ export function deliversEverything(sourceId: string | null): boolean {
 
 // Fuentes de Netflix cuyos enlaces de «Hogar» (actualizar hogar / estoy de
 // viaje del hogar) se le entregan al cliente (pedido del dueño, nov-2026).
-const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix"];
+const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "tioj_xrecm"];
 export function deliversHousehold(sourceId: string | null): boolean {
   return !!sourceId && HOUSEHOLD_DELIVER_SOURCES.includes(sourceId);
 }
@@ -1606,6 +1607,291 @@ export function juanpaDisneyResult(mails: JuanpaMail[]): CodeLookupResult {
   return withAdminNewest(results.find(r => isDisneyAccessCode(r) && !isAccountChangeResult(r)) ?? results[0]!, results[0]!);
 }
 
+// ─────────────────────────────────────────────────────────────
+// TÍO J — code.xrecm.es (Netflix). Su sistema autoriza consultar su API con
+// la clave que da a cada cuenta (guardada en access_accounts.code_source_secret,
+// solo en el servidor: nunca sale al navegador, a logs ni a la tienda).
+//   POST /api/client/emails      { email, code, platform }       → lista (7 días)
+//   POST /api/client/email-body  { email, code, platform, uid }  → el correo (HTML)
+// Se comporta como la bandeja de Juanpa (Netflix) para el cliente.
+// La forma exacta de la respuesta no se conoce: el lector es tolerante.
+// ─────────────────────────────────────────────────────────────
+export const TIOJ_ID = "tioj_xrecm";
+const TIOJ_PLATFORM = "NETFLIX";
+const TIOJ_MIN_GAP_MS = 20_000;       // máximo 1 consulta por cuenta cada ~20 s
+const TIOJ_RATE_BLOCK_MS = 5 * 60_000; // «Demasiados intentos»: no insistir
+const TIOJ_BAD_KEY_BLOCK_MS = 10 * 60_000;
+const TIOJ_MAX_BODIES = 4;
+
+/** Dirección base. Solo en pruebas locales se puede cambiar (TIOJ_BASE_URL_TEST); en producción se ignora. */
+function tiojBase(): string {
+  const test = process.env.NODE_ENV !== "production" ? String(process.env.TIOJ_BASE_URL_TEST ?? "").trim() : "";
+  return (test || "https://code.xrecm.es").replace(/\/+$/, "");
+}
+
+const tiojListCache = new Map<string, { at: number; keyId: string; mails: JuanpaMail[] }>();
+const tiojBlocked = new Map<string, { until: number; keyId: string; message: string; status: number }>();
+
+function tiojKeyId(secret: string): string {
+  return createHash("sha256").update("tioj|" + secret).digest("hex").slice(0, 12);
+}
+
+/** La clave guardada para ese correo (cuenta con esta fuente). */
+function tiojSecretFor(email: string): string | null {
+  const row = db.prepare(`
+    SELECT code_source_secret AS s FROM access_accounts
+    WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND code_source = ? AND code_source_secret != ''
+    ORDER BY id DESC LIMIT 1
+  `).get(email, TIOJ_ID) as { s: string } | undefined;
+  return row?.s || null;
+}
+
+function tiojError(kind: ProviderProblemKind, message: string, status = 0): ProviderError {
+  const err: any = new ProviderError(kind, message);
+  if (status) err.response = { status };
+  return err;
+}
+
+function tiojMessageOf(data: unknown): string {
+  if (typeof data === "string") return data.slice(0, 200);
+  if (data && typeof data === "object") {
+    for (const k of ["message", "error", "msg", "detail", "mensaje"]) {
+      const v = (data as any)[k];
+      if (typeof v === "string") return v.slice(0, 200);
+    }
+  }
+  return "";
+}
+
+/** Una llamada a la API de Tío J. Nunca deja la clave en mensajes de error. */
+async function tiojPost(path: string, body: Record<string, unknown>): Promise<unknown> {
+  let res;
+  try {
+    res = await axios.post(tiojBase() + path, body, {
+      headers: { "User-Agent": JP_UA, Accept: "application/json, text/plain, */*", "Content-Type": "application/json" },
+      timeout: 15_000, validateStatus: () => true, maxRedirects: 2,
+      transformResponse: r => { try { return JSON.parse(r); } catch { return r; } },
+    });
+  } catch (e: any) {
+    const code = String(e?.code ?? "");
+    const timeout = code === "ECONNABORTED" || code === "ETIMEDOUT" || /timeout/i.test(String(e?.message));
+    throw tiojError(timeout ? "timeout" : "network", "La página de Tío J no respondió.");
+  }
+  const text = tiojMessageOf(res.data);
+  if (res.status === 429 || /demasiados intentos|too many/i.test(text)) {
+    throw tiojError("provider", "Tío J pide esperar unos minutos.", 429);
+  }
+  if (res.status === 401 || res.status === 403 || /credenciales incorrectas|invalid credentials/i.test(text)) {
+    throw tiojError("session", "Clave incorrecta (revisa la clave de Tío J).");
+  }
+  if (res.status >= 500) throw tiojError("provider", `La página de Tío J no respondió (error ${res.status}).`);
+  if (res.status >= 400) throw tiojError("provider", `Tío J respondió con error ${res.status}.`);
+  return res.data;
+}
+
+// ── Lector tolerante de la respuesta ──
+
+function tiojPick(o: any, names: string[]): unknown {
+  if (!o || typeof o !== "object") return undefined;
+  const low = new Map(Object.keys(o).map(k => [k.toLowerCase(), k] as const));
+  for (const n of names) { const k = low.get(n.toLowerCase()); if (k !== undefined && o[k] != null && o[k] !== "") return o[k]; }
+  return undefined;
+}
+
+function tiojText(v: unknown): string {
+  if (v == null) return "";
+  if (typeof v === "string" || typeof v === "number") return String(v);
+  if (Array.isArray(v)) return v.map(tiojText).filter(Boolean).join(", ");
+  if (typeof v === "object") {
+    const direct = tiojPick(v, ["text", "address", "email", "name", "value"]);
+    return direct !== undefined ? tiojText(direct) : "";
+  }
+  return "";
+}
+
+const TIOJ_MAIL_KEYS = ["uid", "id", "subject", "asunto", "from", "remitente", "date", "fecha"];
+function looksLikeMailArray(a: unknown): a is any[] {
+  return Array.isArray(a) && a.length > 0 && a.every(x => x && typeof x === "object" && !Array.isArray(x))
+    && a.some(x => TIOJ_MAIL_KEYS.some(k => Object.keys(x).some(kk => kk.toLowerCase() === k)));
+}
+
+/** Busca (hasta 4 niveles) un arreglo de objetos que parezcan correos. */
+export function tiojFindMailArray(data: unknown, depth = 0): any[] | null {
+  if (looksLikeMailArray(data)) return data;
+  if (Array.isArray(data) && data.length === 0) return [];
+  if (!data || typeof data !== "object" || depth > 4) return null;
+  const obj = data as Record<string, unknown>;
+  const first = ["emails", "mails", "messages", "mensajes", "correos", "results", "items", "data", "result"];
+  const keys = [...first.filter(k => k in obj), ...Object.keys(obj).filter(k => !first.includes(k))];
+  for (const k of keys) {
+    const v = obj[k];
+    if (Array.isArray(v) && v.length === 0) return [];
+    const found = tiojFindMailArray(v, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+function tiojDate(v: unknown): string | undefined {
+  if (v == null || v === "") return undefined;
+  if (typeof v === "number" || (typeof v === "string" && /^\d{9,13}$/.test(v.trim()))) {
+    let n = Number(v);
+    if (n < 1e11) n *= 1000; // segundos → ms
+    const d = new Date(n);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+  const s = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) { const d = new Date(s); if (!Number.isNaN(d.getTime())) return d.toISOString().replace(/\.\d{3}Z$/, "Z"); }
+  return s; // otro formato: parseProviderDate lo intenta después
+}
+
+type TiojRaw = { uid: string; subject: string; from: string; date?: string; html: string };
+
+export function tiojParseList(data: unknown): TiojRaw[] | null {
+  const arr = tiojFindMailArray(data);
+  if (!arr) return null;
+  const out: TiojRaw[] = [];
+  for (const m of arr) {
+    const uidRaw = tiojPick(m, ["uid", "id", "messageId", "message_id"]);
+    const uid = uidRaw == null ? "" : String(uidRaw).slice(0, 200);
+    const subject = tiojText(tiojPick(m, ["subject", "asunto", "title"])).replace(/\s+/g, " ").trim().slice(0, 300);
+    const from = tiojText(tiojPick(m, ["from", "remitente", "sender"])).slice(0, 300);
+    const date = tiojDate(tiojPick(m, ["date", "fecha", "receivedAt", "received_at", "created_at", "createdAt", "timestamp", "time"]));
+    const html = tiojText(tiojPick(m, ["html", "body", "content", "contenido"]));
+    if (!uid && !subject && !html) continue;
+    out.push({ uid: uid || "x" + out.length + "-" + createHash("sha1").update(subject + (date ?? "")).digest("hex").slice(0, 8), subject, from, ...(date ? { date } : {}), html });
+  }
+  return out;
+}
+
+/** El HTML del correo, venga como texto o dentro de un objeto. */
+export function tiojBodyOf(data: unknown, depth = 0): string {
+  if (typeof data === "string") return data;
+  if (!data || typeof data !== "object" || depth > 3) return "";
+  for (const k of ["html", "body", "content", "contenido", "message", "data", "email", "text"]) {
+    const v = tiojPick(data, [k]);
+    if (typeof v === "string" && v.trim()) return v;
+    if (v && typeof v === "object") { const inner = tiojBodyOf(v, depth + 1); if (inner) return inner; }
+  }
+  return "";
+}
+
+/** Los correos de Netflix de la cuenta, con su contenido (el más nuevo primero). */
+async function tiojFetch(email: string): Promise<JuanpaMail[]> {
+  const secret = tiojSecretFor(email);
+  if (!secret) throw new ProviderError("provider", "Tío J: falta la clave de esta cuenta (Accesos › Editar cuenta › Clave de Tío J).");
+  const ek = email.trim().toLowerCase();
+  const keyId = tiojKeyId(secret);
+  const block = tiojBlocked.get(ek);
+  if (block && block.keyId === keyId && block.until > Date.now()) throw tiojError("provider", block.message, 0);
+  const cached = tiojListCache.get(ek);
+  if (cached && cached.keyId === keyId && Date.now() - cached.at < TIOJ_MIN_GAP_MS) return cached.mails;
+
+  const creds = { email: email.trim(), code: secret, platform: TIOJ_PLATFORM };
+  let raw: TiojRaw[] | null;
+  try {
+    const data = await tiojPost("/api/client/emails", creds);
+    raw = tiojParseList(data);
+  } catch (e: any) {
+    if (e?.response?.status === 429) tiojBlocked.set(ek, { until: Date.now() + TIOJ_RATE_BLOCK_MS, keyId, message: "Tío J pide esperar unos minutos.", status: 429 });
+    else if (e instanceof ProviderError && e.kind === "session") tiojBlocked.set(ek, { until: Date.now() + TIOJ_BAD_KEY_BLOCK_MS, keyId, message: e.message, status: 401 });
+    throw e;
+  }
+  if (!raw) throw new ProviderError("provider", "Tío J: la respuesta cambió de forma (el panel no la reconoce). Avísale a soporte.");
+  tiojBlocked.delete(ek);
+
+  // Solo Netflix (si el correo trae remitente/asunto); más nuevo primero cuando todas las fechas se entienden.
+  let rel = raw.filter(m => !(m.from || m.subject) || /netflix/i.test(m.from + " " + m.subject));
+  const times = rel.map(m => parseProviderDate(m.date)?.getTime());
+  if (rel.length > 1 && times.every(t => typeof t === "number" && !Number.isNaN(t))) {
+    rel = rel.map((m, i) => ({ m, t: times[i]! })).sort((a, b) => b.t - a.t).map(x => x.m);
+  }
+  const mails: JuanpaMail[] = [];
+  let bodiesAsked = 0;
+  for (const m of rel.slice(0, 8)) {
+    const key = "juanpa|" + ek + "|" + m.uid;
+    let body = lcBodyCache.get(key);
+    if (body === undefined && m.html.length > 200) body = m.html;
+    if (body === undefined && bodiesAsked < TIOJ_MAX_BODIES) {
+      bodiesAsked++;
+      body = tiojBodyOf(await tiojPost("/api/client/email-body", { ...creds, uid: m.uid }));
+    }
+    if (body === undefined || !body.trim()) continue;
+    lcBodyCache.set(key, body);
+    if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
+    mails.push({ item: { ref: m.uid, subject: m.subject || "(sin asunto)", ...(m.date ? { receivedAt: m.date } : {}) }, body });
+  }
+  tiojListCache.set(ek, { at: Date.now(), keyId, mails });
+  if (tiojListCache.size > 300) tiojListCache.delete(tiojListCache.keys().next().value!);
+  return mails;
+}
+
+/** Correos de Tío J → lo que se entrega (igual que la bandeja de Juanpa). Exportado para pruebas. */
+export function tiojResult(mails: JuanpaMail[]): CodeLookupResult {
+  if (!mails.length) {
+    return { found: false, kind: null, value: null, items: [], providerMessage: "Tío J: todavía no llegó ningún correo de Netflix (últimos 7 días)." };
+  }
+  return juanpaResult(mails);
+}
+
+async function lookupTioJ(email: string): Promise<CodeLookupResult> {
+  return tiojResult(await tiojFetch(email));
+}
+
+// ── Diagnóstico (solo admin): la FORMA de la respuesta, nunca los valores ──
+
+const SHAPE_MAX_DEPTH = 6;
+function shapeKey(k: string): string { return /@|^\d{3,}$|\s|^.{41,}$/.test(k) ? "<clave variable>" : k; }
+export function describeShape(v: unknown, depth = 0): unknown {
+  if (v === null) return "null";
+  if (typeof v === "string") return { type: "string", length: v.length, ...(/<\w+[^>]*>/.test(v) ? { looksLikeHtml: true, links: (v.match(/<a\b/gi) ?? []).length } : {}) };
+  if (typeof v === "number") return "number";
+  if (typeof v === "boolean") return "boolean";
+  if (depth >= SHAPE_MAX_DEPTH) return "…";
+  if (Array.isArray(v)) {
+    const merged: Record<string, unknown> = {};
+    for (const el of v.slice(0, 20)) {
+      const d = describeShape(el, depth + 1);
+      if (d && typeof d === "object" && (d as any).type === "object") Object.assign(merged, (d as any).fields);
+    }
+    const first = v[0];
+    return { type: "array", length: v.length, element: first !== null && typeof first === "object" && !Array.isArray(first) ? { type: "object", fields: merged } : v.length ? describeShape(first, depth + 1) : "vacío" };
+  }
+  if (typeof v === "object") {
+    const fields: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as object).slice(0, 40)) fields[shapeKey(k)] = describeShape(val, depth + 1);
+    return { type: "object", fields };
+  }
+  return typeof v;
+}
+
+/** Llama a Tío J con la clave guardada de la cuenta y devuelve SOLO la estructura. */
+export async function tiojShape(accountId: number): Promise<Record<string, unknown>> {
+  const row = db.prepare(`SELECT email, code_source AS src FROM access_accounts WHERE id = ?`).get(accountId) as { email: string; src: string | null } | undefined;
+  if (!row) throw new ProviderError("provider", "Cuenta no encontrada.");
+  if (row.src !== TIOJ_ID) throw new ProviderError("provider", "Esta cuenta no usa la fuente Tío J.");
+  const secret = tiojSecretFor(row.email);
+  if (!secret) throw new ProviderError("provider", "Tío J: falta la clave de esta cuenta.");
+  const ek = row.email.trim().toLowerCase();
+  const keyId = tiojKeyId(secret);
+  const block = tiojBlocked.get(ek);
+  if (block && block.keyId === keyId && block.until > Date.now()) throw tiojError("provider", block.message);
+  const last = tiojListCache.get(ek);
+  if (last && Date.now() - last.at < TIOJ_MIN_GAP_MS) throw tiojError("provider", "Espera unos segundos: Tío J solo se consulta cada ~20 s por cuenta.");
+  tiojListCache.set(ek, { at: Date.now(), keyId, mails: last?.mails ?? [] });
+  const creds = { email: row.email.trim(), code: secret, platform: TIOJ_PLATFORM };
+  const listData = await tiojPost("/api/client/emails", creds);
+  const out: Record<string, unknown> = { lista: describeShape(listData) };
+  const arr = tiojFindMailArray(listData);
+  out.parserReconoceCorreos = !!arr;
+  out.parserCantidad = arr ? arr.length : 0;
+  const first = arr && tiojParseList(listData)?.[0];
+  if (first && first.uid && !first.uid.startsWith("x")) {
+    out.cuerpo = describeShape(await tiojPost("/api/client/email-body", { ...creds, uid: first.uid }));
+  }
+  return out;
+}
+
 /** El elegido para el cliente + el más nuevo de todos para el admin (si son distintos). */
 function withAdminNewest(picked: CodeLookupResult, newest: CodeLookupResult): CodeLookupResult {
   return newest === picked ? picked : { ...picked, adminNewest: newest };
@@ -1707,6 +1993,12 @@ export async function fetchListedEmail(sourceId: string, email: string, item: Li
   }
   if (sourceId === "latinocol_outlook") return listedEmailResult(item, await lcOutlookBody(email, item.ref), []);
   if (sourceId === "latinocol_yurama") return listedEmailResult(item, await lcYuramaBody(item.ref, email), []);
+  if (sourceId === TIOJ_ID) {
+    const key = "juanpa|" + email.toLowerCase() + "|" + item.ref;
+    let body = lcBodyCache.get(key);
+    if (body === undefined) body = (await tiojFetch(email)).find(m => m.item.ref === item.ref)?.body;
+    return body === undefined ? null : listedEmailResult(item, body, []);
+  }
   if (INBOX_LINK_SOURCES.includes(sourceId)) {
     const key = "juanpa|" + email.toLowerCase() + "|" + item.ref;
     let body = lcBodyCache.get(key);
@@ -1726,7 +2018,7 @@ export type RecentMail = {
 };
 export function recentInboxMails(sourceId: string, email: string, result: CodeLookupResult, n = 4): RecentMail[] {
   const connected = sourceId === "correo_conectado";
-  if ((!INBOX_LINK_SOURCES.includes(sourceId) && !connected) || !result.items?.length) return [];
+  if ((!INBOX_LINK_SOURCES.includes(sourceId) && sourceId !== TIOJ_ID && !connected) || !result.items?.length) return [];
   return result.items.slice(0, n).map(item => {
     const body = lcBodyCache.get(connected ? "mail|" + item.ref : "juanpa|" + email.toLowerCase() + "|" + item.ref);
     const r = body !== undefined ? listedEmailResult(item, body, []) : null;
@@ -1749,7 +2041,7 @@ export function recentInboxMails(sourceId: string, email: string, result: CodeLo
 export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo"];
 
 /** Fuentes que listan todos los correos recientes (las vigila el panel solo). */
-export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "correo_conectado"];
+export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "correo_conectado"];
 
 type Source = { label: string; lookup: (email: string) => Promise<CodeLookupResult> };
 
@@ -1768,6 +2060,7 @@ const SOURCES: Record<string, Source> = {
   juanpa_disney:        { label: "Juanpa — bandeja (Disney+)", lookup: lookupJuanpaDisney },
   juanpa_prime:         { label: "Juanpa — bandeja (Prime Video)", lookup: lookupJuanpaPrime },
   juanpa_hbo:           { label: "Juanpa — bandeja (HBO Max)", lookup: lookupJuanpaHbo },
+  tioj_xrecm:           { label: "Tío J — code.xrecm.es (Netflix)", lookup: lookupTioJ },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
 };
 
@@ -1860,7 +2153,7 @@ export type SeenCode = { value: string; providerReceivedAt?: string };
 export function skipsRepeatedCodes(sourceId: string | null): boolean {
   return sourceId === "streaming_market_web" || sourceId === "vegamig_web" || sourceId === "joseb_netflix" || sourceId === "joseb_disney"
     || sourceId === "netflix_con_opciones" || sourceId === "netflix_sin_opciones" || sourceId === "disney_sin_opciones" || sourceId === "spotify_sin_opciones"
-    || sourceId === "latinocol_outlook" || sourceId === "latinocol_yurama" || INBOX_LINK_SOURCES.includes(sourceId ?? "")
+    || sourceId === "latinocol_outlook" || sourceId === "latinocol_yurama" || INBOX_LINK_SOURCES.includes(sourceId ?? "") || sourceId === TIOJ_ID
     || sourceId === "correo_conectado";
 }
 

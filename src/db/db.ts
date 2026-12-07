@@ -184,6 +184,8 @@ ensureColumn("access_accounts", "totp_secret", "totp_secret TEXT");
 // Link privado de la bandeja del proveedor (ej. Juanpa: mibalu.fun/buzon/…)
 // de donde se sacan los códigos. Solo el admin lo ve — nunca el cliente.
 ensureColumn("access_accounts", "code_inbox_url", "code_inbox_url TEXT NOT NULL DEFAULT ''");
+// Clave que da el proveedor para consultar su página por cuenta (Tío J — code.xrecm.es). Nunca sale del servidor.
+ensureColumn("access_accounts", "code_source_secret", "code_source_secret TEXT NOT NULL DEFAULT ''");
 
 // El tipo de código se elige al agregar las cuentas (Accesos › + Agregar
 // cuentas). Antes, al arrancar, toda cuenta de Prime Video/Crunchyroll sin

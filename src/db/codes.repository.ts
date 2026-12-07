@@ -39,6 +39,8 @@ export function isAccountCodesUnfiltered(accountId: number): boolean {
  *  (ver services/codes-lookup.service.ts para los ids válidos). */
 export function setAccountCodeSource(accountId: number, sourceId: string | null): void {
   db.prepare(`UPDATE access_accounts SET code_source = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(sourceId, accountId);
+  // La clave del proveedor (Tío J) solo vale para esa fuente: al cambiar de fuente se borra.
+  if (sourceId !== "tioj_xrecm") db.prepare(`UPDATE access_accounts SET code_source_secret = '' WHERE id IN (${SAME_EMAIL_GROUP})`).run(accountId);
 }
 
 /** Fuentes que ve SOLO el admin (mismo listado que ADMIN_ONLY_SOURCES de
@@ -73,6 +75,12 @@ export function setAccountCodeInboxUrl(accountId: number, url: string | null): v
   db.prepare(`UPDATE access_accounts SET code_inbox_url = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(url ?? "", accountId);
 }
 
+/** Clave que da el proveedor (Tío J) para esta cuenta; null/'' = la quita.
+ *  Se guarda solo en el servidor: nunca se devuelve al navegador. */
+export function setAccountCodeSourceSecret(accountId: number, secret: string | null): void {
+  db.prepare(`UPDATE access_accounts SET code_source_secret = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(secret ?? "", accountId);
+}
+
 /** Ids de todas las cuentas del mismo correo y plataforma (incluida esta). */
 export function sameEmailGroupIds(accountId: number): number[] {
   return (db.prepare(`SELECT id FROM (${SAME_EMAIL_GROUP}) ORDER BY id`).all(accountId) as { id: number }[]).map(r => r.id);
@@ -88,15 +96,15 @@ export function countCodeSiblings(accountId: number): number {
  *  tiene uno (alta nueva). force = aunque ya tenga uno (cambió de correo). */
 export function inheritCodeConfigFromSiblings(accountId: number, force = false): boolean {
   const donor = db.prepare(`
-    SELECT codes_enabled, code_source, totp_secret, code_inbox_url FROM access_accounts
+    SELECT codes_enabled, code_source, totp_secret, code_inbox_url, code_source_secret FROM access_accounts
     WHERE id IN (${SAME_EMAIL_GROUP}) AND id <> ? AND codes_enabled = 1 AND code_source IS NOT NULL
     ORDER BY id DESC LIMIT 1
-  `).get(accountId, accountId) as { codes_enabled: number; code_source: string; totp_secret: string | null; code_inbox_url: string | null } | undefined;
+  `).get(accountId, accountId) as { codes_enabled: number; code_source: string; totp_secret: string | null; code_inbox_url: string | null; code_source_secret: string | null } | undefined;
   if (!donor) return false;
   const r = db.prepare(`
-    UPDATE access_accounts SET codes_enabled = 1, code_source = ?, totp_secret = ?, code_inbox_url = ?
+    UPDATE access_accounts SET codes_enabled = 1, code_source = ?, totp_secret = ?, code_inbox_url = ?, code_source_secret = ?
     WHERE id = ? AND (? = 1 OR codes_enabled = 0 OR code_source IS NULL)
-  `).run(donor.code_source, donor.totp_secret, donor.code_inbox_url ?? "", accountId, force ? 1 : 0);
+  `).run(donor.code_source, donor.totp_secret, donor.code_inbox_url ?? "", donor.code_source_secret ?? "", accountId, force ? 1 : 0);
   return r.changes > 0;
 }
 
