@@ -85,11 +85,16 @@ export function emailHash(email: string): string {
 /** Correos que Resend rechazó por dirección inválida (últimos `days` días), por huella: cuántos, de qué tipo y cuándo. */
 export function rejectedAddressLog(days: number): Map<string, { lastAt: string; total: number; kinds: Map<string, number> }> {
   const out = new Map<string, { lastAt: string; total: number; kinds: Map<string, number> }>();
+  // Rechazados al enviar (dirección inválida) + los que Resend bloqueó o rebotaron después (aviso del webhook).
   const rows = db.prepare(`
-    SELECT to_hash, kind, COUNT(*) AS n, MAX(created_at) AS last FROM email_log
-    WHERE ok = 0 AND to_hash != '' AND reason LIKE 'rejected:validation%' AND created_at >= datetime('now', ?)
-    GROUP BY to_hash, kind
-  `).all(`-${Math.floor(days)} days`) as { to_hash: string; kind: string; n: number; last: string }[];
+    SELECT to_hash, kind, COUNT(*) AS n, MAX(created_at) AS last FROM (
+      SELECT to_hash, kind, created_at FROM email_log
+      WHERE ok = 0 AND to_hash != '' AND reason LIKE 'rejected:validation%' AND created_at >= datetime('now', ?)
+      UNION ALL
+      SELECT l.to_hash, l.kind, e.created_at FROM email_log l JOIN email_events e ON e.resend_id = l.resend_id
+      WHERE l.to_hash != '' AND e.type IN ('email.suppressed', 'email.bounced', 'email.failed') AND e.created_at >= datetime('now', ?)
+    ) GROUP BY to_hash, kind
+  `).all(`-${Math.floor(days)} days`, `-${Math.floor(days)} days`) as { to_hash: string; kind: string; n: number; last: string }[];
   for (const r of rows) {
     const cur = out.get(r.to_hash) ?? { lastAt: "", total: 0, kinds: new Map<string, number>() };
     cur.total += r.n;

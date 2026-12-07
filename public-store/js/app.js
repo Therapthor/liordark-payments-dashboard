@@ -228,13 +228,14 @@
     const MSG = {
       delivered: ["ok", "✓ Llegó a tu correo. Si no lo ves, revisa Spam o Promociones y busca «Liordark»."],
       bounced: ["bad", "Ese correo no existe o rebotó. Revisa que esté bien escrito."],
+      blocked: ["bad", "No podemos enviarte a este correo: rebotó antes o está bloqueado. Usa otro correo o escríbenos por WhatsApp."],
       delayed: ["warn", "Tu correo se está demorando. Espera un momento o reenvíalo."],
     }[state];
     box.hidden = !MSG;
     if (!MSG) return;
     box.className = "code-delivery " + MSG[0];
     txt.textContent = MSG[1];
-    change.hidden = state !== "bounced";
+    change.hidden = state !== "bounced" && state !== "blocked";
   }
   function startCodeWatch(flow) {
     stopCodeWatch();
@@ -252,7 +253,7 @@
         const r = await api("/auth/enter-status?ticket=" + encodeURIComponent(mine));
         if (!codeFlow || codeFlow.ticket !== mine) return;
         paintDelivery(r.state);
-        if (r.state === "bounced") { showCodeHelp(); return; }
+        if (r.state === "bounced" || r.state === "blocked") { showCodeHelp(); return; }
         if (r.state === "delivered") return;
       } catch { /* se vuelve a intentar */ }
       if (++codeWatch.n < 110) codeWatch.poll = setTimeout(poll, 5000);

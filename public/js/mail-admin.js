@@ -93,7 +93,8 @@
           <tr><td>Entregados</td><td>${t.delivered || 0}</td></tr>
           <tr><td>Rebotados</td><td${t.bounced ? ' class="bad"' : ""}>${t.bounced || 0}</td></tr>
           <tr><td>Demorados</td><td>${t.delayed || 0}</td></tr>
-          <tr><td>Marcados como spam</td><td${t.complained ? ' class="bad"' : ""}>${t.complained || 0}</td></tr></tbody></table>`
+          <tr><td>Marcados como spam</td><td${t.complained ? ' class="bad"' : ""}>${t.complained || 0}</td></tr>
+          <tr><td>Bloqueados por Resend</td><td${t.suppressed ? ' class="bad"' : ""}>${t.suppressed || 0}</td></tr></tbody></table>`
       : "";
   }
   async function loadWebhook() {

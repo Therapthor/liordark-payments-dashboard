@@ -65,7 +65,8 @@ export function verifySvix(secret: string, headers: { id?: unknown; timestamp?: 
   return ok;
 }
 
-const EVENT_TYPES = new Set(["email.delivered", "email.bounced", "email.delivery_delayed", "email.complained"]);
+// «suppressed»: Resend no lo envía porque esa dirección rebotó antes o marcó spam.
+const EVENT_TYPES = new Set(["email.delivered", "email.bounced", "email.delivery_delayed", "email.complained", "email.suppressed", "email.failed"]);
 
 /** Guarda el evento (solo id + tipo). Devuelve false si no interesa. */
 export function recordResendEvent(payload: unknown): boolean {
@@ -77,7 +78,7 @@ export function recordResendEvent(payload: unknown): boolean {
   return true;
 }
 
-export type DeliveryState = "sending" | "sent" | "delivered" | "bounced" | "delayed";
+export type DeliveryState = "sending" | "sent" | "delivered" | "bounced" | "delayed" | "blocked";
 
 /**
  * Estado del ÚLTIMO correo de ese ticket de la tienda. Sin datos personales.
@@ -86,20 +87,31 @@ export type DeliveryState = "sending" | "sent" | "delivered" | "bounced" | "dela
 export function deliveryStateForTicket(ticket: string): DeliveryState {
   const ref = ticketRef(ticket);
   if (!ref) return "sending";
-  const row = db.prepare(`SELECT ok, resend_id FROM email_log WHERE ref = ? ORDER BY id DESC LIMIT 1`).get(ref) as { ok: number; resend_id: string } | undefined;
+  const row = db.prepare(`SELECT ok, resend_id, to_hash FROM email_log WHERE ref = ? ORDER BY id DESC LIMIT 1`).get(ref) as { ok: number; resend_id: string; to_hash: string } | undefined;
   if (!row) return "sending";
   if (!row.ok) return "sending";
   if (!isWebhookConfigured() || !row.resend_id) return "sent";
   const types = new Set((db.prepare(`SELECT type FROM email_events WHERE resend_id = ?`).all(row.resend_id) as { type: string }[]).map(r => r.type));
+  if (types.has("email.suppressed") || types.has("email.failed")) return "blocked";
   if (types.has("email.bounced")) return "bounced";
   if (types.has("email.delivered") || types.has("email.complained")) return "delivered";
+  // Sin aviso todavía, pero esa dirección ya fue bloqueada por Resend hace poco: se avisa al toque.
+  if (row.to_hash && addressRecentlySuppressed(row.to_hash)) return "blocked";
   if (types.has("email.delivery_delayed")) return "delayed";
   return "sent";
 }
 
+/** ¿Resend bloqueó (suppressed) esa dirección en los últimos 30 días? Por huella, sin direcciones. */
+export function addressRecentlySuppressed(toHash: string): boolean {
+  return !!db.prepare(`
+    SELECT 1 FROM email_log l JOIN email_events e ON e.resend_id = l.resend_id
+    WHERE l.to_hash = ? AND e.type IN ('email.suppressed', 'email.bounced') AND e.created_at >= datetime('now', '-30 days') LIMIT 1
+  `).get(toHash);
+}
+
 /** Totales de 7 días por estado (por correo, no por evento repetido). */
-export function deliveryTotals7d(): { delivered: number; bounced: number; delayed: number; complained: number } {
+export function deliveryTotals7d(): { delivered: number; bounced: number; delayed: number; complained: number; suppressed: number } {
   const rows = db.prepare(`SELECT type, COUNT(*) AS n FROM email_events WHERE created_at >= datetime('now', '-7 days') GROUP BY type`).all() as { type: string; n: number }[];
   const n = (t: string) => rows.find(r => r.type === t)?.n ?? 0;
-  return { delivered: n("email.delivered"), bounced: n("email.bounced"), delayed: n("email.delivery_delayed"), complained: n("email.complained") };
+  return { delivered: n("email.delivered"), bounced: n("email.bounced"), delayed: n("email.delivery_delayed"), complained: n("email.complained"), suppressed: n("email.suppressed") + n("email.failed") };
 }
