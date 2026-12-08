@@ -632,8 +632,9 @@ export function loginApprovalOf(result: CodeLookupResult): LoginApproval | null 
 // Crunchyroll: correo con el enlace para confirmar el dispositivo / inicio de
 // sesión (llega por Vegamig). Solo se reconoce si el enlace es el de
 // confirmar: nunca el de rechazar, restablecer clave ni los de ayuda.
-const CR_CONFIRM_RE = /(confirm|verif|activ|autoriz|authoriz|aprob|approve|dispositivo|device|inicio de sesi|sign-?in|log-?in|s[ií],? (fui|soy) yo|yes,? (it|this)|it was me)/i;
-const CR_NOT_RE = /(deny|deneg|rechaz|reject|no fui yo|not me|wasn.t me|unsubscribe|desuscrib|password|contrase|reset|recuper|forgot|help|ayuda|support|privacy|terms)/i;
+// Crunchyroll en español: «ESTO FUI YO»; en inglés: «THIS WAS ME» (el «NO» lo filtra CR_NOT_RE).
+const CR_CONFIRM_RE = /(confirm|verif|activ|autoriz|authoriz|aprob|approve|dispositivo|device|inicio de sesi|sign-?in|log-?in|s[ií],? (fui|soy) yo|(esto|eso) fui yo|^\s*fui yo|yes,? (it|this)|(it|this) was me)/i;
+const CR_NOT_RE = /(deny|deneg|rechaz|reject|no fui yo|not me|was not me|wasn.t me|unsubscribe|desuscrib|password|contrase|reset|recuper|forgot|help|ayuda|support|privacy|terms)/i;
 
 export function crunchyrollConfirmLinkOf(result: CodeLookupResult): { url: string } | null {
   if (!result.found || result.kind !== "link" || !result.value || !/^https:\/\//i.test(result.value)) return null;

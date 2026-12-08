@@ -19,9 +19,9 @@ import path from "path";
 export type BrowserOutcome = { ran: false; why: string } | { ran: true; detail: string };
 
 /** Texto de la página final que confirma la aprobación. */
-export const SUCCESS_RE = /(todo listo|ya puedes disfrutar|you'?re all set|all set|enjoy netflix|inicio de sesi[oó]n aprobado|sign-?in approved|approved|aprobad[oa]|confirmad[oa]|verificad[oa]|confirmed|verified|dispositivo (autorizado|vinculado)|device (authorized|linked|activated)|listo para ver)/i;
-const APPROVE_RE = /^(s[ií],?\s*)?(aprobar|approve|aprovar|confirmar|confirm|continuar|continue|autorizar|authorize|allow|permitir|aceptar|accept|s[ií],? (fui|soy) yo|yes,? (it was|this was) me|fui yo|verificar|verify|activar|activate)\b/i;
-const DENY_RE = /(rechaz|deny|reject|recus|no fui|not me|wasn.?t me|cancel|no,? gracias|no soy|cerrar sesi)/i;
+export const SUCCESS_RE = /(todo listo|ya puedes disfrutar|you'?re all set|all set|enjoy netflix|inicio de sesi[oó]n aprobado|sign-?in approved|approved|aprobad[oa]|confirmad[oa]|verificad[oa]|confirmed|verified|dispositivo (autorizado|vinculado)|device (authorized|linked|activated)|listo para ver|gracias por (confirmar|verificar|avisarnos|tu confirmaci[oó]n)|thanks?( you)? for (confirming|verifying|letting us know|your confirmation)|hemos confirmado|we('ve| have) confirmed|con [ée]xito|exitosamente|successfully)/i;
+const APPROVE_RE = /^(s[ií],?\s*)?(aprobar|approve|aprovar|confirmar|confirm|continuar|continue|autorizar|authorize|allow|permitir|aceptar|accept|s[ií],? (fui|soy) yo|yes,? (it was|this was) me|(esto |eso )?fui yo|(it|this) was me|verificar|verify|activar|activate)\b/i;
+const DENY_RE = /(rechaz|deny|reject|recus|no fui|not me|was not me|wasn.?t me|cancel|no,? gracias|no soy|cerrar sesi)/i;
 const ERROR_RE = /(expir|venci[oó]|ya no es v[aá]lid|no longer valid|algo sali[oó] mal|something went wrong|enlace (inv[aá]lido|caducado)|link (is )?(invalid|expired))/i;
 const LOGIN_RE = /(inicia sesi[oó]n|sign in to|log ?in to|contrase[ñn]a|password)/i;
 
@@ -38,6 +38,35 @@ async function loadPuppeteer(): Promise<any | null> {
 async function bodyText(page: any): Promise<string> {
   // El código corre dentro de la página (por eso «globalThis» y no tipos del DOM).
   try { return String(await page.evaluate(() => (((globalThis as any).document?.body?.innerText) || "").replace(/\s+/g, " ").slice(0, 4000))); } catch { return ""; }
+}
+
+/** Espera (hasta «ms») a que la página diga «listo» o «error», o —si se
+ *  pide— a que aparezca un botón de aprobar. Devuelve el texto visible. */
+async function settle(page: any, ms = 8_000, stopOnButton = true): Promise<string> {
+  const until = Date.now() + ms;
+  let text = "";
+  for (;;) {
+    await new Promise(r => setTimeout(r, 1_000));
+    text = await bodyText(page);
+    if (SUCCESS_RE.test(text) || ERROR_RE.test(text)) return text;
+    if (stopOnButton && text && await hasApproveButton(page)) return text;
+    if (Date.now() >= until) return text;
+  }
+}
+
+async function hasApproveButton(page: any): Promise<boolean> {
+  try {
+    const labels: string[] = await page.$$eval("button, a, input[type=submit], [role=button]",
+      (els: any[]) => els.map(el => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim()));
+    return labels.some(l => l && l.length <= 40 && !DENY_RE.test(l) && APPROVE_RE.test(l));
+  } catch { return false; }
+}
+
+/** Pista corta de qué dijo la página (para ajustar el reconocimiento), sin
+ *  correos ni números. Nunca el enlace. */
+function hint(text: string): string {
+  const t = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g, "…@…").replace(/\d{3,}/g, "#").slice(0, 70).trim();
+  return t ? ` «${t}»` : "";
 }
 
 /** Toca el botón de aprobar visible (nunca el de rechazar). Devuelve si tocó algo. */
@@ -95,21 +124,21 @@ async function attempt(url: string, allowDoc: (u: string) => boolean): Promise<B
     });
     await page.goto(url, { waitUntil: "networkidle2", timeout: 35_000 }).catch(() => null);
     if (blocked) return { ran: true, detail: "dominio_no_permitido" };
-    await new Promise(r => setTimeout(r, 1500));
-    let text = await bodyText(page);
+    // Páginas armadas con JavaScript (Crunchyroll): esperar hasta 8 s a que
+    // digan «listo», «error» o muestren el botón.
+    let text = await settle(page);
     if (SUCCESS_RE.test(text)) return { ran: true, detail: "ok" };
     if (ERROR_RE.test(text)) return { ran: true, detail: "pagina_dice_error" };
     const clicked = await clickApprove(page);
     if (clicked) {
-      await new Promise(r => setTimeout(r, 2500));
-      text = await bodyText(page);
+      text = await settle(page, 6_000, false);
       if (blocked) return { ran: true, detail: "dominio_no_permitido" };
       if (SUCCESS_RE.test(text)) return { ran: true, detail: "ok" };
       if (ERROR_RE.test(text)) return { ran: true, detail: "pagina_dice_error" };
-      return { ran: true, detail: "toco_sin_confirmacion" };
+      return { ran: true, detail: "toco_sin_confirmacion" + hint(text) };
     }
     if (LOGIN_RE.test(text) && (await page.$("input[type=password]"))) return { ran: true, detail: "pide_sesion" };
-    return { ran: true, detail: text ? "sin_boton_ni_confirmacion" : "pagina_vacia" };
+    return { ran: true, detail: text ? "sin_boton_ni_confirmacion" + hint(text) : "pagina_vacia" };
   } catch {
     return { ran: true, detail: "error_navegador" };
   } finally {
