@@ -30,11 +30,17 @@ import { createPendingAssignment } from "../db/pending-assignments.repository";
 // sigue pasa a una cuenta nueva con los días que le quedan.
 // ─────────────────────────────────────────────────────────────
 
-const GRACE_DAYS = 2;
+// Regla del dueño (dic-2026): si en una cuenta de perfiles quedan 3 o más
+// lugares sin renovar, no se paga: quien sigue pasa a otra cuenta (o a una
+// nueva). Así se mantiene el margen de ganancia.
+const MIN_EMPTY_TO_DROP = 3;
+// Una cuenta que vence HOY y a esta hora (Lima) no está marcada como
+// renovada ya no se renueva: el cerebro de las 10 pm mueve a sus clientes
+// antes de que se corte a la medianoche (una vencida no se puede renovar).
+const LAST_CALL_HOUR_LIMA = 21;
 // Piso de venta por plataforma (28 o 25 días, db/sell-floor.ts): el mismo en la venta, los conteos y el plan de stock.
 const RESERVE_MIN = 2;           // perfiles libres mínimos por plataforma para ventas nuevas
 const PROVIDER_PERIOD_DAYS = 30;
-const RECENT_MOVE_DAYS = 25;     // no mover dos veces en el mes a la misma persona si se puede evitar
 
 type Policy = "normal" | "renewOnly" | "rotate";
 
@@ -104,6 +110,15 @@ function loadUnits(platform: string): Unit[] {
   });
 }
 
+/** Lugares que quedan vacíos cuando la cuenta vence (libres + los que no renovaron). */
+function emptyAfter(u: Unit): number {
+  return u.profiles.length - stayersOf(u).length;
+}
+
+function limaHour(): number {
+  return new Date(Date.now() - 5 * 3600e3).getUTCHours();
+}
+
 function stayersOf(u: Unit): Prof[] {
   if (!u.providerDate) return [];
   return u.profiles.filter(p => occupied(p) && !!p.date && p.date > u.providerDate!);
@@ -125,10 +140,6 @@ function reserveFor(platform: string): number {
 function providerCost(platform: string): string {
   const row = db.prepare(`SELECT provider_cost AS c FROM catalog_products WHERE UPPER(TRIM(platform)) = ? ORDER BY id LIMIT 1`).get(platform) as { c: string } | undefined;
   return row?.c ?? "";
-}
-
-function recentlyMoved(p: Prof, today: string): boolean {
-  return !!p.movedAt && p.movedAt.slice(0, 10) >= addDays(today, -RECENT_MOVE_DAYS);
 }
 
 // ── Mover a un cliente (conserva su fecha, plan y avisos ya enviados) ──
@@ -163,17 +174,20 @@ function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit, newDate:
   notifyMoved(to, toUnit, gift);
 }
 
-function overviewReason(accountId: number, stayers: number, capacity: number, providerDate: string | null): string {
-  const annual = planMixOf(accountId, providerDate).filter(p => p.months >= 12).reduce((s, p) => s + p.count, 0);
-  const why = capacity <= 1 ? "cuenta individual: el cliente sigue" : annual ? `tiene ${annual} cliente(s) anual(es)` : stayers * 2 > capacity ? "más de la mitad sigue" : "no hay dónde moverlos";
+function reasonText(stayers: number, capacity: number, providerDate: string | null): string {
+  const empty = capacity - stayers;
+  const why = capacity <= 1 ? "cuenta individual: el cliente sigue"
+    : `${empty === 0 ? "ningún lugar" : empty === 1 ? "solo 1 lugar" : `solo ${empty} lugares`} sin renovar (se paga si son menos de ${MIN_EMPTY_TO_DROP})`;
   return `${stayers} cliente(s) siguen después del ${ddmmyyyy(providerDate)} · ${why}`;
+}
+
+function overviewReason(stayers: number, capacity: number, providerDate: string | null): string {
+  return reasonText(stayers, capacity, providerDate);
 }
 
 /** Por qué conviene pagar esta cuenta (lo ve el admin en «Pagos al proveedor»). */
 function renewReason(st: Prof[], capacity: number, providerDate: string | null): string {
-  const annual = st.filter(p => (p.planMonths ?? 1) >= 12).length;
-  const why = capacity <= 1 ? "cuenta individual: el cliente sigue" : annual ? `tiene ${annual} cliente(s) anual(es)` : st.length * 2 > capacity ? "más de la mitad sigue" : "no hay dónde moverlos";
-  return `${st.length} cliente(s) siguen después del ${ddmmyyyy(providerDate)} · ${why}`;
+  return reasonText(st.length, capacity, providerDate);
 }
 
 function ddmmyyyy(d: string | null): string {
@@ -231,7 +245,7 @@ function setDecision(u: Unit, action: "renew" | "drop" | ""): void {
 export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
   const today = limaToday();
   const tomorrow = addDays(today, 1);
-  const graceLimit = addDays(today, -GRACE_DAYS);
+  const lastCall = limaHour() >= LAST_CALL_HOUR_LIMA;
   const plan: BrainPlan = {
     ranAt: new Date().toISOString(), today, origin,
     renew: [], drop: [], moves: [], expired: [], stock: [], pending: [], forcedRenew: 0,
@@ -256,8 +270,9 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
 
     const reserve = reserveFor(platform);
     const due = (u: Unit) => !!u.providerDate && u.providerDate <= tomorrow;
-    const lastDay = (u: Unit) => !!u.providerDate && u.providerDate <= today;
-    const beyondGrace = (u: Unit) => !!u.providerDate && u.providerDate < graceLimit;
+    // Ya no se puede (o no se alcanzó a) renovar: venció, o vence hoy y ya son las 9 pm.
+    const closing = (u: Unit) => !!u.providerDate && (u.providerDate < today || (u.providerDate === today && lastCall));
+    const expired = (u: Unit) => !!u.providerDate && u.providerDate < today;
     const cost = providerCost(platform);
     const renewList = new Set<Unit>();
     const dropList = new Set<Unit>();
@@ -265,42 +280,25 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
 
     // 2a) Cuentas completas (un solo cliente dueño de toda la cuenta): se renuevan si sigue.
     for (const u of units.filter(x => x.policy === "renewOnly" && due(x))) {
-      if (stayersOf(u).length > 0 && !beyondGrace(u)) renewList.add(u); else dropList.add(u);
+      if (stayersOf(u).length > 0 && !expired(u)) renewList.add(u); else dropList.add(u);
     }
 
-    // 2b) Perfiles: qué cuentas conviene renovar (pedido del dueño, nov-2026):
-    //   · Nunca una cuenta sin clientes que sigan: el stock para ventas
-    //     nuevas se compra nuevo (ver «Stock por comprar»), no se renueva.
-    //   · Siempre la que tiene clientes ANUALES que siguen, o la que tiene
-    //     más de la mitad de sus perfiles con clientes que siguen.
-    //   · Las demás (pocos clientes de meses): sus clientes pasan a lugares
-    //     libres de otras cuentas; solo si no alcanza el espacio, se renueva
-    //     el mínimo (las de más clientes primero).
+    // 2b) Perfiles (regla del dueño, dic-2026):
+    //   · Nunca se paga una cuenta sin clientes que sigan.
+    //   · Si quedan 3 o más lugares sin renovar, no se paga: sus clientes
+    //     pasan a lugares libres de otras cuentas (o a una cuenta nueva:
+    //     se pide en «Stock por comprar»). Aplica también a los anuales.
+    //   · Si quedan menos de 3, se paga (el margen se mantiene).
+    //   · Una cuenta que vence hoy y a las 9 pm no está marcada como
+    //     renovada, o que ya venció, no se renueva: sus clientes se mueven.
     if (units.some(x => x.policy === "normal")) {
       const normal = units.filter(x => x.policy === "normal");
       const dueUnits = normal.filter(due);
-      const candidates = dueUnits.filter(u => !beyondGrace(u) && stayersOf(u).length > 0);
-      const worthIt = (u: Unit) => {
+      for (const u of dueUnits) {
         const st = stayersOf(u);
-        return st.some(p => (p.planMonths ?? 1) >= 12) || st.length * 2 > u.profiles.length;
-      };
-      // Lugares libres hoy en cuentas que no vencen todavía.
-      // (Las cuentas con la venta en pausa no reciben a nadie.)
-      let avail = normal.filter(u => !due(u) && !u.paused).reduce((s, u) => s + u.profiles.filter(isFree).length, 0);
-      const keep = (u: Unit) => { renewList.add(u); if (!u.paused) avail += u.profiles.length - stayersOf(u).length; };
-      for (const u of candidates) if (worthIt(u) || u.action === "renew") keep(u);
-      const score = (u: Unit) => {
-        const st = stayersOf(u);
-        return st.length * 10 + st.filter(p => (p.planMonths ?? 1) >= 6).length * 3 + st.filter(p => recentlyMoved(p, today)).length * 5;
-      };
-      const rest = candidates.filter(u => !renewList.has(u))
-        .sort((a, b) => score(b) - score(a) || (b.profiles.length - a.profiles.length) || a.id - b.id);
-      const notRenewedNeed = () => dueUnits.filter(u => !renewList.has(u)).reduce((s, u) => s + stayersOf(u).length, 0);
-      for (const u of rest) {
-        if (notRenewedNeed() <= avail) break;
-        keep(u);
+        if (st.length > 0 && !closing(u) && emptyAfter(u) < MIN_EMPTY_TO_DROP) renewList.add(u);
+        else dropList.add(u);
       }
-      for (const u of dueUnits) if (!renewList.has(u)) dropList.add(u);
       for (const u of [...dropList].filter(x => x.policy === "normal")) for (const p of stayersOf(u)) movers.push({ p, u });
     }
 
@@ -317,7 +315,8 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       const aligned = u.policy === "normal"; // perfiles: la cuenta destino dura hasta la fecha del cliente y se alinea al ciclo
       const pool = keptUnits()
         .filter(t => t.id !== u.id && !t.paused && (u.policy === "rotate" ? t.policy === "rotate" : t.policy === "normal"))
-        .filter(t => !t.providerDate || t.providerDate > tomorrow || renewList.has(t));
+        // (Nunca a una que vence hoy: si no se marca como renovada, esta noche se mueve otra vez.)
+        .filter(t => !t.providerDate || t.providerDate > tomorrow || (renewList.has(t) && t.providerDate > today));
       // Mejor una cuenta que dure hasta la fecha del cliente (o que se vaya a
       // renovar). Si no hay ninguna con lugar (plan largo, p. ej. anual), una
       // que sigue: se renovará en su ciclo mientras tenga clientes que siguen.
@@ -345,13 +344,11 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         });
         continue;
       }
-      // Sin lugar libre hoy.
-      if (u.policy === "normal" && lastDay(u) && !beyondGrace(u)) {
-        // Último día y no hay dónde ponerlo: se renueva esta cuenta para no cortarle.
-        dropList.delete(u); renewList.add(u); plan.forcedRenew++;
-      } else if (u.policy !== "normal" ? (u.providerDate ?? "") < today : beyondGrace(u)) {
-        // La cuenta ya venció: queda en «Pendientes de cuenta nueva» (se acomoda
-        // sola apenas haya stock) y el perfil viejo se libera.
+      // Sin lugar libre hoy. Si la cuenta ya se corta (venció, o vence hoy
+      // de noche sin renovar), el cliente queda en «Pendientes de cuenta
+      // nueva»: se acomoda solo apenas subas una cuenta. Si no, espera a la
+      // próxima corrida (el stock urgente avisa que falta cuenta).
+      if (u.policy === "normal" ? closing(u) : (u.providerDate ?? "") < today) {
         createPendingAssignment({
           platform, clientPhone: p.clientPhone, wholesalerId: p.wholesalerId,
           profileName: "", expiresAt: p.date ?? addDays(today, PROVIDER_PERIOD_DAYS), fromEmail: u.email,
@@ -435,7 +432,7 @@ export type BrainOverview = {
   totalCostUSDT: number;
   // Próximos 7 días (aún sin decidir): cuentas con clientes que siguen.
   upcoming: { accountId: number; platform: string; email: string; providerDate: string; stayers: number; capacity: number;
-    cost: string; daysLeft: number; decideOn: string; plans: PlanMix }[];
+    cost: string; daysLeft: number; decideOn: string; plans: PlanMix; willMove: boolean }[];
   // Piso de venta por plataforma (28/25 días) y por qué.
   floors: FloorInfo[];
   // Plataformas agotadas porque solo quedan perfiles libres en cuentas viejas.
@@ -475,10 +472,11 @@ export function brainOverview(): BrainOverview {
     ORDER BY a.expires_at ASC, a.platform ASC
   `).all() as any[];
   // Solo cuentas con clientes que siguen: nunca se paga una cuenta vacía.
-  const renew = rows.filter(r => r.stayers > 0).map(r => ({
+  // Ni las ya vencidas: con el proveedor ya no se pueden renovar (el cerebro mueve a sus clientes).
+  const renew = rows.filter(r => r.stayers > 0 && !!r.expires_at && r.expires_at >= today).map(r => ({
     accountId: r.id, platform: r.platform, email: r.email, providerDate: r.expires_at, stayers: r.stayers,
     capacity: r.capacity, cost: r.cost, overdue: !!r.expires_at && r.expires_at < today,
-    reason: overviewReason(r.id, r.stayers, r.capacity, r.expires_at),
+    reason: overviewReason(r.stayers, r.capacity, r.expires_at),
     daysLeft: r.expires_at ? Math.round((Date.parse(r.expires_at) - Date.parse(today)) / 86400e3) : null,
     plans: planMixOf(r.id, r.expires_at),
   }));
@@ -495,7 +493,7 @@ export function brainOverview(): BrainOverview {
     SELECT id AS accountId, platform, email FROM access_accounts WHERE password_change_pending = 1 ORDER BY platform, email
   `).all() as any[]).filter(r => isBrainPlatform(r.platform));
   const totalCostUSDT = renew.reduce((s, r) => s + (Number(r.cost) || 0), 0);
-  // Sin decidir todavía: desde las vencidas dentro de la gracia hasta 7 días
+  // Sin decidir todavía: desde hoy hasta 7 días
   // adelante. El cerebro decide la víspera (10 pm) si se paga o se mueve.
   const upcoming = (db.prepare(`
     SELECT a.id AS accountId, a.platform, a.email, a.expires_at AS providerDate, COALESCE(c.provider_cost, '') AS cost,
@@ -508,11 +506,12 @@ export function brainOverview(): BrainOverview {
       AND (a.brain_action = '' OR a.brain_action_for IS NULL OR a.brain_action_for != a.expires_at)
     GROUP BY a.id
     ORDER BY a.expires_at ASC, a.platform ASC
-  `).all(addDays(today, -GRACE_DAYS), addDays(today, 7)) as any[])
+  `).all(today, addDays(today, 7)) as any[])
     .filter(r => isBrainPlatform(r.platform) && !isRotatePlatform(r.platform) && r.stayers > 0)
     .map(r => {
       const daysLeft = Math.round((Date.parse(r.providerDate) - Date.parse(today)) / 86400e3);
-      return { ...r, daysLeft, decideOn: daysLeft <= 1 ? today : addDays(r.providerDate, -1), plans: planMixOf(r.accountId, r.providerDate) };
+      return { ...r, daysLeft, decideOn: daysLeft <= 1 ? today : addDays(r.providerDate, -1), plans: planMixOf(r.accountId, r.providerDate),
+        willMove: r.capacity > 1 && r.capacity - r.stayers >= MIN_EMPTY_TO_DROP };
     });
   const platforms = listPlatforms();
   const oldStock = platforms.filter(p => usesSellFloor(p.platform) && p.sellableCount === 0 && p.oldFreeCount > 0).map(p => {

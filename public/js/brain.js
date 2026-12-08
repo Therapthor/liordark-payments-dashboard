@@ -50,7 +50,10 @@
   function payRow(r, decided, today) {
     const status = decided
       ? `<span class="brain-tag is-pay">Pagar</span>${esc(r.reason || `${r.stayers} cliente(s) siguen después del ${ddmm(r.providerDate)}`)}`
-      : `<span class="brain-tag">Se decide ${r.decideOn <= today ? "hoy 10 pm" : "el " + ddmm(r.decideOn) + " (10 pm)"}</span>pagarla o mover a sus ${r.stayers} cliente(s)`;
+      : `<span class="brain-tag">Se decide ${r.decideOn <= today ? "hoy 10 pm" : "el " + ddmm(r.decideOn) + " (10 pm)"}</span>` +
+        (r.willMove
+          ? `por ahora se moverá a sus ${r.stayers} cliente(s): quedan ${r.capacity - r.stayers} lugares sin renovar`
+          : `por ahora se pagará: quedan ${r.capacity - r.stayers} lugar(es) sin renovar`);
     return `
       <li class="brain-pay${decided ? " is-decided" : ""}">
         ${whenBox(r.daysLeft, r.providerDate)}
@@ -95,7 +98,7 @@
       <div class="brain-card">
         <div class="brain-card-head"><h3 class="brain-card-title">💳 Pagos al proveedor</h3><div class="brain-totals">${totals}</div></div>
         ${payRows
-          ? `<p class="brain-note">Paga solo las que dicen <b>Pagar</b> y marca «✅ Ya la renové». Las demás se deciden la víspera: si hay espacio en otra cuenta, el cerebro mueve a sus clientes y no pagas.</p>
+          ? `<p class="brain-note">Paga solo las que dicen <b>Pagar</b> y marca «✅ Ya la renové» <b>antes de las 9 pm del día que vence</b>: si no, a las 10 pm el cerebro mueve a sus clientes (una cuenta vencida ya no se renueva). Si en una cuenta quedan <b>3 o más lugares sin renovar</b>, no se paga: sus clientes pasan a otra cuenta o a una nueva.</p>
              <ul class="brain-list">${payRows}</ul>`
           : `<p class="brain-note brain-empty">Nada que pagar en los próximos 7 días. ✨</p>`}
         ${dropBlock}
