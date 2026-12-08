@@ -1619,7 +1619,13 @@ export function juanpaDisneyResult(mails: JuanpaMail[]): CodeLookupResult {
 // ─────────────────────────────────────────────────────────────
 export const TIOJ_ID = "tioj_xrecm";
 const TIOJ_PLATFORM = "NETFLIX";
-const TIOJ_MIN_GAP_MS = 20_000;       // máximo 1 consulta por cuenta cada ~20 s
+// Cada consulta equivale a tocar «Actualizar» en su web: ella lee el buzón
+// y tarda 5-8 s. Se vuelve a «actualizar» como mucho cada ~8 s por cuenta
+// (medido desde que empieza la consulta).
+const TIOJ_MIN_GAP_MS = 8_000;
+const TIOJ_TIMEOUT_MS = 25_000;        // su «Actualizar» tarda 5-8 s; margen por si va lenta
+const TIOJ_RETRY_ATTEMPTS = 10;        // ~90 s actualizando hasta que llegue el código nuevo
+const TIOJ_RETRY_DELAY_MS = 2_000;
 const TIOJ_RATE_BLOCK_MS = 5 * 60_000; // «Demasiados intentos»: no insistir
 const TIOJ_BAD_KEY_BLOCK_MS = 10 * 60_000;
 const TIOJ_MAX_BODIES = 4;
@@ -1670,7 +1676,7 @@ async function tiojPost(path: string, body: Record<string, unknown>): Promise<un
   try {
     res = await axios.post(tiojBase() + path, body, {
       headers: { "User-Agent": JP_UA, Accept: "application/json, text/plain, */*", "Content-Type": "application/json" },
-      timeout: 15_000, validateStatus: () => true, maxRedirects: 2,
+      timeout: TIOJ_TIMEOUT_MS, validateStatus: () => true, maxRedirects: 2,
       transformResponse: r => { try { return JSON.parse(r); } catch { return r; } },
     });
   } catch (e: any) {
@@ -1789,6 +1795,7 @@ async function tiojFetch(email: string): Promise<JuanpaMail[]> {
   if (cached && cached.keyId === keyId && Date.now() - cached.at < TIOJ_MIN_GAP_MS) return cached.mails;
 
   const creds = { email: email.trim(), code: secret, platform: TIOJ_PLATFORM };
+  const startedAt = Date.now();
   let raw: TiojRaw[] | null;
   try {
     const data = await tiojPost("/api/client/emails", creds);
@@ -1822,7 +1829,7 @@ async function tiojFetch(email: string): Promise<JuanpaMail[]> {
     if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
     mails.push({ item: { ref: m.uid, subject: m.subject || "(sin asunto)", ...(m.date ? { receivedAt: m.date } : {}) }, body });
   }
-  tiojListCache.set(ek, { at: Date.now(), keyId, mails });
+  tiojListCache.set(ek, { at: startedAt, keyId, mails });
   if (tiojListCache.size > 300) tiojListCache.delete(tiojListCache.keys().next().value!);
   return mails;
 }
@@ -1878,7 +1885,7 @@ export async function tiojShape(accountId: number): Promise<Record<string, unkno
   const block = tiojBlocked.get(ek);
   if (block && block.keyId === keyId && block.until > Date.now()) throw tiojError("provider", block.message);
   const last = tiojListCache.get(ek);
-  if (last && Date.now() - last.at < TIOJ_MIN_GAP_MS) throw tiojError("provider", "Espera unos segundos: Tío J solo se consulta cada ~20 s por cuenta.");
+  if (last && Date.now() - last.at < TIOJ_MIN_GAP_MS) throw tiojError("provider", "Espera unos segundos: Tío J se consulta cada ~8 s por cuenta.");
   tiojListCache.set(ek, { at: Date.now(), keyId, mails: last?.mails ?? [] });
   const creds = { email: row.email.trim(), code: secret, platform: TIOJ_PLATFORM };
   const listData = await tiojPost("/api/client/emails", creds);
@@ -2212,6 +2219,9 @@ export async function lookupCodeWithRetries(
   attempts = RETRY_ATTEMPTS,
   delayMs = RETRY_DELAY_MS
 ): Promise<CodeLookupResult> {
+  if (sourceId === TIOJ_ID && attempts === RETRY_ATTEMPTS && delayMs === RETRY_DELAY_MS) {
+    attempts = TIOJ_RETRY_ATTEMPTS; delayMs = TIOJ_RETRY_DELAY_MS;
+  }
   return retryUntilNewCode(() => lookupCode(sourceId, email), exclude, attempts, delayMs);
 }
 
@@ -2225,6 +2235,9 @@ export async function lookupCodeActionWithRetries(
   attempts = RETRY_ATTEMPTS,
   delayMs = RETRY_DELAY_MS
 ): Promise<CodeLookupResult> {
+  if (sourceId === TIOJ_ID && attempts === RETRY_ATTEMPTS && delayMs === RETRY_DELAY_MS) {
+    attempts = TIOJ_RETRY_ATTEMPTS; delayMs = TIOJ_RETRY_DELAY_MS;
+  }
   return retryUntilNewCode(() => lookupCodeAction(sourceId, email, actionId), exclude, attempts, delayMs);
 }
 
