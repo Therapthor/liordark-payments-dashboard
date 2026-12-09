@@ -1516,9 +1516,8 @@ export type RenewalAccountView = {
  * Para el check público de renovaciones en liordark.com — el cliente solo
  * pone su celular, sin login. A propósito NO trae password ni link, solo
  * lo necesario para decidir si renovar: qué cuenta, el correo (para
- * reconocerla) y cuánto cuesta. Las cuentas compradas en combo también se
- * renuevan: cada una sola, a su precio (dic-2026: «Mis cuentas» ya les
- * mostraba «Renovar» y fallaba con «No encontramos esa cuenta»).
+ * reconocerla) y cuánto cuesta. Los combos no se renuevan (se vuelven a
+ * comprar), así que se excluyen acá.
  */
 export function listRenewalAccountsByPhone(clientPhone: string): RenewalAccountView[] {
   const digits = clientPhone.replace(/\D/g, "");
@@ -1531,7 +1530,7 @@ export function listRenewalAccountsByPhone(clientPhone: string): RenewalAccountV
     FROM access_profiles p
     JOIN access_accounts a ON a.id = p.account_id
     LEFT JOIN catalog_products c ON UPPER(TRIM(c.platform)) = a.platform
-    WHERE substr(p.client_phone, -9) = ?
+    WHERE substr(p.client_phone, -9) = ? AND p.order_ref NOT LIKE 'combo:%'
     ORDER BY a.expires_at ASC
   `).all(last9(digits)) as RenewalAccountView[];
 }
