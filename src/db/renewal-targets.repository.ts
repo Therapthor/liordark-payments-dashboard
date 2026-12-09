@@ -32,7 +32,8 @@ export type RenewalCandidate = {
   expiresAt:   string | null;
 };
 
-/** Perfiles (no de combo) de ese celular en esa plataforma, el que vence primero arriba. */
+/** Perfiles de ese celular en esa plataforma (también los comprados en
+ *  combo: cada cuenta del combo se renueva sola, a su precio), el que vence primero arriba. */
 export function renewalCandidates(phone: string, platform: string): RenewalCandidate[] {
   const d9 = last9(phone);
   if (d9.length < 9 || !String(platform || "").trim()) return [];
@@ -41,7 +42,6 @@ export function renewalCandidates(phone: string, platform: string): RenewalCandi
            p.client_phone AS clientPhone, COALESCE(p.expires_override, a.expires_at) AS expiresAt
     FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
     WHERE UPPER(TRIM(a.platform)) = UPPER(TRIM(?)) AND p.client_phone != ''
-      AND COALESCE(p.order_ref, '') NOT LIKE 'combo:%'
   `).all(platform) as RenewalCandidate[];
   return rows
     .filter(r => last9(r.clientPhone) === d9)
