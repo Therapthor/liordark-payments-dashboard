@@ -276,7 +276,7 @@ router.post("/accounts/bulk", async (req, res) => {
       // Bandeja del proveedor (Juanpa): el link va al final de cada línea.
       const m = rest.match(/\s+(\S+)$/);
       const url = m ? normalizeInboxUrl(m[1]!) : null;
-      if (!url) { lineErrors.push({ line, message: "falta el link de la bandeja al final (correo:contraseña https://mibalu.fun/buzon/…)." }); return; }
+      if (!url) { lineErrors.push({ line, message: "falta el link de la bandeja al final (correo:contraseña y el link de la bandeja)." }); return; }
       inboxUrl = url;
       rest = rest.slice(0, m!.index).trim();
     }
@@ -706,7 +706,7 @@ router.post("/accounts/:id/code-inbox-url", (req, res) => {
   const raw = typeof req.body?.url === "string" ? req.body.url.trim() : "";
   if (!raw) { setAccountCodeInboxUrl(accountId, null); res.json({ account: withStatus(getAccountById(accountId)!) }); return; }
   const url = normalizeInboxUrl(raw);
-  if (!url) { res.status(400).json({ message: "El link de la bandeja debe ser como https://mibalu.fun/buzon/…" }); return; }
+  if (!url) { res.status(400).json({ message: "El link de la bandeja debe ser como https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=…" }); return; }
   setAccountCodeInboxUrl(accountId, url);
   res.json({ account: withStatus(getAccountById(accountId)!) });
 });

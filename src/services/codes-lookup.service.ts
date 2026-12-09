@@ -1486,11 +1486,13 @@ function simpleHash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** Link de bandeja válido (https, …/buzon/<id>) o null. */
+/** Link de bandeja válido (https, …/buzon/<id>, o mailreader.tech/read_code?uuid=<uuid>) o null. */
 export function normalizeInboxUrl(raw: unknown): string | null {
   let u: URL;
   try { u = new URL(String(raw ?? "").trim()); } catch { return null; }
   if (u.protocol !== "https:") return null;
+  const mr = mailreaderUuidOf(u);
+  if (mr) return `${MR_SITE}/read_code?uuid=${mr}`;
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(u.hostname) || /^\d+(\.\d+){3}$/.test(u.hostname)) return null;
   const m = u.pathname.match(/^\/buzon\/([A-Za-z0-9-]{8,80})\/?$/);
   if (!m) return null;
@@ -1504,7 +1506,7 @@ function juanpaInboxUrl(email: string, sourceId: string): string | null {
   const row = db.prepare(`
     SELECT code_inbox_url AS url FROM access_accounts
     WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND code_inbox_url != ''
-      AND (code_source IS NULL OR code_source = ? OR code_source NOT IN ('juanpa_bandeja', 'juanpa_disney', 'juanpa_prime', 'juanpa_hbo'))
+      AND (code_source IS NULL OR code_source = ? OR code_source NOT IN ('juanpa_bandeja', 'juanpa_disney', 'juanpa_prime', 'juanpa_hbo', 'mailreader_bandeja'))
     ORDER BY (code_source = ?) DESC, id DESC LIMIT 1
   `).get(email, sourceId, sourceId) as { url: string } | undefined;
   return row?.url ? normalizeInboxUrl(row.url) : null;
@@ -1534,6 +1536,135 @@ async function juanpaFetch(email: string, sourceId = "juanpa_bandeja"): Promise<
     if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
   }
   return mails;
+}
+
+// ─────────────────────────────────────────────────────────────
+// BANDEJA MAILREADER (mailreader.tech/read_code?uuid=<uuid>) — la usa el
+// dueño para Kokoro (Adobe) y sirve para cualquier plataforma. La página
+// pide los correos a su servicio: GET /api/read_code?uuid&folder&limit
+// (asunto, vista previa, fecha, remitente) y /api/message?uuid&folder&id
+// (el correo completo). Límite del servicio: ~25 consultas por minuto, así
+// que la lista se guarda unos segundos. El link va solo en Accesos (nunca
+// en el código).
+// ─────────────────────────────────────────────────────────────
+export const MAILREADER_ID = "mailreader_bandeja";
+const MR_SITE = "https://www.mailreader.tech";
+const MR_API = "https://mailreader-backend-himanshu-57d055153f77.herokuapp.com";
+const MR_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MR_LIST_TTL_MS = 8_000;
+const MR_FOLDERS = ["inbox", "junk"];
+const mrListCache = new Map<string, { at: number; mails: JuanpaMail[] }>();
+
+function mailreaderUuidOf(u: URL): string | null {
+  if (!/^(www\.)?mailreader\.tech$/i.test(u.hostname) || !/^\/read_code\/?$/i.test(u.pathname)) return null;
+  const id = String(u.searchParams.get("uuid") ?? "").trim().split("|")[0]!.trim();
+  return MR_UUID_RE.test(id) ? id.toLowerCase() : null;
+}
+
+function mrSessionId(): string {
+  return "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+/** GET al servicio de mailreader; si su servidor principal falla, por la web. */
+async function mrGet(pathAndQuery: string): Promise<{ status: number; data: any }> {
+  const sid = mrSessionId();
+  const q = pathAndQuery + (pathAndQuery.includes("?") ? "&" : "?") + "session_id=" + encodeURIComponent(sid);
+  const headers = { "User-Agent": JP_UA, Accept: "application/json", "Content-Type": "application/json", "X-Session-ID": sid, "X-Mailbox-Origin": "mailreader-frontend", Origin: MR_SITE, Referer: MR_SITE + "/" };
+  let last: { status: number; data: any } = { status: 0, data: null };
+  // Solo en pruebas locales: MAILREADER_BASE_URL_TEST (en producción se ignora).
+  const test = process.env.NODE_ENV !== "production" ? String(process.env.MAILREADER_BASE_URL_TEST ?? "").trim().replace(/\/+$/, "") : "";
+  for (const base of test ? [test] : [MR_API, MR_SITE]) {
+    try {
+      const res = await axios.get(base + q, { headers, timeout: 15_000, validateStatus: () => true, transformResponse: r => { try { return JSON.parse(r); } catch { return r; } } });
+      last = { status: res.status, data: res.data };
+      if (![502, 503, 504].includes(res.status)) return last;
+    } catch { /* se prueba por la web */ }
+  }
+  if (!last.status) throw new ProviderError("network", "La bandeja (mailreader) no respondió.");
+  return last;
+}
+
+function mrError(status: number, data: any): ProviderError {
+  const msg = typeof data === "object" && data ? String(data.message || data.error || "") : "";
+  if (status === 404 || /not.?found|invalid uuid/i.test(msg)) return new ProviderError("provider", "Bandeja mailreader: el link ya no existe o está mal (revisa el link en Accesos).");
+  if (status === 429) return new ProviderError("provider", "Bandeja mailreader: muchas consultas seguidas, espera un minuto.");
+  return new ProviderError("provider", `Bandeja mailreader respondió con error ${status}` + (msg ? ` («${msg.slice(0, 60)}»)` : "") + ".");
+}
+
+function mrBodyOf(data: any): string {
+  const m = data && typeof data === "object" ? (data.message ?? data) : null;
+  if (!m || typeof m !== "object") return "";
+  const b = m.body;
+  if (typeof b === "string") return b;
+  if (b && typeof b === "object" && typeof b.content === "string") return b.content;
+  return typeof m.html === "string" ? m.html : typeof m.bodyPreview === "string" ? m.bodyPreview : "";
+}
+
+/** Correos recientes de la bandeja (bandeja de entrada + spam), el más nuevo primero. */
+async function mailreaderFetch(email: string, sourceId = MAILREADER_ID): Promise<JuanpaMail[]> {
+  const url = juanpaInboxUrl(email, sourceId);
+  const uuid = url ? mailreaderUuidOf(new URL(url)) : null;
+  if (!uuid) throw new ProviderError("provider", "Bandeja mailreader: falta pegar el link de la bandeja de esta cuenta (Accesos › Editar cuenta).");
+  const cached = mrListCache.get(uuid);
+  if (cached && Date.now() - cached.at < MR_LIST_TTL_MS) return cached.mails;
+  const startedAt = Date.now();
+  const raw: { m: any; folder: string }[] = [];
+  let firstError: ProviderError | null = null;
+  for (const folder of MR_FOLDERS) {
+    const r = await mrGet(`/api/read_code?uuid=${encodeURIComponent(uuid)}&folder=${folder}&limit=15`);
+    if (r.status >= 400 || !r.data || typeof r.data !== "object") { if (folder === "inbox") firstError = mrError(r.status, r.data); continue; }
+    if (r.data.error && !Array.isArray(r.data.messages)) { if (folder === "inbox") firstError = mrError(r.status || 400, r.data); continue; }
+    for (const m of (Array.isArray(r.data.messages) ? r.data.messages : [])) if (m && typeof m === "object") raw.push({ m, folder });
+  }
+  if (!raw.length && firstError) throw firstError;
+  raw.sort((a, b) => (Date.parse(b.m.receivedDateTime) || 0) - (Date.parse(a.m.receivedDateTime) || 0));
+  const mails: JuanpaMail[] = [];
+  let bodiesAsked = 0;
+  for (const { m, folder } of raw.slice(0, 8)) {
+    const id = String(m.id ?? "");
+    const subject = String(m.subject ?? "").trim() || "(sin asunto)";
+    const from = String(m.from?.emailAddress?.name ?? "") + " " + String(m.from?.emailAddress?.address ?? "");
+    const key = "juanpa|" + email.toLowerCase() + "|" + id;
+    let body = lcBodyCache.get(key);
+    // Los 3 más nuevos se bajan completos (el código puede no estar en la vista previa).
+    if (body === undefined && id && bodiesAsked < 3) {
+      bodiesAsked++;
+      try {
+        const r = await mrGet(`/api/message?uuid=${encodeURIComponent(uuid)}&folder=${folder}&id=${encodeURIComponent(id)}`);
+        if (r.status < 400) body = mrBodyOf(r.data) || undefined;
+      } catch { /* queda la vista previa */ }
+      if (body !== undefined) {
+        body = `<html><head><title>${escHtml(subject)}</title></head><body><p style="display:none">${escHtml(from)}</p>${body}</body></html>`;
+        lcBodyCache.set(key, body);
+        if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
+      }
+    }
+    if (body === undefined) {
+      body = `<html><head><title>${escHtml(subject)}</title></head><body><p style="display:none">${escHtml(from)}</p><p>${escHtml(String(m.bodyPreview ?? ""))}</p></body></html>`;
+    }
+    mails.push({ item: { ref: id || simpleHash(subject + "|" + m.receivedDateTime), subject, ...(m.receivedDateTime ? { receivedAt: String(m.receivedDateTime) } : {}) }, body });
+  }
+  mrListCache.set(uuid, { at: startedAt, mails });
+  if (mrListCache.size > 200) mrListCache.delete(mrListCache.keys().next().value!);
+  return mails;
+}
+
+/** Correos de la bandeja → el código/enlace más nuevo de la plataforma de la
+ *  cuenta (si se sabe); si no, el más nuevo con código. Exportado para pruebas. */
+export function mailreaderResult(mails: JuanpaMail[], platform?: string | null): CodeLookupResult {
+  const hint = platformMailHint(platform);
+  const own = hint ? mails.filter(m => hint.test(m.item.subject + " " + m.body.replace(/<[^>]+>/g, " "))) : mails;
+  const pool = own.length ? own : mails;
+  const items = mails.map(m => m.item);
+  if (!pool.length) {
+    return { found: false, kind: null, value: null, items, providerMessage: "Todavía no llegó ningún correo a la bandeja." };
+  }
+  const results = pool.slice(0, 4).map(m => withFallbackExtraction(listedEmailResult(m.item, m.body, items)));
+  return results.find(r => r.found) ?? results[0]!;
+}
+
+async function lookupMailreader(email: string): Promise<CodeLookupResult> {
+  return mailreaderResult(await mailreaderFetch(email), accountPlatform(lookupContext.getStore()?.accountId));
 }
 
 async function lookupJuanpaBandeja(email: string): Promise<CodeLookupResult> {
@@ -2010,7 +2141,7 @@ export async function fetchListedEmail(sourceId: string, email: string, item: Li
   if (INBOX_LINK_SOURCES.includes(sourceId)) {
     const key = "juanpa|" + email.toLowerCase() + "|" + item.ref;
     let body = lcBodyCache.get(key);
-    if (body === undefined) body = (await juanpaFetch(email, sourceId)).find(m => m.item.ref === item.ref)?.body;
+    if (body === undefined) body = (await (sourceId === MAILREADER_ID ? mailreaderFetch(email) : juanpaFetch(email, sourceId))).find(m => m.item.ref === item.ref)?.body;
     return body === undefined ? null : listedEmailResult(item, body, []);
   }
   return null;
@@ -2046,10 +2177,10 @@ export function recentInboxMails(sourceId: string, email: string, result: CodeLo
 }
 
 /** Fuentes que leen la bandeja privada del proveedor: cada cuenta lleva su link. */
-export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo"];
+export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja"];
 
 /** Fuentes que listan todos los correos recientes (las vigila el panel solo). */
-export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "correo_conectado"];
+export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "correo_conectado", "mailreader_bandeja"];
 
 type Source = { label: string; lookup: (email: string) => Promise<CodeLookupResult> };
 
@@ -2069,6 +2200,7 @@ const SOURCES: Record<string, Source> = {
   juanpa_prime:         { label: "Juanpa — bandeja (Prime Video)", lookup: lookupJuanpaPrime },
   juanpa_hbo:           { label: "Juanpa — bandeja (HBO Max)", lookup: lookupJuanpaHbo },
   tioj_xrecm:           { label: "Tío J — code.xrecm.es (Netflix)", lookup: lookupTioJ },
+  mailreader_bandeja:   { label: "Bandeja mailreader.tech (Kokoro — Adobe y otras)", lookup: lookupMailreader },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
 };
 

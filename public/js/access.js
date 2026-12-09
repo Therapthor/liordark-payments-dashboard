@@ -1335,6 +1335,7 @@
     if (/jos[eé]/i.test(pr) && /netflix/i.test(pl)) return "joseb_netflix";
     if (/jos[eé]/i.test(pr) && /disney/i.test(pl)) return "joseb_disney";
     if (/streaming\s*market|nexbol/i.test(pr)) return "streaming_market_web";
+    if (/kokoro/i.test(pr)) return "mailreader_bandeja";
     return "";
   }
 
@@ -1380,14 +1381,18 @@
       : tioj
       ? "Cuentas — una por línea: <code>correo:contraseña CLAVE_TÍO_J</code>"
       : inbox
-      ? "Cuentas — una por línea: <code>correo:contraseña https://mibalu.fun/buzon/…</code>"
+      ? (select.value === "mailreader_bandeja"
+        ? "Cuentas — una por línea: <code>correo:contraseña https://www.mailreader.tech/read_code?uuid=…</code>"
+        : "Cuentas — una por línea: <code>correo:contraseña https://mibalu.fun/buzon/…</code>")
       : "Cuentas — una por línea, formato <code>correo:contraseña</code>";
     lines.placeholder = totp
       ? "correo1@gmail.com:clave123 JBSWY3DPEHPK3PXP\ncorreo2@gmail.com:clave456 KRUG KZTB OBXW 6ZLT"
       : tioj
       ? "correo1@example.com:clave123 0000\ncorreo2@example.com:clave456 0000"
       : inbox
-      ? "correo1@juanpa.tel:clave123 https://mibalu.fun/buzon/xxxx\ncorreo2@juanpa.tel:clave456 https://mibalu.fun/buzon/yyyy"
+      ? (select.value === "mailreader_bandeja"
+        ? "correo1@example.com:clave123 https://www.mailreader.tech/read_code?uuid=xxxx\ncorreo2@example.com:clave456 https://www.mailreader.tech/read_code?uuid=yyyy"
+        : "correo1@juanpa.tel:clave123 https://mibalu.fun/buzon/xxxx\ncorreo2@juanpa.tel:clave456 https://mibalu.fun/buzon/yyyy")
       : BULK_CODE_LINES_DEFAULT;
   }
 
@@ -1416,7 +1421,7 @@
         rest = rest.slice(0, m.index).trim();
       } else if (inbox) {
         const m = rest.match(/\s+(\S+)$/);
-        if (!m || !looksLikeInboxUrl(m[1])) { errors.push({ line, message: "falta el link de la bandeja al final (correo:contraseña https://mibalu.fun/buzon/…)." }); return; }
+        if (!m || !looksLikeInboxUrl(m[1])) { errors.push({ line, message: "falta el link de la bandeja al final (correo:contraseña y el link de la bandeja)." }); return; }
         rest = rest.slice(0, m.index).trim();
       }
       const idx = rest.indexOf(":");
@@ -1431,7 +1436,9 @@
   function looksLikeInboxUrl(raw) {
     try {
       const u = new URL(raw);
-      return u.protocol === "https:" && /^\/buzon\/[A-Za-z0-9-]{8,80}\/?$/.test(u.pathname);
+      if (u.protocol !== "https:") return false;
+      if (/^(www\.)?mailreader\.tech$/i.test(u.hostname)) return /^\/read_code\/?$/i.test(u.pathname) && /^[0-9a-f-]{36}/i.test(u.searchParams.get("uuid") || "");
+      return /^\/buzon\/[A-Za-z0-9-]{8,80}\/?$/.test(u.pathname);
     } catch { return false; }
   }
 
@@ -1607,7 +1614,7 @@
   const TOTP_INVALID_MSG = "La clave 2FA no es válida: debe tener al menos 16 caracteres, solo letras A–Z y números 2–7 (los espacios y guiones se quitan solos). Revisa que la copiaste completa.";
 
   // Fuentes que leen la bandeja privada que da el proveedor (link por cuenta).
-  const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo"];
+  const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja"];
   // Tío J (code.xrecm.es): en vez de un link de bandeja, cada cuenta lleva una clave.
   const TIOJ_SOURCE_ID = "tioj_xrecm";
   let editingHasTiojKey = false;
@@ -1709,7 +1716,7 @@
         return;
       }
       if (needsInbox && !inboxUrl) {
-        errorEl.textContent = "Pega el link de la bandeja que te dio el proveedor (https://mibalu.fun/buzon/…).";
+        errorEl.textContent = "Pega el link de la bandeja (https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=…).";
         errorEl.hidden = false;
         return;
       }
