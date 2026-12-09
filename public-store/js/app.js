@@ -2365,8 +2365,13 @@
     const nonRenewable = isNonRenewablePlatform(a.platform);
     const forced = forceRenewKey && forceRenewKey === (String(a.platform) + "|" + String(a.email)).toLowerCase();
     const renewOpen = hasDays && (a.daysLeft <= RENEW_WINDOW_DAYS || forced);
-    const canRenew = renewOpen && !expired && !nonRenewable;
-    const needsNewAccount = dueSoon && (expired || nonRenewable);
+    // Cuenta de un combo: no se renueva sola. El combo completo se renueva
+    // el día que vence (compra nueva del mismo combo, credenciales nuevas).
+    const combo = a.combo && Array.isArray(a.combo.platforms) && a.combo.platforms.length > 1 ? a.combo : null;
+    const comboToday = !!combo && combo.daysLeft === 0;
+    const comboSoon = !!combo && !comboToday && combo.daysLeft !== null && combo.daysLeft > 0 && combo.daysLeft <= RENEW_WINDOW_DAYS;
+    const canRenew = !combo && renewOpen && !expired && !nonRenewable;
+    const needsNewAccount = !combo && dueSoon && (expired || nonRenewable);
     const needsCanvaEmail = canRenew && isManualActivationPlatform(a.platform);
     const needsRenewPassword = canRenew && requiresPasswordPlatform(a.platform);
     // Siempre visible — antes solo se mostraba el vencimiento cuando faltaba
@@ -2391,6 +2396,7 @@
             <button class="btn-secondary btn-sm success-copy-btn" data-idx="${idx}" type="button">📋 Copiar</button>
           </div>
         </div>
+        ${combo ? `<div class="success-account-combo">🎁 <b>Parte de tu combo:</b> ${combo.platforms.map(escapeHtml).join(" + ")}</div>` : ""}
         ${a.support ? `<div class="success-account-support">🛠 En soporte · ${sup} — ${escapeHtml(a.support.problem || "")}<button type="button" class="success-support-go">Ver reporte</button></div>` : ""}
         <div class="success-account-body">
           ${expiryLabel ? `<div class="success-account-expiry">${escapeHtml(expiryLabel)}</div>` : ""}
@@ -2408,6 +2414,17 @@
             <div class="success-account-renew-box">
               <p class="muted" style="margin:0;">${expired ? "Esta cuenta ya venció." : "Esta cuenta vence hoy."} Ya no se puede renovar el mismo día — compra una cuenta nueva.</p>
               <button class="btn-primary btn-sm success-newaccount-btn" type="button">Comprar cuenta nueva</button>
+            </div>
+          ` : ""}
+          ${comboToday ? `
+            <div class="success-account-renew-box">
+              <p class="muted" style="margin:0;">Hoy vence tu combo. Renuévalo hoy y te damos <b>credenciales nuevas</b> de todo el combo (${combo.platforms.map(escapeHtml).join(" + ")}).</p>
+              <button class="btn-primary btn-sm success-renew-combo-btn" data-idx="${idx}" type="button">🎁 Renovar combo</button>
+            </div>
+          ` : ""}
+          ${comboSoon ? `
+            <div class="success-account-renew-box">
+              <p class="muted" style="margin:0;">Este combo se renueva completo <b>el día que vence</b>: ese día te aparece «Renovar combo» y recibes credenciales nuevas.</p>
             </div>
           ` : ""}
           ${canRenew ? `
@@ -2439,6 +2456,14 @@
         return;
       }
 
+      const comboBtn = e.target.closest(".success-renew-combo-btn");
+      if (comboBtn) {
+        const acc = cachedDashboard[Number(comboBtn.dataset.idx)];
+        if (!acc || !acc.combo) return;
+        const platforms = [...new Set(acc.combo.platforms.map(p => String(p).trim().toUpperCase()))];
+        withEmail(() => startCustomComboCheckout(platforms));
+        return;
+      }
       const btn = e.target.closest(".success-renew-btn");
       if (!btn) return;
       const idx = Number(btn.dataset.idx);

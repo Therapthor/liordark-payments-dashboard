@@ -1442,3 +1442,7 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
   background: #1F6B44; color: #fff; font-weight: 800; font-size: 15.5px; text-decoration: none;
   box-shadow: 0 12px 22px -14px rgba(31,107,68,.9);
 }
+
+/* Cuenta comprada dentro de un combo (Mis cuentas). */
+.success-account-combo { margin: 0 14px; padding: 8px 12px; border-radius: 12px; background: var(--mango-soft, #fff3d6); color: var(--ink, #3b2a12); font-size: 13px; line-height: 1.35; }
+.success-account-combo b { font-weight: 800; }

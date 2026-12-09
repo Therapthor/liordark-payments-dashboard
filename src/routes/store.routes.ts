@@ -209,6 +209,9 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
   // arme una orden de renovación con un platform inventado.
   const target = pickRenewalProfile(phone, platform, accountEmail, profileName);
   if (!target) {
+    // Cuenta de un combo: se renueva el combo completo el día que vence.
+    const inCombo = listAccountsByClientPhone(phone).some(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase() && (a.orderRef ?? "").startsWith("combo:"));
+    if (inCombo) return res.status(409).json({ message: "Esta cuenta es parte de un combo: el combo se renueva completo el día que vence (botón «Renovar combo» en Mis cuentas) y recibes credenciales nuevas." });
     return res.status(404).json({ message: "No encontramos esa cuenta para este celular." });
   }
 
@@ -790,12 +793,26 @@ router.get("/dashboard", (req, res) => {
   }
 
   // support: reporte abierto de esa cuenta (Mis cuentas la marca en rojo).
-  const accounts = listAccountsByClientPhone(customer.phone).map(a => {
+  // combo: las cuentas compradas juntas en un combo — se ven como combo y se
+  // renuevan completas el día que vencen (compra nueva, credenciales nuevas).
+  const all = listAccountsByClientPhone(customer.phone);
+  const combos = new Map<string, { platforms: string[]; daysLeft: number | null }>();
+  for (const a of all) {
+    if (!a.orderRef || !a.orderRef.startsWith("combo:")) continue;
+    const c = combos.get(a.orderRef) ?? { platforms: [], daysLeft: null };
+    c.platforms.push(a.platform);
+    const left = daysLeft(a.expiresAt);
+    if (left !== null && (c.daysLeft === null || left < c.daysLeft)) c.daysLeft = left;
+    combos.set(a.orderRef, c);
+  }
+  const accounts = all.map(({ orderRef, ...a }) => {
     const open = findOpenTicketForAccount(customer.phone, a.platform, a.email);
+    const combo = orderRef ? combos.get(orderRef) : undefined;
     return {
       ...a,
       daysLeft: daysLeft(a.expiresAt),
       support: open ? { id: open.id, status: open.status, problem: open.problem } : null,
+      ...(combo && combo.platforms.length > 1 ? { combo: { key: orderRef!.slice(6), platforms: combo.platforms, daysLeft: combo.daysLeft } } : {}),
     };
   });
 

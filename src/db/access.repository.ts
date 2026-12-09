@@ -1149,6 +1149,7 @@ export type CustomerAccount = {
   profileName: string;
   expiresAt:   string | null;
   pin?:        string;   // PIN del perfil (cuentas con «Perfiles con PIN»)
+  orderRef?:   string;   // «combo:<orden>» si se compró dentro de un combo
 };
 
 /** Todas las cuentas activas de un cliente (cualquier plataforma) — para
@@ -1191,7 +1192,8 @@ export function listAccountsByClientPhone(clientPhone: string): CustomerAccount[
     SELECT a.platform AS platform, a.email AS email, a.password AS password,
            a.link AS link, p.profile_name AS profileName,
            COALESCE(p.expires_override, a.expires_at) AS expiresAt,
-           CASE WHEN a.pin_mode = 1 THEN p.pin ELSE '' END AS pin
+           CASE WHEN a.pin_mode = 1 THEN p.pin ELSE '' END AS pin,
+           COALESCE(p.order_ref, '') AS orderRef
     FROM access_profiles p
     JOIN access_accounts a ON a.id = p.account_id
     WHERE substr(p.client_phone, -9) = ?
