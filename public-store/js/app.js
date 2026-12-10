@@ -1531,6 +1531,13 @@
     document.getElementById("build-combo-manual-password").value = "";
     renderComboBuilderCart();
     document.getElementById("build-combo-modal").hidden = false;
+    syncComboCreditNote();
+  }
+
+  // El saldo a favor no aplica en combos: se avisa dentro del armador.
+  function syncComboCreditNote() {
+    const el = document.getElementById("build-combo-credit-note");
+    if (el) el.hidden = !(storeCredit > 0);
   }
 
   function closeComboBuilder() {

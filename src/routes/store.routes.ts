@@ -1022,20 +1022,21 @@ router.post("/checkout", async (req, res) => {
     customComboTotalPrice = Math.round(sum * (1 - rate) * 100) / 100;
   }
 
-  // Saldo a favor (prorrateos): se descuenta del precio de una plataforma o de un combo armado
-  // (no de combos de catálogo ni renovaciones). El Yape necesita al menos S/ 1.
+  // Saldo a favor (prorrateos): se descuenta SOLO del precio de una plataforma suelta.
+  // Regla del dueño (dic-2026): el saldo NUNCA aplica en combos (armados o de
+  // catálogo) ni en renovaciones. El Yape necesita al menos S/ 1.
   let creditUsed = 0;
   let finalPlatformPrice: number | undefined;
   const saldo = availableCredit(customer.phone);
-  if (saldo > 0) {
+  if (saldo > 0 && platform && !comboId && !customComboPlatforms) {
     let base = 0;
     if (platform) {
       base = plan ? plan.price : Math.round(parseFloat(String(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0").replace(",", ".")) * 100) / 100;
-    } else if (customComboPlatforms) base = customComboTotalPrice;
+    }
     if (Number.isFinite(base) && base > 1) {
       const total = Math.max(Math.round((base - saldo) * 100) / 100, 1);
       creditUsed = Math.round((base - total) * 100) / 100;
-      if (platform) finalPlatformPrice = total; else customComboTotalPrice = total;
+      finalPlatformPrice = total;
     }
   }
 
