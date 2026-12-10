@@ -1021,7 +1021,7 @@ router.post("/checkout", async (req, res) => {
   if (saldo > 0) {
     let base = 0;
     if (platform) {
-      base = plan ? plan.price : Math.round(parseFloat(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0"));
+      base = plan ? plan.price : Math.round(parseFloat(String(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0").replace(",", ".")) * 100) / 100;
     } else if (customComboPlatforms) base = customComboTotalPrice;
     if (Number.isFinite(base) && base > 1) {
       const total = Math.max(Math.round((base - saldo) * 100) / 100, 1);
