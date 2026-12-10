@@ -64,7 +64,7 @@ export function confirmRenewalLog(orderName: string): { found: boolean } {
     // SMS), la suya de esa plataforma que vence primero.
     const profileId = renewalTargetFor(orderName, row.phone) ?? pickRenewalProfile(row.phone, row.platform)?.profileId ?? null;
     // Cerebro: suma los 30 días al cliente ya mismo; si no, «✅ Renueva».
-    const applied = profileId !== null && applyProfileRenewal(profileId);
+    const applied = profileId !== null && applyProfileRenewal(profileId, { orderName });
     if (!applied) {
       console.error("🚨 Renovación pagada sin cuenta donde aplicarla: " + orderName + " (" + row.platform + ", …" + last9(row.phone).slice(-3) + ")");
       try {

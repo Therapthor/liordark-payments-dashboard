@@ -60,6 +60,7 @@
     solved: "¿Avisarle que su problema ya está solucionado y cerrar el reporte?",
     reactivated: "¿Avisarle que reactivaste su cuenta (ya tiene suscripción de nuevo) y cerrar el reporte?",
     "reset-codes": "¿Restablecer las consultas de códigos de hoy de esta cuenta? Podrá volver a pedir su código.",
+    "provider-renewed": "¿Ya la renovaste con tu proveedor? Se le suman los días al cliente y le avisamos que está renovada.",
   };
   const QUICK_DONE = {
     review: "🔎 Le avisamos que su cuenta está en revisión.",
@@ -67,6 +68,7 @@
     solved: "🎉 Le avisamos que su problema está solucionado.",
     reactivated: "♻️ Le avisamos que su cuenta fue reactivada.",
     "reset-codes": "🔑 Límite de códigos restablecido.",
+    "provider-renewed": "✅ Renovación activada: le sumamos los días y le avisamos.",
   };
 
   // `t` = el reporte tal como llega de la bandeja (id, kind, wholesalerId…).

@@ -274,6 +274,27 @@
         <time>${esc(when)}</time>
       </div>`;
     }
+    if (t.kind === "renewal") {
+      const openR = t.status !== "attended";
+      const accR = `<button type="button" class="sx-link" data-tk-act="acc" data-id="${t.id}" aria-expanded="${tkAcc.has(t.id)}">Ver cuenta ${tkAcc.has(t.id) ? "▴" : "▾"}</button>` +
+        (tkAcc.has(t.id) ? `<div class="sp-account">
+          <div><span>Correo</span><code>${esc(t.accountEmail)}</code></div>
+          <div><span>Contraseña</span><code>${esc(t.accountPassword)}</code></div>
+          ${t.profileName ? `<div><span>Perfil</span><code>${esc(t.profileName)}</code></div>` : ""}
+          ${t.provider ? `<div><span>Proveedor</span><code>${esc(t.provider)}</code></div>` : ""}</div>` : "");
+      return `<div class="sx-card sx-ticket${openR ? " is-new" : " done"}" data-tk="${t.id}">
+        <div class="sx-card-top"><b>🔄 Renovar con tu proveedor · ${esc(t.platformTag)}</b>${openR ? `<span class="sp-pill is-new">Pendiente</span>` : `<span class="sp-pill is-done">Renovada</span>`}</div>
+        <p class="sx-card-text">${openR
+          ? "El cliente ya pagó su renovación. Renuévala con tu proveedor y toca «Ya la renové»: recién ahí se le suman los días y le avisamos."
+          : "Renovada: se le sumaron los días y se le avisó."}</p>
+        ${accR}
+        ${openR ? `<div class="sx-card-actions">
+          <button class="sp-btn-ink sp-btn-sm" type="button" data-tk-act="provider-renewed" data-id="${t.id}">✅ Ya la renové</button>
+          <button class="btn-secondary btn-sm" type="button" data-tk-act="reply" data-id="${t.id}">💬 Responder</button>
+        </div>` : ""}${replyFormHtml(t)}
+        <time>${esc(when)}</time>
+      </div>`;
+    }
     const open = t.status !== "attended";
     const codes = t.kind === "codes";
     const who = t.wholesalerId ? `<span class="sx-card-sub">🏪 Cliente de ${esc(t.wholesalerName || "mayorista")}: <b>${esc(t.clientPhone)}</b></span>` : "";

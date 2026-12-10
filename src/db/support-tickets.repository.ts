@@ -52,9 +52,9 @@ export function listRepliesByTickets(ticketIds: number[]): Map<number, SupportTi
 }
 
 export type SupportTicketStatus = "pending" | "seen" | "attended";
-export type SupportTicketResolution = "" | "active" | "solved" | "replaced" | "reactivated";
+export type SupportTicketResolution = "" | "active" | "solved" | "replaced" | "reactivated" | "renewed";
 
-export type SupportTicketKind = "" | "account" | "codes" | "system";
+export type SupportTicketKind = "" | "account" | "codes" | "system" | "renewal";
 
 export type SupportTicket = {
   id:              number;
@@ -176,7 +176,8 @@ export function listSupportTickets(limit = 300): SupportTicket[] {
 export function findOpenTicketForAccount(phone: string, platform: string, email: string, kind: "codes" | "account" = "account"): SupportTicket | null {
   // «account» = reportes de la cuenta (sin suscripción…); «codes» = pedidos de
   // restablecer los intentos de códigos. Uno no tapa al otro.
-  const kindSql = kind === "codes" ? "kind = 'codes'" : "kind <> 'codes'";
+  // Las renovaciones por hacer con el proveedor no son un problema de la cuenta.
+  const kindSql = kind === "codes" ? "kind = 'codes'" : "kind NOT IN ('codes', 'renewal')";
   const row = db.prepare(`
     SELECT * FROM support_tickets
     WHERE substr(client_phone, -9) = ? AND wholesaler_id IS NULL AND ${kindSql}

@@ -137,7 +137,7 @@ function previewOf(c: Conv, ex: Extra): { at: number; text: string } {
     evs.push({ at: toMs(m.createdAt), text: m.role === "admin" ? `Tú: ${body}` : m.role === "assistant" ? `IA: ${body}` : body });
   }
   for (const t of c.tickets) {
-    evs.push({ at: toMs(t.createdAt), text: t.kind === "system" ? `⚠️ ${clip(t.problem, 90)}` : `📋 Reporte: ${clip(ticketLabel(t), 90)}` });
+    evs.push({ at: toMs(t.createdAt), text: t.kind === "system" ? `⚠️ ${clip(t.problem, 90)}` : t.kind === "renewal" ? `🔄 Renovar con tu proveedor: ${t.platformTag}` : `📋 Reporte: ${clip(ticketLabel(t), 90)}` });
     const r = (ex.replies.get(t.id) ?? []).slice(-1)[0];
     if (r) evs.push({ at: toMs(r.createdAt), text: `Tú: ${clip(r.text, 90)}` });
   }

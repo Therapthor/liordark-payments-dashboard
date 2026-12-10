@@ -15,6 +15,9 @@ import { getProfileById } from "../db/access.repository";
 import { resetWholesalerCodeQuota, resetClientCodeQuota } from "../db/code-links.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { limaTodayISO } from "./access.service";
+import { applyProfileRenewal } from "../db/renewal-pay-links.repository";
+import { isSingleBrainPlatform } from "../db/brain-platforms";
+import { markProviderRenewed } from "./brain.service";
 
 // ─────────────────────────────────────────────────────────────
 // SOPORTES — el asistente de liordark.com ya no es un chat: el cliente
@@ -129,6 +132,7 @@ const RESOLUTION_LABEL: Record<string, string> = {
   reactivated: "Tu cuenta fue reactivada",
   active:      "Tu cuenta tenía la suscripción activa",
   solved:      "El problema quedó solucionado",
+  renewed:     "Tu renovación ya está activa ✅",
 };
 
 export function listClientTicketViews(phone: string): ClientTicketView[] {
@@ -332,6 +336,24 @@ export function resolveTicketSolved(id: number): { ticket: SupportTicket; messag
     wholesalerUpdate(before, `🎉 Listo: el problema de ${clientRef(before)} ya está solucionado.`);
   }
   return ticket ? { ticket, message } : null;
+}
+
+/** «✅ Ya la renové» (Spotify / Canva / Gemini): el dueño ya renovó con su
+ *  proveedor → recién ahora se le suman los días al cliente y se le avisa
+ *  («renovada»). Spotify (cuenta individual del cerebro): la cuenta también
+ *  queda renovada con el proveedor. */
+export function resolveTicketProviderRenewed(id: number): { ok: true; ticket: SupportTicket; message: string } | { ok: false; message: string } {
+  const before = getSupportTicketById(id);
+  if (!before) return { ok: false, message: "Pendiente no encontrado." };
+  if (before.kind !== "renewal") return { ok: false, message: "Esto no es una renovación con el proveedor." };
+  if (before.status === "attended") return { ok: true, ticket: before, message: "Ya estaba renovada." };
+  const profile = before.profileId ? getProfileById(before.profileId) : null;
+  if (!profile || !before.profileId) return { ok: false, message: "La cuenta del cliente ya no está en Accesos: súmale los días a mano." };
+  if (!applyProfileRenewal(before.profileId, { now: true })) return { ok: false, message: "No se pudo sumar los días: revísalo en Accesos." };
+  if (isSingleBrainPlatform(before.platform)) { try { markProviderRenewed(profile.accountId); } catch { /* la fecha del cliente ya quedó */ } }
+  const message = `✅ Tu renovación de ${platformTitle(before.platform)} ya está activa.`;
+  const ticket = markSupportTicketResolved(id, "renewed", message);
+  return ticket ? { ok: true, ticket, message } : { ok: false, message: "No se pudo cerrar el pendiente." };
 }
 
 /** «Restablecer límite» (reporte de códigos del mayorista): las consultas de

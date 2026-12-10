@@ -2,6 +2,7 @@ import { Router } from "express";
 import { listSupportTickets, countPendingSupportTickets, getSupportTicketById, listRepliesByTickets } from "../db/support-tickets.repository";
 import {
   replyToTicket, setTicketInReview, resolveTicketActive, resolveTicketSolved, resolveTicketReactivated, replaceOptions, replaceTicketAccount, resetCodesForTicket,
+  resolveTicketProviderRenewed,
 } from "../services/support-reports.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -45,6 +46,13 @@ router.post("/tickets/:id/solved", (req, res) => {
 router.post("/tickets/:id/reactivated", (req, res) => {
   const result = resolveTicketReactivated(Number(req.params.id));
   if (!result) return res.status(404).json({ message: "Reporte no encontrado." });
+  res.json(result);
+});
+
+// «✅ Ya la renové» (Spotify / Canva / Gemini): suma los días al cliente y le avisa.
+router.post("/tickets/:id/provider-renewed", (req, res) => {
+  const result = resolveTicketProviderRenewed(Number(req.params.id));
+  if (!result.ok) return res.status(400).json({ message: result.message });
   res.json(result);
 });
 

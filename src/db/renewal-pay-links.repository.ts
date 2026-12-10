@@ -4,18 +4,84 @@ import { getProfileById, setProfileRenewal, limaTodayISOLocal, addDaysISOLocal }
 import { isBrainPlatform, extendClientDate } from "./brain-platforms";
 import { createCustomerNotification } from "./customer-notifications.repository";
 import { createWholesalerNotification } from "./wholesaler-notifications.repository";
+import { createSupportTicket } from "./support-tickets.repository";
+
+// Plataformas que el dueño renueva a mano con su proveedor (dic-2026): el pago
+// del cliente NO suma los días solo; queda un pendiente en Soportes con
+// «✅ Ya la renové», y recién ahí se le suman los días y se le avisa.
+const PROVIDER_RENEW_RE = /spotify|canva|gemini/i;
+export function renewsWithProvider(platform: string | null | undefined): boolean {
+  return PROVIDER_RENEW_RE.test(String(platform ?? ""));
+}
+
+/** Cuenta entera de un solo cliente (sin perfiles): suma 30 días a la cuenta
+ *  (y a la fecha propia del cliente si la tiene), desde hoy si ya venció. */
+function extendWholeAccount(profileId: number): boolean {
+  const r = db.prepare(`
+    SELECT a.id AS accountId, a.has_profiles AS hp, a.expires_at AS acc, p.expires_override AS ov,
+           (SELECT COUNT(*) FROM access_profiles q WHERE q.account_id = a.id AND q.client_phone != '') AS owners
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
+  `).get(profileId) as { accountId: number; hp: number; acc: string | null; ov: string | null; owners: number } | undefined;
+  if (!r || r.hp === 1 || r.owners > 1) return false;
+  const today = limaTodayISOLocal();
+  const plus30 = (d: string | null) => addDaysISOLocal(d && d >= today ? d : today, 30);
+  db.transaction(() => {
+    db.prepare(`UPDATE access_accounts SET expires_at = ?, updated_at = datetime('now') WHERE id = ?`).run(plus30(r.acc), r.accountId);
+    db.prepare(`
+      UPDATE access_profiles SET expires_override = ?, renewal_status = '', reminder_sent_at = NULL, sms_reminder_sent_at = NULL,
+        expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(r.ov ? plus30(r.ov) : null, profileId);
+  })();
+  return true;
+}
+
+/** Deja el pendiente «Renovar con el proveedor» (Soportes) y avisa al cliente que se está activando. */
+function queueProviderRenewal(profileId: number, orderName?: string): boolean {
+  const row = db.prepare(`
+    SELECT p.client_phone AS phone, p.wholesaler_id AS wid, COALESCE(p.profile_name, '') AS profileName,
+           a.platform AS platform, a.email AS email, a.password AS password, COALESCE(a.provider, '') AS provider
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
+  `).get(profileId) as { phone: string; wid: number | null; profileName: string; platform: string; email: string; password: string; provider: string } | undefined;
+  if (!row) return false;
+  // Una orden ya en cola no se repite (el bot puede reintentar la confirmación).
+  const dup = db.prepare(`SELECT 1 FROM support_tickets WHERE kind = 'renewal' AND profile_id = ? AND status IN ('pending', 'seen')`).get(profileId);
+  if (dup) return true;
+  createSupportTicket({
+    clientPhone: row.phone || "", wholesalerId: row.wid, platform: row.platform, accountEmail: row.email,
+    accountPassword: row.password, profileName: row.profileName, provider: row.provider, kind: "renewal", profileId,
+    problem: "Renovación pagada" + (orderName ? " (" + orderName + ")" : "") + ": la estamos activando con el proveedor. Te avisamos apenas esté lista.",
+  });
+  const msg = `🔄 Recibimos el pago de tu renovación de ${row.platform}. La estamos activando con el proveedor y te avisamos apenas esté lista.`;
+  if (row.wid !== null) createWholesalerNotification(row.wid, "renewal_active", row.platform, row.email);
+  else if (row.phone) createCustomerNotification(row.phone, "support_update", row.platform, row.email, msg);
+  return true;
+}
 
 /** Renovación pagada de un perfil: en el cerebro suma los 30 días al
  *  cliente al instante (y le avisa); si no, queda marcado «✅ Renueva» para
  *  que el admin lo confirme como siempre. Devuelve true si se aplicó. */
-export function applyProfileRenewal(profileId: number): boolean {
+export function applyProfileRenewal(profileId: number, opts: { now?: boolean; orderName?: string } = {}): boolean {
   const row = db.prepare(`
     SELECT p.client_phone AS phone, p.wholesaler_id AS wid, a.platform AS platform, a.email AS email
     FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
   `).get(profileId) as { phone: string; wid: number | null; platform: string; email: string } | undefined;
   if (!row) return false;
+  // Spotify / Canva / Gemini: primero el dueño la renueva con su proveedor.
+  if (!opts.now && renewsWithProvider(row.platform)) return queueProviderRenewal(profileId, opts.orderName);
   if (!isBrainPlatform(row.platform)) {
+    // Ya renovada con el proveedor (Canva / Gemini, cuenta de un solo
+    // cliente): los 30 días se suman al instante, no en el corte.
+    if (opts.now && extendWholeAccount(profileId)) {
+      if (row.wid !== null) createWholesalerNotification(row.wid, "renewal_active", row.platform, row.email);
+      else if (row.phone) createCustomerNotification(row.phone, "renewed", row.platform, row.email);
+      return true;
+    }
     setProfileRenewal(profileId, "yes");
+    if (opts.now) {
+      if (row.wid !== null) createWholesalerNotification(row.wid, "renewal_active", row.platform, row.email);
+      else if (row.phone) createCustomerNotification(row.phone, "renewed", row.platform, row.email);
+    }
     return true;
   }
   const date = extendClientDate(profileId, 30);
