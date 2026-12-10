@@ -1,6 +1,9 @@
 import { sameSecret } from "../utils/safe-compare.util";
 import { settleHold } from "../db/customer-credit.repository";
 import { Router } from "express";
+import { createPendingAssignment } from "../db/pending-assignments.repository";
+import { createCustomerNotification } from "../db/customer-notifications.repository";
+import { normalizePeruPhone } from "../utils/phone.util";
 import { env } from "../config/env";
 import { listCatalogProducts } from "../db/catalog.repository";
 import {
@@ -215,6 +218,33 @@ router.post("/release-by-order-ref", (req, res) => {
   }
   const released = releaseProfilesByOrderRef(orderRef);
   res.json({ released });
+});
+
+// POST /pending-assignment — { platform, clientPhone, orderRef?, days? } → deja la
+// plataforma de un combo YA PAGADO como pendiente de cuenta nueva (se asigna sola
+// al subir stock) y avisa al cliente en la campanita.
+router.post("/pending-assignment", (req, res) => {
+  const { platform, clientPhone, days } = req.body ?? {};
+  const plat = typeof platform === "string" ? platform.trim() : "";
+  const phone = typeof clientPhone === "string" ? normalizePeruPhone(clientPhone) : "";
+  const d = days === undefined || days === null ? 30 : Number(days);
+  if (!plat || !phone) {
+    res.status(400).json({ message: "Faltan platform o clientPhone." });
+    return;
+  }
+  if (!Number.isInteger(d) || d < 1 || d > 400) {
+    res.status(400).json({ message: "days inválido." });
+    return;
+  }
+  createPendingAssignment({
+    platform: plat, clientPhone: phone, wholesalerId: null, profileName: "",
+    expiresAt: addDaysISO(limaTodayISO(), d), fromEmail: "",
+  });
+  try {
+    createCustomerNotification(phone, "support_update", plat, "",
+      `🎁 ${plat.toUpperCase()} de tu combo te llega apenas subamos stock (se asigna sola en Mis cuentas). Disculpa la demora.`);
+  } catch { /* la notificación no es crítica */ }
+  res.json({ success: true });
 });
 
 // POST /renew — { platform, clientPhone } → renueva +30 días la cuenta completa del cliente.
