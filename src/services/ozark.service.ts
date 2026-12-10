@@ -202,9 +202,16 @@ async function loadServices(): Promise<OzarkService[]> {
     if (!name) continue;
     const id = str(raw.id ?? raw.service_id ?? raw.slug);
     let fns = fnsInside(raw);
-    if (!fns.length && id) {
-      const r2 = await api("GET", `/services/${encodeURIComponent(id)}/functions`);
-      if (r2.status < 300) fns = listOf(r2.data).map(toFn).filter(Boolean) as OzarkFn[];
+    // Un usuario «Revendedor» ya recibe las opciones dentro de cada servicio;
+    // /services/:id/functions es solo para su administrador (responde 403).
+    // Solo se intenta si el servicio no trajo la lista, y un error ahí no
+    // tumba la consulta: ese servicio queda sin opciones.
+    const hasList = ["functions", "funciones", "features", "options", "opciones"].some(k => Array.isArray(raw?.[k]));
+    if (!fns.length && id && !hasList) {
+      try {
+        const r2 = await api("GET", `/services/${encodeURIComponent(id)}/functions`);
+        if (r2.status < 300) fns = listOf(r2.data).map(toFn).filter(Boolean) as OzarkFn[];
+      } catch { /* sin permiso para esa ruta: el servicio queda sin opciones */ }
     }
     services.push({ id, name, fns });
   }
