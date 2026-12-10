@@ -34,9 +34,10 @@ import { createPendingAssignment } from "../db/pending-assignments.repository";
 // lugares sin renovar, no se paga: quien sigue pasa a otra cuenta (o a una
 // nueva). Así se mantiene el margen de ganancia.
 const MIN_EMPTY_TO_DROP = 3;
-// Una cuenta que vence HOY y a esta hora (Lima) no está marcada como
-// renovada ya no se renueva: el cerebro de las 10 pm mueve a sus clientes
-// antes de que se corte a la medianoche (una vencida no se puede renovar).
+// Con el proveedor se renueva con UN DÍA de anticipación (el día que vence
+// ya está vencida y no se puede renovar). Una cuenta que vence MAÑANA y a
+// esta hora (Lima) no está marcada como renovada ya no se renueva: el
+// cerebro de las 10 pm mueve a sus clientes esa misma noche.
 const LAST_CALL_HOUR_LIMA = 21;
 // Piso de venta por plataforma (28 o 25 días, db/sell-floor.ts): el mismo en la venta, los conteos y el plan de stock.
 const RESERVE_MIN = 2;           // perfiles libres mínimos por plataforma para ventas nuevas
@@ -245,6 +246,7 @@ function setDecision(u: Unit, action: "renew" | "drop" | ""): void {
 export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
   const today = limaToday();
   const tomorrow = addDays(today, 1);
+  const dayAfter = addDays(today, 2);
   const lastCall = limaHour() >= LAST_CALL_HOUR_LIMA;
   const plan: BrainPlan = {
     ranAt: new Date().toISOString(), today, origin,
@@ -269,10 +271,11 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     for (const u of units) if (u.action && u.actionFor !== u.providerDate) setDecision(u, "");
 
     const reserve = reserveFor(platform);
-    const due = (u: Unit) => !!u.providerDate && u.providerDate <= tomorrow;
+    // Se decide 2 noches antes del vencimiento: así hay todo el día anterior para pagarla.
+    const due = (u: Unit) => !!u.providerDate && u.providerDate <= dayAfter;
     // Ya no se puede (o no se alcanzó a) renovar: venció, o vence hoy y ya son las 9 pm.
-    const closing = (u: Unit) => !!u.providerDate && (u.providerDate < today || (u.providerDate === today && lastCall));
-    const expired = (u: Unit) => !!u.providerDate && u.providerDate < today;
+    // Ya no se puede (o no se alcanzó a) renovar: vence hoy o ya venció, o vence mañana y ya son las 9 pm.
+    const closing = (u: Unit) => !!u.providerDate && (u.providerDate <= today || (u.providerDate === tomorrow && lastCall));
     const cost = providerCost(platform);
     const renewList = new Set<Unit>();
     const dropList = new Set<Unit>();
@@ -280,7 +283,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
 
     // 2a) Cuentas completas (un solo cliente dueño de toda la cuenta): se renuevan si sigue.
     for (const u of units.filter(x => x.policy === "renewOnly" && due(x))) {
-      if (stayersOf(u).length > 0 && !expired(u)) renewList.add(u); else dropList.add(u);
+      if (stayersOf(u).length > 0 && !closing(u)) renewList.add(u); else dropList.add(u);
     }
 
     // 2b) Perfiles (regla del dueño, dic-2026):
@@ -316,7 +319,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       const pool = keptUnits()
         .filter(t => t.id !== u.id && !t.paused && (u.policy === "rotate" ? t.policy === "rotate" : t.policy === "normal"))
         // (Nunca a una que vence hoy: si no se marca como renovada, esta noche se mueve otra vez.)
-        .filter(t => !t.providerDate || t.providerDate > tomorrow || (renewList.has(t) && t.providerDate > today));
+        .filter(t => !t.providerDate || t.providerDate > dayAfter || (renewList.has(t) && t.providerDate > tomorrow));
       // Mejor una cuenta que dure hasta la fecha del cliente (o que se vaya a
       // renovar). Si no hay ninguna con lugar (plan largo, p. ej. anual), una
       // que sigue: se renovará en su ciclo mientras tenga clientes que siguen.
@@ -473,7 +476,7 @@ export function brainOverview(): BrainOverview {
   `).all() as any[];
   // Solo cuentas con clientes que siguen: nunca se paga una cuenta vacía.
   // Ni las ya vencidas: con el proveedor ya no se pueden renovar (el cerebro mueve a sus clientes).
-  const renew = rows.filter(r => r.stayers > 0 && !!r.expires_at && r.expires_at >= today).map(r => ({
+  const renew = rows.filter(r => r.stayers > 0 && !!r.expires_at && r.expires_at > today).map(r => ({
     accountId: r.id, platform: r.platform, email: r.email, providerDate: r.expires_at, stayers: r.stayers,
     capacity: r.capacity, cost: r.cost, overdue: !!r.expires_at && r.expires_at < today,
     reason: overviewReason(r.stayers, r.capacity, r.expires_at),
@@ -506,11 +509,11 @@ export function brainOverview(): BrainOverview {
       AND (a.brain_action = '' OR a.brain_action_for IS NULL OR a.brain_action_for != a.expires_at)
     GROUP BY a.id
     ORDER BY a.expires_at ASC, a.platform ASC
-  `).all(today, addDays(today, 7)) as any[])
+  `).all(addDays(today, 1), addDays(today, 7)) as any[])
     .filter(r => isBrainPlatform(r.platform) && !isRotatePlatform(r.platform) && r.stayers > 0)
     .map(r => {
       const daysLeft = Math.round((Date.parse(r.providerDate) - Date.parse(today)) / 86400e3);
-      return { ...r, daysLeft, decideOn: daysLeft <= 1 ? today : addDays(r.providerDate, -1), plans: planMixOf(r.accountId, r.providerDate),
+      return { ...r, daysLeft, decideOn: daysLeft <= 2 ? today : addDays(r.providerDate, -2), plans: planMixOf(r.accountId, r.providerDate),
         willMove: r.capacity > 1 && r.capacity - r.stayers >= MIN_EMPTY_TO_DROP };
     });
   const platforms = listPlatforms();
