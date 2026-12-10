@@ -2,6 +2,10 @@ import { db } from "../db/db";
 import { extendClientDate, limaToday } from "../db/brain-platforms";
 import { getAviso, saveAviso, type AvisoTarget } from "../db/avisos.repository";
 import crypto from "crypto";
+import { sellProfile, addDaysISOLocal, limaTodayISOLocal } from "../db/access.repository";
+import { createPendingAssignment } from "../db/pending-assignments.repository";
+import { createCustomerNotification } from "../db/customer-notifications.repository";
+import { normalizePeruPhone } from "../utils/phone.util";
 import fs from "fs";
 import path from "path";
 
@@ -88,7 +92,35 @@ function veguitaSources(): string {
   return "aplicado: " + r.changes + " cuenta(s) de Veguita con la fuente web";
 }
 
+/** Combo armado de 5 (pago Yape #3472, S/ 31.20, 10-dic): el bot lo revirtió
+ *  entero porque Disney+ se quedó sin stock al confirmar el pago, y el cliente
+ *  pagó sin recibir nada. Se le entregan las 4 que tienen stock y Disney+ queda
+ *  en «Pendientes de cuenta nueva» (se asigna sola al subir stock). */
+function combo3472(): string {
+  const pay = db.prepare(`SELECT order_name AS o, amount, status FROM payments WHERE id = 3472`).get() as { o: string; amount: string; status: string } | undefined;
+  if (!pay || pay.status !== "matched" || Number(pay.amount) !== 31.2 || !pay.o) return "no aplica: el pago no está como se diagnosticó";
+  const cust = db.prepare(`SELECT c.phone FROM store_web_orders w JOIN customers c ON c.id = w.customer_id WHERE w.order_name = ?`).get(pay.o) as { phone: string } | undefined;
+  const phone = cust ? normalizePeruPhone(cust.phone) : "";
+  if (!phone || !pay.o.includes(phone.replace(/\D/g, "").slice(-9))) return "no aplica: no se encontró al cliente de la orden";
+  const ref = "combo:" + pay.o;
+  if (db.prepare(`SELECT 1 FROM access_profiles WHERE order_ref = ?`).get(ref)) return "no aplica: el combo ya tiene cuentas entregadas";
+  const done: string[] = [], pending: string[] = [];
+  const due = addDaysISOLocal(limaTodayISOLocal(), 30);
+  for (const platform of ["CRUNCHYROLL", "HBO", "VIKI RAKUTEN", "NETFLIX PREMIUN", "DISNEY+ PLUS"]) {
+    const sold = sellProfile(platform, phone, ref);
+    if (sold) { done.push(platform); continue; }
+    createPendingAssignment({ platform, clientPhone: phone, wholesalerId: null, profileName: "", expiresAt: due, fromEmail: "" });
+    pending.push(platform);
+  }
+  if (pending.length) {
+    createCustomerNotification(phone, "support_update", pending[0]!, "",
+      `🎁 Ya tienes tu combo en «Mis cuentas». ${pending.join(" y ")} te llega apenas subamos stock (se asigna sola) — disculpa la demora.`);
+  }
+  return `entregadas: ${done.join(", ") || "ninguna"} · pendientes: ${pending.join(", ") || "ninguna"}`;
+}
+
 const FIXES: Record<string, () => string> = {
+  "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
   "2026-12-aviso-whatsapp": avisoWhatsapp,
   "2026-12-veguita-fuente-web": veguitaSources,
