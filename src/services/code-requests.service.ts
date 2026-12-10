@@ -10,6 +10,7 @@ import {
   type CodeLookupResult, type LoginApproval, deliversHousehold, householdLinkOf, sameCodeValue,
 } from "./codes-lookup.service";
 import { laneIdOf, laneIsSlow } from "./codes-lanes";
+import { OZARK_ID, OZARK_EVERY_MS, OZARK_MARGIN_MS } from "./ozark.service";
 import { alertClientWaiting, logCodeEvent } from "./codes-brain.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
@@ -76,6 +77,8 @@ const BRAKED_CHECK_EVERY_MS = 20_000;
 const fastSince = new Map<string, number>();
 
 function checkEveryMs(req: CodeRequestRow): number {
+  // Ozark: proveedor externo, primera consulta al instante y luego cada 20 s (el link dura ~200 s).
+  if (req.sourceId === OZARK_ID) return OZARK_EVERY_MS;
   if (!FAST_SOURCES.has(req.sourceId)) return CHECK_EVERY_MS;
   if (laneIsSlow(req.sourceId)) return BRAKED_CHECK_EVERY_MS;
   const since = fastSince.get(req.token) ?? sqliteDate(req.createdAt)?.getTime() ?? 0;
@@ -90,11 +93,12 @@ const SEEN_RECENTLY_MS = 45_000;
 
 /** Minutos que suele tardar el correo en llegar (Disney+ es lento). */
 export function codeWaitMinutes(sourceId: string, platform: string): number {
-  if (LIST_SOURCES.includes(sourceId)) return 3;
+  if (LIST_SOURCES.includes(sourceId) || sourceId === OZARK_ID) return 3;
   return /disney|netflix_sin_opciones|netflix_con_opciones/i.test(sourceId) || /disney/i.test(platform) ? 4 : 1;
 }
 
 function escalateAfterMinutes(sourceId: string, platform: string): number {
+  if (sourceId === OZARK_ID) return Infinity; // su link vence solo a los ~200 s: no se avisa al dueño
   return Math.max(3, codeWaitMinutes(sourceId, platform) + 2);
 }
 
@@ -228,7 +232,8 @@ function evaluate(req: CodeRequestRow, result: CodeLookupResult, problem: { mess
   const created = sqliteDate(req.createdAt);
   const when = parseProviderDate(result.providerReceivedAt);
   const what = result.kind === "link" ? "link" : "código";
-  if (result.expired || (when && created && when.getTime() < created.getTime() - OLD_EMAIL_MARGIN_MS)) {
+  const margin = req.sourceId === OZARK_ID ? OZARK_MARGIN_MS : OLD_EMAIL_MARGIN_MS;
+  if (result.expired || (when && created && when.getTime() < created.getTime() - margin)) {
     return { state: "old", note: `El último ${what} de inicio de sesión ya venció. Pide uno nuevo en la app y espera aquí.`, message: `El último ${what} es anterior al pedido o ya venció.` };
   }
   const value = result.kind === "link" ? (loginLinkOf(result) ?? result.value) : result.value;
@@ -253,7 +258,9 @@ function evaluate(req: CodeRequestRow, result: CodeLookupResult, problem: { mess
 }
 
 // Pally con opciones: una opción por consulta. Código dos veces, link una.
+// Ozark: la opción que eligió el cliente al pedir (queda en el link).
 function actionFor(req: CodeRequestRow): string | undefined {
+  if (req.sourceId === OZARK_ID) return findCodeLink(req.token)?.action || undefined;
   if (req.sourceId !== "netflix_con_opciones") return undefined;
   return req.attempts % 3 === 2 ? "link_login" : "codigo_login";
 }
@@ -343,7 +350,7 @@ function tick(): void {
     const ageMin = created ? (Date.now() - created.getTime()) / 60000 : 0;
 
     // El cliente sigue mirando y no llegó nada: se alarga el link.
-    if (state === "active" && watching && linkLeftMs(link) < EXTEND_WHEN_LEFT_MS && ageMin + EXTEND_MINUTES <= MAX_TOTAL_MINUTES) {
+    if (state === "active" && watching && req.sourceId !== OZARK_ID && linkLeftMs(link) < EXTEND_WHEN_LEFT_MS && ageMin + EXTEND_MINUTES <= MAX_TOTAL_MINUTES) {
       extendLink(req.token, EXTEND_MINUTES);
       update(req.token, { extended_minutes: req.extendedMinutes + EXTEND_MINUTES });
     }
@@ -362,7 +369,8 @@ function tick(): void {
     }
     if (inFlight.has(req.token)) continue;
     const last = sqliteDate(req.lastCheckAt);
-    const due = rushed.has(req.token) || !last || Date.now() - last.getTime() >= checkEveryMs(req);
+    // Ozark: «Buscar ahora» no acelera (no más rápido que cada 20 s).
+    const due = (rushed.has(req.token) && req.sourceId !== OZARK_ID) || !last || Date.now() - last.getTime() >= checkEveryMs(req);
     if (!due) continue;
     rushed.delete(req.token);
     inFlight.add(req.token);

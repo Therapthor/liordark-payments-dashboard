@@ -1,3 +1,4 @@
+import { OZARK_ID } from "../services/ozark.service";
 import { Router } from "express";
 import { getAccountById } from "../db/access.repository";
 import { getAccountCodeSource, getAccountTotpSecret, saveIncomingCode, ADMIN_ONLY_CODE_SOURCES } from "../db/codes.repository";
@@ -113,6 +114,9 @@ codeViewerAdminRoutes.post("/:accountId/link", (req, res) => {
   if (ADMIN_ONLY_CODE_SOURCES.includes(sourceId)) {
     return res.status(409).json({ message: "Los códigos de esta cuenta (HBO por Juanpa) son solo para ti: no se comparten con el cliente." });
   }
+  if (sourceId === OZARK_ID) {
+    return res.status(409).json({ message: "En las cuentas de Ozark el cliente elige qué solicita: lo pide él desde «Códigos» en liordark.com." });
+  }
   const isTotp = sourceId === TOTP_SOURCE_ID;
   if (isTotp && !getAccountTotpSecret(accountId)) {
     return res.status(409).json({ message: "Falta la clave 2FA en Accesos > Editar cuenta." });
@@ -152,6 +156,8 @@ function linkInfo(link: CodeLink) {
     state: codeLinkState(link),
     platform: account?.platform ?? "",
     waitMinutes: codeWaitMinutes(link.sourceId, account?.platform ?? ""),
+    // Ozark: si el link vence sin que llegue el correo, se muestra este aviso.
+    ...(link.sourceId === OZARK_ID ? { expiredNote: "No llegó el código. Vuelve a pedirlo en tu dispositivo e inténtalo otra vez." } : {}),
     createdAt: sqliteDate(link.createdAt)?.toISOString() ?? null,
     expiresAt: sqliteDate(link.expiresAt)?.toISOString() ?? null,
     serverNow: new Date().toISOString(),

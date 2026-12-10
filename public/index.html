@@ -833,9 +833,27 @@
           <button class="config-subnav-item" data-config-section="manguito">🥭 Manguito Pro</button>
           <button class="config-subnav-item" data-config-section="soporte-ia">🎧 Soporte IA</button>
           <button class="config-subnav-item" data-config-section="telegram">📲 Telegram</button>
+          <button class="config-subnav-item" data-config-section="ozark">🎬 Ozark</button>
           <button class="config-subnav-item" data-config-section="prorrateo">💸 Prorrateo</button>
           <button class="config-subnav-item" data-config-section="security">🔒 Seguridad</button>
           <button class="config-subnav-item" data-config-section="backup">💾 Copias</button>
+        </div>
+
+        <!-- OZARK — códigos de Netflix, Disney+, Max y Prime por sdnetpanel. Ver js/ozark-admin.js y routes/ozark.routes.ts -->
+        <div id="config-section-ozark" class="config-section" hidden>
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>🎬 Ozark Streaming (sdnetpanel)</h2></div>
+            <p class="panel-hint">Con estos datos el sistema entra a la página de Ozark para buscar códigos de Netflix, Disney+, Max y Prime Video. Solo consulta cuando un cliente pide un código (no vigila nada). Para usarlo, elige la fuente «Ozark Streaming — sdnetpanel» en la cuenta. El cliente escoge qué solicita; «Restablecer contraseña» nunca se le ofrece.</p>
+            <div id="oz-status"></div>
+            <div class="sec-pw-row">
+              <input type="email" id="oz-email" placeholder="Correo de Ozark" spellcheck="false" autocomplete="off">
+              <input type="password" id="oz-pass" placeholder="Clave de Ozark" spellcheck="false" autocomplete="new-password">
+              <button class="btn-primary btn-sm" id="oz-save" type="button">Guardar</button>
+              <button class="btn-secondary btn-sm" id="oz-test" type="button" disabled>Probar conexión</button>
+              <button class="btn-secondary btn-sm" id="oz-del" type="button" hidden>Quitar datos</button>
+            </div>
+            <p class="form-error" id="oz-msg" hidden></p>
+          </div>
         </div>
 
         <!-- TELEGRAM — Liordark Ops: avisos con botones en Telegram. Ver js/telegram-admin.js y routes/telegram.routes.ts -->
@@ -2537,6 +2555,7 @@
   <script src="js/soporte-ia-admin.js"></script>
   <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>
+  <script src="js/ozark-admin.js"></script>
   <script src="js/temporadas-admin.js"></script>
   <script src="js/prorrateo-admin.js"></script>
   <script src="js/app.js"></script>

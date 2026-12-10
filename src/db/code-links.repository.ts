@@ -7,6 +7,7 @@ export type CodeLink = {
   token: string; accountId: number; email: string; sourceId: string; clientPhone: string;
   createdBy: "admin" | "bot" | "client" | "wholesaler"; createdAt: string; expiresAt: string; openedAt: string | null; closedAt: string | null;
   profileId: number | null; // solo las del panel mayorista (límite por perfil)
+  action: string; // opción elegida por el cliente (Ozark); vacío en las demás fuentes
 };
 
 const TOKEN_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -15,7 +16,7 @@ function toLink(r: any): CodeLink {
   return {
     token: r.token, accountId: r.account_id, email: r.email, sourceId: r.source_id, clientPhone: r.client_phone,
     createdBy: r.created_by, createdAt: r.created_at, expiresAt: r.expires_at, openedAt: r.opened_at, closedAt: r.closed_at,
-    profileId: r.profile_id ?? null,
+    profileId: r.profile_id ?? null, action: r.action ?? "",
   };
 }
 
@@ -28,14 +29,14 @@ export function sqliteDate(s: string | null): Date | null {
 
 export function createCodeLink(p: {
   accountId: number; email: string; sourceId: string; clientPhone: string; createdBy: CodeLink["createdBy"]; minutes: number;
-  profileId?: number | null;
+  profileId?: number | null; action?: string;
 }): CodeLink {
   let token = "";
   for (let i = 0; i < 10; i++) token += TOKEN_CHARS[crypto.randomInt(TOKEN_CHARS.length)];
   db.prepare(`
-    INSERT INTO code_links (token, account_id, email, source_id, client_phone, created_by, expires_at, profile_id)
-    VALUES (?, ?, ?, ?, ?, ?, datetime('now', ?), ?)
-  `).run(token, p.accountId, p.email, p.sourceId, p.clientPhone.replace(/\D/g, ""), p.createdBy, `+${Math.round(p.minutes)} minutes`, p.profileId ?? null);
+    INSERT INTO code_links (token, account_id, email, source_id, client_phone, created_by, expires_at, profile_id, action)
+    VALUES (?, ?, ?, ?, ?, ?, datetime('now', ?), ?, ?)
+  `).run(token, p.accountId, p.email, p.sourceId, p.clientPhone.replace(/\D/g, ""), p.createdBy, `+${Math.round(p.minutes * 60)} seconds`, p.profileId ?? null, p.action ?? "");
   return findCodeLink(token) as CodeLink;
 }
 

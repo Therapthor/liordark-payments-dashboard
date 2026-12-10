@@ -2,6 +2,7 @@ import { listClientCodesAccounts, getAccountCodeSource } from "../db/codes.repos
 import { createCodeLink, countClientLinksToday, findOpenClientLink } from "../db/code-links.repository";
 import { TOTP_SOURCE_ID } from "./codes-lookup.service";
 import { codeWaitMinutes } from "./code-requests.service";
+import { OZARK_ID, OZARK_WINDOW_SECONDS } from "./ozark.service";
 
 // Consultas de código del CLIENTE (tienda › Códigos y chat de Soporte):
 // mismas reglas en los dos lados. Máximo CODES_PER_ACCOUNT_PER_DAY por
@@ -23,7 +24,10 @@ export type OpenCodeResult =
   | { ok: true; token: string; reused: boolean; remaining: number }
   | { ok: false; status: number; message: string };
 
-export function openClientCodeLink(phone: string, accountId: number): OpenCodeResult {
+export const OZARK_PICK_MESSAGE = "En esta cuenta tú eliges qué solicitas. Entra a liordark.com › Códigos, toca «Pedir código» y elige la opción.";
+
+/** `action`: opción elegida por el cliente (solo cuentas Ozark; quien llama la valida antes con ozarkOptionValid). */
+export function openClientCodeLink(phone: string, accountId: number, action = ""): OpenCodeResult {
   const account = clientCodesAccounts(phone).find(a => a.accountId === accountId);
   if (!account) return { ok: false, status: 404, message: "Esa cuenta no tiene códigos disponibles en tu perfil." };
 
@@ -40,9 +44,14 @@ export function openClientCodeLink(phone: string, accountId: number): OpenCodeRe
 
   const sourceId = getAccountCodeSource(accountId)!;
   const isTotp = sourceId === TOTP_SOURCE_ID;
-  const minutes = isTotp ? 2 : codeWaitMinutes(sourceId, account.platform) > 1 ? 8 : 5;
+  const isOzark = sourceId === OZARK_ID;
+  if (isOzark) {
+    if (!action) return { ok: false, status: 400, message: OZARK_PICK_MESSAGE };
+  }
+  // Ozark: el link dura lo que dura la búsqueda (~3 min 20 s) y se ve el temporizador.
+  const minutes = isOzark ? OZARK_WINDOW_SECONDS / 60 : isTotp ? 2 : codeWaitMinutes(sourceId, account.platform) > 1 ? 8 : 5;
   const link = createCodeLink({
-    accountId, email: account.email, sourceId, clientPhone: phone, createdBy: "client", minutes,
+    accountId, email: account.email, sourceId, clientPhone: phone, createdBy: "client", minutes, action: isOzark ? action : "",
   });
   return { ok: true, token: link.token, reused: false, remaining: CODES_PER_ACCOUNT_PER_DAY - used - 1 };
 }

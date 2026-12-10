@@ -5,6 +5,7 @@ import { env } from "../config/env";
 import { laneFor, laneIsSlow } from "./codes-lanes";
 import { recentCodeMailFor, connectedMailBody } from "./mail-connections.service";
 import { db } from "../db/db";
+import { OZARK_ID, lookupOzark, ozarkPlatformOf } from "./ozark.service";
 
 // ─────────────────────────────────────────────────────────────
 // CÓDIGOS — fuentes externas. El proveedor comparte páginas donde se
@@ -540,7 +541,8 @@ const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones",
 /** Fuentes cuya página ya es para clientes: TODO lo que llega se entrega
  *  (también lo que parece cambio de datos). Hoy solo Vegamig. */
 export function deliversEverything(sourceId: string | null): boolean {
-  return sourceId === "vegamig_web";
+  // Ozark: el cliente elige la opción (nunca «Restablecer contraseña»), se entrega lo que llegue.
+  return sourceId === "vegamig_web" || sourceId === OZARK_ID;
 }
 
 // Fuentes de Netflix cuyos enlaces de «Hogar» (actualizar hogar / estoy de
@@ -694,6 +696,11 @@ export async function lookupCodeAction(sourceId: string, email: string, actionId
   if (sourceId === "netflix_con_opciones" && actionId) {
     const id = actionId === LEGACY_COMBO_ID ? "codigo_login" : actionId;
     return observed(sourceId, email, () => lookupConOpcionesAction(email, id), id);
+  }
+  // Ozark: la opción la elige el cliente; la plataforma sale de la cuenta que consulta.
+  if (sourceId === OZARK_ID) {
+    const platform = ozarkPlatformOf(lookupContext.getStore()?.accountId);
+    return observed(sourceId, email, () => lookupOzark(email, platform, actionId || undefined), actionId || "");
   }
   return lookupCode(sourceId, email);
 }
@@ -881,7 +888,7 @@ export function parseVegamigPage(page: string): CodeLookupResult {
  *  anyButtonFallback: si no hay código ni botón "de confirmar", usar el
  *  primer botón del correo (sirve en Crunchyroll; en Netflix no, porque sus
  *  correos sin código traen "Ver todas las series" como botón). */
-function extractCodeFromEmailHtml(
+export function extractCodeFromEmailHtml(
   emailHtml: string, received: string | undefined, opts: { anyButtonFallback: boolean }
 ): CodeLookupResult {
   const text = emailHtmlToText(emailHtml);
@@ -1180,7 +1187,7 @@ function sortNewestFirst(items: ListedEmail[]): ListedEmail[] {
 }
 
 /** El correo listado → código/enlace (el resultado lleva el correo completo). */
-function listedEmailResult(item: ListedEmail, emailHtml: string, items: ListedEmail[]): CodeLookupResult {
+export function listedEmailResult(item: ListedEmail, emailHtml: string, items: ListedEmail[]): CodeLookupResult {
   const r = extractCodeFromEmailHtml(emailHtml, item.receivedAt, { anyButtonFallback: false });
   return {
     ...r,
@@ -2202,6 +2209,8 @@ const SOURCES: Record<string, Source> = {
   tioj_xrecm:           { label: "Tío J — code.xrecm.es (Netflix)", lookup: lookupTioJ },
   mailreader_bandeja:   { label: "Bandeja mailreader.tech (Kokoro — Adobe y otras)", lookup: lookupMailreader },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
+  // Sin opción elegida no consulta nada (ver lookupCodeAction): la opción la pide el cliente.
+  ozark_sdnet:          { label: "Ozark Streaming — sdnetpanel (Netflix, Disney+, Max, Prime)", lookup: (email: string) => lookupOzark(email, null, undefined) },
 };
 
 // 2FA por TOTP — no consulta ninguna página: el código sale de la clave
@@ -2261,6 +2270,7 @@ export async function lookupAnySource(
   email: string
 ): Promise<{ sourceId: string; label: string; result: CodeLookupResult } | null> {
   for (const [id, source] of Object.entries(SOURCES)) {
+    if (id === OZARK_ID) continue; // necesita una opción elegida
     let result: CodeLookupResult;
     try {
       result = await lookupCode(id, email);
@@ -2370,6 +2380,8 @@ export async function lookupCodeActionWithRetries(
   if (sourceId === TIOJ_ID && attempts === RETRY_ATTEMPTS && delayMs === RETRY_DELAY_MS) {
     attempts = TIOJ_RETRY_ATTEMPTS; delayMs = TIOJ_RETRY_DELAY_MS;
   }
+  // Ozark es un proveedor externo: una sola consulta (el pedido del cliente ya espera hasta 200 s).
+  if (sourceId === OZARK_ID) attempts = 1;
   return retryUntilNewCode(() => lookupCodeAction(sourceId, email, actionId), exclude, attempts, delayMs);
 }
 

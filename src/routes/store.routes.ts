@@ -30,6 +30,8 @@ import {
 import { TOTP_SOURCE_ID } from "../services/codes-lookup.service";
 import { countClientLinksToday, findOpenClientLink } from "../db/code-links.repository";
 import { clientCodesAccounts, openClientCodeLink, CODES_PER_ACCOUNT_PER_DAY } from "../services/client-codes.service";
+import { OZARK_ID, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
+import { describeLookupError } from "../services/codes-lookup.service";
 import { codeWaitMinutes } from "./code-viewer.routes";
 import {
   createCustomerNotification,
@@ -740,6 +742,8 @@ router.get("/codes", (req, res) => {
       profileName: a.profileName || "",
       expiresAt:   a.expiresAt,
       is2fa:       getAccountCodeSource(a.accountId) === TOTP_SOURCE_ID,
+      // Ozark: el cliente elige qué solicita (ver GET /codes/:accountId/options).
+      needsOption: getAccountCodeSource(a.accountId) === OZARK_ID,
       used,
       limit:       CODES_PER_ACCOUNT_PER_DAY,
       remaining:   Math.max(0, CODES_PER_ACCOUNT_PER_DAY - used),
@@ -770,7 +774,26 @@ router.post("/codes/:accountId/reset-request", (req, res) => {
   res.status(201).json({ ok: true, platformTag: result.ticket.platformTag, email: result.ticket.accountEmail });
 });
 
-router.post("/codes/:accountId/open", (req, res) => {
+// Ozark: opciones que el cliente puede pedir en esa cuenta (nunca «Restablecer contraseña»).
+router.get("/codes/:accountId/options", async (req, res) => {
+  const customerId = (req as unknown as RequestWithCustomer).customerId;
+  const customer   = findCustomerById(customerId);
+  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
+  const accountId = Number(req.params.accountId);
+  const account = codesAccountsFor(customer.phone).find(a => a.accountId === accountId);
+  if (!account) return res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." });
+  if (getAccountCodeSource(accountId) !== OZARK_ID) return res.json({ options: [] });
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    res.json({ options: await ozarkOptionsFor(account.platform) });
+  } catch (err) {
+    const p = describeLookupError(err);
+    console.error("⚠️ opciones Ozark:", p.message);
+    res.status(502).json({ message: "No pudimos cargar las opciones ahora. Intenta de nuevo en un momento o escríbenos por Soporte." });
+  }
+});
+
+router.post("/codes/:accountId/open", async (req, res) => {
   const customerId = (req as unknown as RequestWithCustomer).customerId;
   const customer   = findCustomerById(customerId);
   if (!customer) return res.status(401).json({ message: "Sesión inválida." });
@@ -779,7 +802,11 @@ router.post("/codes/:accountId/open", (req, res) => {
   const account = codesAccountsFor(customer.phone).find(a => a.accountId === accountId);
   if (!account) return res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." });
 
-  const r = openClientCodeLink(customer.phone, accountId);
+  const action = String(req.body?.action ?? "").slice(0, 80);
+  if (getAccountCodeSource(accountId) === OZARK_ID && action && !(await ozarkOptionValid(account.platform, action))) {
+    return res.status(400).json({ message: "Esa opción no está disponible. Elige otra de la lista." });
+  }
+  const r = openClientCodeLink(customer.phone, accountId, action);
   if (!r.ok) return res.status(r.status).json({ message: r.message });
   res.json({ url: "/codigo/" + r.token + "?from=tienda", reused: r.reused, ...(r.reused ? {} : { remaining: r.remaining }) });
 });

@@ -1,3 +1,4 @@
+import { OZARK_ID } from "../services/ozark.service";
 import crypto from "crypto";
 import { Router } from "express";
 import axios from "axios";
@@ -742,6 +743,9 @@ router.post("/clients/:profileId/codes/open", (req, res) => {
     });
   }
 
+  if (info.sourceId === OZARK_ID) {
+    return res.status(409).json({ message: "Esta cuenta aún no tiene códigos automáticos en el panel mayorista. Escríbenos por Soporte." });
+  }
   const isTotp = info.sourceId === TOTP_SOURCE_ID;
   const minutes = isTotp ? 2 : codeWaitMinutes(info.sourceId, account.platform) > 1 ? 8 : 5;
   const wholesaler = findWholesalerById(wholesalerId);

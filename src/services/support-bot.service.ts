@@ -1,3 +1,4 @@
+import { OZARK_ID } from "./ozark.service";
 import {
   addMessage, closeChat, findChatByPhone, getChatById, getLastMessageOfType, getMessageById,
   hasCustomerMessageAfter, listBotChats, setBotState, setChatTag, setTyping,
@@ -344,6 +345,11 @@ async function startCodeLookup(chat: Chat, phone: string, accountId: number): Pr
   const sourceId = getAccountCodeSource(accountId);
   if (!sourceId || sourceId === TOTP_SOURCE_ID) {
     handoff(chat, `Para tu cuenta de ${account.platform} el código lo envía un asesor 👤. Ya le avisé, te escribirá por aquí en breve 🙌`);
+    return;
+  }
+
+  if (sourceId === OZARK_ID) {
+    say(chat.id, "En esta cuenta tú eliges qué solicitas 👇. Entra a liordark.com › Códigos, toca «Pedir código» y elige la opción. Si no te sale, te paso con un asesor.", [HUMAN_OPTION]);
     return;
   }
 

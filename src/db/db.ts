@@ -542,6 +542,8 @@ db.exec(`
 ensureColumn("code_links", "profile_id", "profile_id INTEGER");
 // 1 = Soporte le restableció el límite del día: esta consulta ya no cuenta.
 ensureColumn("code_links", "quota_reset", "quota_reset INTEGER NOT NULL DEFAULT 0");
+// Opción que el cliente eligió al pedir el código (hoy solo Ozark; vacío = la normal de la fuente).
+ensureColumn("code_links", "action", "action TEXT NOT NULL DEFAULT ''");
 
 // Links para que el cliente cambie su PIN (liordark.com/cambiar-pin/<token>).
 // Valen 10 min y se usan una sola vez.
