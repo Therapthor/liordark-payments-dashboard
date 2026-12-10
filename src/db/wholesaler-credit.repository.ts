@@ -18,6 +18,7 @@ export type LedgerEntryType =
   | "wipe_inactive"
   | "gift_course"
   | "manguito_key"
+  | "prorrateo"
   | "refund_admin"; // reembolso del admin al eliminar una cuenta del mayorista
 
 export type CreditChangeResult =

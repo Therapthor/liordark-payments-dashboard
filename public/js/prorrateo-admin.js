@@ -27,12 +27,16 @@
   function renderResult() {
     const box = $("pr-result");
     if (!found) { box.innerHTML = ""; return; }
-    const head = `<p style="margin:12px 0 6px"><b>Cliente ${esc(found.phone)}</b> · saldo actual: <b>${soles(found.balance)}</b></p>`;
-    if (!found.accounts.length) { box.innerHTML = head + `<p class="panel-hint">Este celular no tiene cuentas activas de la tienda.</p>`; return; }
+    const w = found.wholesaler;
+    const head = w
+      ? `<p style="margin:12px 0 6px"><b>🏪 Mayorista: ${esc(w.name)}</b> (${esc(found.phone)}) · saldo mayorista: <b>${soles(w.balance)}</b></p>`
+      : `<p style="margin:12px 0 6px"><b>Cliente ${esc(found.phone)}</b> · saldo actual: <b>${soles(found.balance)}</b></p>`;
+    if (!found.accounts.length) { box.innerHTML = head + `<p class="panel-hint">Este celular no tiene cuentas activas.</p>`; return; }
     box.innerHTML = head + found.accounts.map((a, i) => `
       <div class="panel" style="margin:8px 0;padding:12px" data-i="${i}">
+        ${a.wholesalerId != null ? `<div>🏪 Mayorista: <b>${esc(a.wholesalerName)}</b> · saldo mayorista: <b>${soles(a.currentBalance)}</b>${a.clientPhone ? ` · cliente final …${esc(a.clientPhone.slice(-3))}` : ""}</div>` : `<div class="panel-hint">Saldo de tienda: ${soles(a.currentBalance)}</div>`}
         <div><b>${esc(a.platform)}</b> · ${esc(a.accountEmail)} · perfil ${esc(a.profileName || "-")}</div>
-        <div class="panel-hint">Vence ${esc(a.expiresAt || "sin fecha")} · le quedan ${a.daysLeft} día(s) · sugerido ${soles(a.suggested)} (${soles(a.priceBase)} por ${a.periodDays} días)</div>
+        <div class="panel-hint">Vence ${esc(a.expiresAt || "sin fecha")} · le quedan ${a.daysLeft} día(s) · sugerido ${soles(a.suggested)} (${soles(a.priceBase)} por ${a.periodDays} días${a.wholesalerId != null ? ", precio mayorista" : ""})</div>
         <button type="button" class="btn-secondary btn-sm" data-act="pick" style="margin-top:8px">Elegir esta cuenta</button>
         <div data-form hidden style="margin-top:10px">
           <label class="panel-hint">Monto de saldo (S/)</label>
@@ -59,11 +63,11 @@
     const amount = Number(card.querySelector('[data-k="amount"]').value);
     const reason = card.querySelector('[data-k="reason"]').value;
     if (!Number.isFinite(amount) || amount < 0 || amount > 1000) return msg("El monto debe estar entre 0 y 1000.");
-    if (!confirm(`¿Dar de baja ${a.platform} (${a.accountEmail}) y dar ${soles(amount)} de saldo al cliente?\nLa cuenta se libera y no se puede deshacer.`)) return;
+    if (!confirm(`¿Dar de baja ${a.platform} (${a.accountEmail}) y dar ${soles(amount)} de saldo ${a.wholesalerId != null ? "al mayorista " + a.wholesalerName : "al cliente"}?\nLa cuenta se libera y no se puede deshacer.`)) return;
     try {
       const r = await call("POST", "/aplicar", { profileId: a.profileId, amount, reason });
       $("pr-result").innerHTML = `<div class="panel" style="margin:12px 0;padding:12px">
-        <p><b>Listo.</b> Se dio de baja la cuenta y se sumaron ${soles(r.prorrateo.amount)}. Saldo nuevo del cliente: <b>${soles(r.balance)}</b>.</p>
+        <p><b>Listo.</b> Se dio de baja la cuenta y se sumaron ${soles(r.prorrateo.amount)}. Saldo nuevo ${a.wholesalerId != null ? "del mayorista" : "del cliente"}: <b>${soles(r.balance)}</b>.</p>
         <button type="button" class="btn-primary" id="pr-wa-now">💬 Avisar por WhatsApp</button></div>`;
       $("pr-wa-now").addEventListener("click", () => openWa(r.prorrateo.id, r.waUrl));
       found = null; msg(""); loadHistory();
@@ -81,9 +85,9 @@
       const { items } = await call("GET", "/historial");
       if (!items.length) { box.innerHTML = `<p class="panel-hint">Todavía no hay prorrateos.</p>`; return; }
       box.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="text-align:left"><th>Fecha</th><th>Cliente</th><th>Plataforma</th><th>Días</th><th>Monto</th><th>WhatsApp</th></tr></thead><tbody>` +
+        <thead><tr style="text-align:left"><th>Fecha</th><th>Tipo</th><th>Celular</th><th>Plataforma</th><th>Días</th><th>Monto</th><th>WhatsApp</th></tr></thead><tbody>` +
         items.map(p => `<tr data-id="${p.id}" data-url="${esc(p.waUrl)}" style="border-top:1px solid var(--mp-line,#eee)">
-          <td>${esc(String(p.createdAt).slice(0, 10))}</td><td>${esc(p.phone)}</td>
+          <td>${esc(String(p.createdAt).slice(0, 10))}</td><td>${p.wholesalerId != null ? "Mayorista " + esc(p.wholesalerName) : "Tienda"}</td><td>${esc(p.phone)}</td>
           <td>${esc(p.platform)}</td><td>${p.daysLeft}</td><td>${soles(p.amount)}</td>
           <td>${p.waSentAt ? "✅ Enviado" : "⏳ Pendiente"} <button type="button" class="btn-secondary btn-sm" data-act="wa">💬</button></td></tr>`).join("") +
         `</tbody></table></div>`;

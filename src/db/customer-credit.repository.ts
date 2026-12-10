@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db, ensureColumn } from "./db";
 
 // ─────────────────────────────────────────────────────────────
 // SALDO A FAVOR DEL CLIENTE (tienda liordark.com).
@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS customer_credit_holds (
 );
 `);
 
+// Prorrateo de perfiles de mayorista: el saldo va al mayorista (wholesaler_credit_ledger).
+ensureColumn("prorrateos", "wholesaler_id", "wholesaler_id INTEGER");
+ensureColumn("prorrateos", "client_suffix", "client_suffix TEXT NOT NULL DEFAULT ''"); // últimos 3 dígitos del cliente final
+
 const HOLD_MINUTES = 15;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const last9 = (phone: string): string => String(phone ?? "").replace(/\D/g, "").slice(-9);
@@ -53,6 +57,7 @@ export type Prorrateo = {
   id: number; phone: string; platform: string; accountEmail: string; profileName: string;
   expiresAt: string | null; daysLeft: number; priceBase: number; periodDays: number;
   amount: number; reason: string; createdAt: string; waSentAt: string | null;
+  wholesalerId: number | null; clientSuffix: string;
 };
 
 function mapProrrateo(r: any): Prorrateo {
@@ -60,6 +65,7 @@ function mapProrrateo(r: any): Prorrateo {
     id: r.id, phone: r.phone, platform: r.platform, accountEmail: r.account_email, profileName: r.profile_name,
     expiresAt: r.expires_at, daysLeft: r.days_left, priceBase: r.price_base, periodDays: r.period_days,
     amount: r.amount, reason: r.reason, createdAt: r.created_at, waSentAt: r.wa_sent_at,
+    wholesalerId: r.wholesaler_id ?? null, clientSuffix: r.client_suffix ?? "",
   };
 }
 
@@ -138,11 +144,11 @@ export function settlePaidHolds(): number {
   return n;
 }
 
-export function insertProrrateo(p: Omit<Prorrateo, "id" | "createdAt" | "waSentAt">): number {
+export function insertProrrateo(p: Omit<Prorrateo, "id" | "createdAt" | "waSentAt" | "wholesalerId" | "clientSuffix"> & { wholesalerId?: number | null; clientSuffix?: string }): number {
   const info = db.prepare(`
-    INSERT INTO prorrateos (phone, platform, account_email, profile_name, expires_at, days_left, price_base, period_days, amount, reason)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(p.phone, p.platform, p.accountEmail, p.profileName, p.expiresAt, p.daysLeft, p.priceBase, p.periodDays, p.amount, p.reason);
+    INSERT INTO prorrateos (phone, platform, account_email, profile_name, expires_at, days_left, price_base, period_days, amount, reason, wholesaler_id, client_suffix)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(p.phone, p.platform, p.accountEmail, p.profileName, p.expiresAt, p.daysLeft, p.priceBase, p.periodDays, p.amount, p.reason, p.wholesalerId ?? null, p.clientSuffix ?? "");
   return Number(info.lastInsertRowid);
 }
 
