@@ -1446,3 +1446,21 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 /* Cuenta comprada dentro de un combo (Mis cuentas). */
 .success-account-combo { margin: 0 14px; padding: 8px 12px; border-radius: 12px; background: var(--mango-soft, #fff3d6); color: var(--ink, #3b2a12); font-size: 13px; line-height: 1.35; }
 .success-account-combo b { font-weight: 800; }
+
+/* ─── Saldo a favor (prorrateos) — diseño «billetera mango» ─── */
+.credit-wallet { position: relative; overflow: hidden; margin: 0 0 16px; padding: 18px 20px; border-radius: 24px;
+  background: linear-gradient(135deg, #FFD65C, var(--mango-deep)); color: #3B2405; display: flex; flex-direction: column; gap: 2px;
+  box-shadow: 0 14px 28px -20px rgba(160, 90, 0, .7); }
+.credit-wallet::after { content: ""; position: absolute; right: -34px; top: -34px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.25); }
+.credit-wallet-k { font-family: var(--font-display); font-weight: 800; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
+.credit-wallet-amt { font-family: var(--font-display); font-weight: 800; font-size: 38px; line-height: 1.1; }
+.credit-wallet-t { font-size: 13.5px; font-weight: 700; }
+.credit-chip { display: inline-flex; align-self: flex-start; gap: 4px; margin-top: 4px; padding: 4px 9px; border-radius: 99px;
+  background: #FFF3CC; color: #7a4b00; font-family: var(--font-display); font-weight: 800; font-size: 11.5px; }
+.product-price-credit s { display: block; font-size: 12px; font-weight: 700; color: var(--muted); text-decoration: line-through; line-height: 1; }
+.product-price-credit { color: var(--leaf); }
+.credit-breakdown { margin: 10px 0 4px; padding: 10px 14px; border-radius: 16px; background: #fff; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.credit-breakdown > div { display: flex; justify-content: space-between; gap: 10px; }
+.credit-breakdown b { font-family: var(--font-display); }
+.credit-breakdown-used { color: #a86a00; }
+.credit-breakdown-tot { border-top: 1px dashed var(--border); padding-top: 8px; font-size: 15.5px; }

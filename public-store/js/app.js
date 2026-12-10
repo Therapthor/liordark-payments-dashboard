@@ -1083,6 +1083,21 @@
   // la card es clicable (role=button) y abre el mismo modal de detalle,
   // que ya trae su botón Comprar/Reservar listo. Lo único que diferencia
   // Exclusivos de Perfiles es la etiqueta flotando sobre la foto.
+  // Saldo a favor del cliente (prorrateos): se ve en cada producto como
+  // precio tachado → precio con saldo (diseño «billetera mango»).
+  let storeCredit = 0;
+  async function refreshStoreCredit() {
+    try { const r = await api("/credit"); storeCredit = Math.max(0, Number(r && r.balance) || 0); } catch { storeCredit = 0; }
+    return storeCredit;
+  }
+  function creditPrice(price) {
+    const base = parseFloat(String(price || "").replace(",", "."));
+    if (!(storeCredit > 0) || !(base > 1)) return null;
+    const total = Math.max(Math.round((base - storeCredit) * 100) / 100, 1);
+    const used = Math.round((base - total) * 100) / 100;
+    return used > 0 ? { total, used } : null;
+  }
+
   function productCardHtml(p, kind, opts) {
     const annual     = isAnnual(p);
     const exclusive  = !!(opts && opts.exclusive);
@@ -1097,6 +1112,7 @@
     // El precio se ve siempre, con o sin sesión — el registro rápido
     // (celular + PIN) se pide recién al tocar Comprar (ver requireAuth).
     // El «botón» es solo la cara visible: la card entera abre el detalle.
+    const cp = kind === "platform" && !outOfStock ? creditPrice(p.price) : null;
     const stockHtml = outOfStock
       ? `<span class="product-stock product-stock-out">${CLOCK_SVG}Subiendo stock</span>`
       : '<span class="product-stock"><i></i>Disponible</span>';
@@ -1110,8 +1126,11 @@
         <div class="product-body">
           <span class="product-title">${escapeHtml(title)}</span>
           ${stockHtml}
+          ${cp ? `<span class="credit-chip">🥭 −S/ ${cp.used.toFixed(2)} con tu saldo</span>` : ""}
           <div class="product-buy-row">
-            <span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>
+            ${cp
+              ? `<span class="product-price-big product-price-credit"><s>S/ ${escapeHtml(p.price)}</s><small>S/</small>${escapeHtml(cp.total.toFixed(2))}</span>`
+              : `<span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>`}
             <span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>
           </div>
         </div>
@@ -1153,6 +1172,7 @@
       }
       empty.hidden = true;
 
+      await refreshStoreCredit();
       const sortedProducts = [...(products || [])].sort((a, b) => parseFloat(a.price) - parseFloat(b.price));
       cachedProducts = sortedProducts;
       try { paintBandArt(); } catch { /* solo decorativo */ }
@@ -1536,7 +1556,7 @@
       await ensureYapeInfo();
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
-      showCreditNote(order.creditUsed);
+      showCreditNote(order.creditUsed, order.amount);
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
@@ -2263,7 +2283,7 @@
 
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
-      showCreditNote(order.creditUsed);
+      showCreditNote(order.creditUsed, order.amount);
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
@@ -2886,28 +2906,36 @@
   function showDashboardCredit(activeList, balance) {
     let el = document.getElementById("dashboard-credit-note");
     if (!el) {
-      el = document.createElement("p");
+      el = document.createElement("div");
       el.id = "dashboard-credit-note";
-      el.className = "muted";
-      el.style.cssText = "background:#fff7e0;border-radius:10px;padding:10px 12px;font-weight:600";
+      el.className = "credit-wallet";
       activeList.parentNode.insertBefore(el, activeList);
     }
     const n = Number(balance) || 0;
     el.hidden = n <= 0;
-    el.textContent = n > 0 ? "💰 Tienes S/ " + n.toFixed(2) + " de saldo a favor: se descuenta solo en tu próxima compra." : "";
+    el.innerHTML = n > 0
+      ? `<span class="credit-wallet-k">💰 Saldo a favor</span><b class="credit-wallet-amt">S/ ${n.toFixed(2)}</b><span class="credit-wallet-t">Se descuenta solo en tu próxima compra.</span>`
+      : "";
+    // El catálogo muestra el precio con saldo: se repinta si cambió.
+    if (Math.abs(n - storeCredit) > 0.001) { storeCredit = n; if (cachedProducts.length) loadCatalog(); }
   }
-  function showCreditNote(used) {
+  function showCreditNote(used, amount) {
     let el = document.getElementById("checkout-credit-note");
     if (!el) {
-      el = document.createElement("p");
+      el = document.createElement("div");
       el.id = "checkout-credit-note";
-      el.className = "muted";
-      el.style.fontWeight = "600";
+      el.className = "credit-breakdown";
       document.getElementById("checkout-amount").closest(".checkout-amount-row").after(el);
     }
     const n = Number(used) || 0;
+    const pay = parseFloat(String(amount || "").replace(",", ".")) || 0;
     el.hidden = n <= 0;
-    el.textContent = n > 0 ? "Se descontaron S/ " + n.toFixed(2) + " de tu saldo." : "";
+    el.innerHTML = n > 0
+      ? `<div><span>Precio</span><b>S/ ${(pay + n).toFixed(2)}</b></div>
+         <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${n.toFixed(2)}</b></div>
+         <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${pay.toFixed(2)}</b></div>`
+      : "";
+    if (n > 0) { storeCredit = Math.max(0, storeCredit - n); }
   }
 
   function adBeginCheckout(id, name, amount, orderName) {

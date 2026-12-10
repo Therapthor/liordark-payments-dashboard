@@ -787,6 +787,15 @@ router.post("/codes/:accountId/open", (req, res) => {
 // GET /api/store/dashboard — cuentas activas del cliente logueado, con
 // días restantes. El checkout de la web hace polling acá para saber si
 // ya le llegó la cuenta que acaba de pagar (no hay WhatsApp que le avise).
+// Saldo a favor disponible (prorrateos) — la tienda lo usa para mostrar el
+// precio con descuento en cada producto (diseño «billetera mango»).
+router.get("/credit", (req, res) => {
+  const customer = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ balance: availableCredit(customer.phone) });
+});
+
 router.get("/dashboard", (req, res) => {
   const customerId = (req as RequestWithCustomer).customerId;
   const customer   = findCustomerById(customerId);
