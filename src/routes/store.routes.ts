@@ -49,6 +49,7 @@ import { plansFor, planFor, savePlanOrder, money } from "../services/plans.servi
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { suspiciousReason, autoBlockCustomer, clientIp } from "../services/security.service";
 import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
+import { availableCredit, holdCredit, settleHold } from "../db/customer-credit.repository";
 import { saleLinkStatus, saleLinkForCustomer } from "./sale-links.routes";
 import { findSaleLink, saleLinkState, isSaleLinkUsable, addSaleLinkOrder } from "../db/sale-links.repository";
 import { saveStoreWebOrder, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
@@ -702,6 +703,7 @@ router.get("/orders/:orderName/status", (req, res) => {
   const status = storeOrderPaymentStatus(orderName, customerId);
   if (!status.found) return res.status(404).json({ message: "Ese pedido no es de tu cuenta." });
   res.setHeader("Cache-Control", "no-store");
+  if (status.paid) { try { settleHold(orderName); } catch (err) { console.error("saldo:", err); } } // saldo usado en esta orden
   res.json({ paid: status.paid });
 });
 
@@ -819,7 +821,7 @@ router.get("/dashboard", (req, res) => {
   // Vencidas — sin password, ver listArchivedAccountsByPhone.
   const expiredAccounts = listArchivedAccountsByPhone(customer.phone);
 
-  res.json({ accounts, expiredAccounts });
+  res.json({ accounts, expiredAccounts, credit: { balance: availableCredit(customer.phone) } });
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -1011,6 +1013,23 @@ router.post("/checkout", async (req, res) => {
     customComboTotalPrice = Math.round(sum * (1 - rate) * 100) / 100;
   }
 
+  // Saldo a favor (prorrateos): se descuenta del precio de una plataforma o de un combo armado
+  // (no de combos de catálogo ni renovaciones). El Yape necesita al menos S/ 1.
+  let creditUsed = 0;
+  let finalPlatformPrice: number | undefined;
+  const saldo = availableCredit(customer.phone);
+  if (saldo > 0) {
+    let base = 0;
+    if (platform) {
+      base = plan ? plan.price : Math.round(parseFloat(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0"));
+    } else if (customComboPlatforms) base = customComboTotalPrice;
+    if (Number.isFinite(base) && base > 1) {
+      const total = Math.max(Math.round((base - saldo) * 100) / 100, 1);
+      creditUsed = Math.round((base - total) * 100) / 100;
+      if (platform) finalPlatformPrice = total; else customComboTotalPrice = total;
+    }
+  }
+
   try {
     // normalizePeruPhone por si el customer.phone quedó guardado sin el
     // "51" (cuenta creada antes del fix, o dato viejo) — igual que en
@@ -1021,7 +1040,8 @@ router.post("/checkout", async (req, res) => {
         phone: normalizePeruPhone(customer.phone),
         ...emailOnlyFlag(customer.phone),
         platform, comboId, clientEmail, clientPassword,
-        ...(plan ? { planPrice: plan.price, planMonths: plan.months } : {}),
+        ...(plan ? { planPrice: finalPlatformPrice ?? plan.price, planMonths: plan.months }
+          : finalPlatformPrice !== undefined ? { planPrice: finalPlatformPrice } : {}),
         customCombo: customComboPlatforms
           ? {
               platforms:  customComboPlatforms,
@@ -1046,7 +1066,10 @@ router.post("/checkout", async (req, res) => {
         addSaleLinkOrder(sl.code, String(response.data.orderName));
       }
     }
-    res.json({ orderName: response.data.orderName, amount: response.data.amount });
+    if (creditUsed > 0 && response.data?.orderName) {
+      try { holdCredit(String(response.data.orderName), customer.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
+    }
+    res.json({ orderName: response.data.orderName, amount: response.data.amount, ...(creditUsed > 0 ? { creditUsed } : {}) });
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
     res.status(err?.response?.status || 502).json({ message });

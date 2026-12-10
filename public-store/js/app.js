@@ -1536,6 +1536,7 @@
       await ensureYapeInfo();
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
+      showCreditNote(order.creditUsed);
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
@@ -2130,8 +2131,9 @@
     const expiredList = document.getElementById("dashboard-expired-list");
 
     try {
-      const { accounts, expiredAccounts } = await api("/dashboard");
+      const { accounts, expiredAccounts, credit } = await api("/dashboard");
       cachedDashboard = accounts || [];
+      showDashboardCredit(activeList, credit && credit.balance);
 
       if (cachedDashboard.length === 0) {
         activeList.innerHTML = "";
@@ -2179,6 +2181,7 @@
         body: { phone: currentPhone, platform, clientEmail, clientPassword, accountEmail: target && target.email, profileName: target && target.profileName },
       });
       await ensureYapeInfo();
+      showCreditNote(0);
 
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
@@ -2260,6 +2263,7 @@
 
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
+      showCreditNote(order.creditUsed);
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
@@ -2878,6 +2882,34 @@
       value: isFinite(value) ? value : undefined,
     };
   }
+  // Saldo a favor (prorrateos): aviso arriba de «Mis cuentas» y nota en la pantalla de pago.
+  function showDashboardCredit(activeList, balance) {
+    let el = document.getElementById("dashboard-credit-note");
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "dashboard-credit-note";
+      el.className = "muted";
+      el.style.cssText = "background:#fff7e0;border-radius:10px;padding:10px 12px;font-weight:600";
+      activeList.parentNode.insertBefore(el, activeList);
+    }
+    const n = Number(balance) || 0;
+    el.hidden = n <= 0;
+    el.textContent = n > 0 ? "💰 Tienes S/ " + n.toFixed(2) + " de saldo a favor: se descuenta solo en tu próxima compra." : "";
+  }
+  function showCreditNote(used) {
+    let el = document.getElementById("checkout-credit-note");
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "checkout-credit-note";
+      el.className = "muted";
+      el.style.fontWeight = "600";
+      document.getElementById("checkout-amount").closest(".checkout-amount-row").after(el);
+    }
+    const n = Number(used) || 0;
+    el.hidden = n <= 0;
+    el.textContent = n > 0 ? "Se descontaron S/ " + n.toFixed(2) + " de tu saldo." : "";
+  }
+
   function adBeginCheckout(id, name, amount, orderName) {
     adCheckout = { params: adContent(id, name, amount), eventId: orderName ? "pay-" + orderName : undefined };
     adTrack("InitiateCheckout", adCheckout.params);

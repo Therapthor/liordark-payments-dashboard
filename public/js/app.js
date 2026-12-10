@@ -436,7 +436,7 @@
   // "Configuración" tiene su propio sub-menú (Catálogo / Métodos de pago /
   // Proveedores) — se maneja aparte del menú principal de arriba.
   const ADMIN_CONFIG_SECTION_KEY = "ldp_admin_config_section";
-  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "mail", "backup", "soporte-ia", "telegram", "temporadas"];
+  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "mail", "backup", "soporte-ia", "telegram", "temporadas", "prorrateo"];
 
   function switchConfigSection(section) {
     try { localStorage.setItem(ADMIN_CONFIG_SECTION_KEY, section); } catch { /* localStorage bloqueado */ }
@@ -454,6 +454,7 @@
     document.getElementById("config-section-soporte-ia").hidden      = section !== "soporte-ia";
     document.getElementById("config-section-telegram").hidden        = section !== "telegram";
     document.getElementById("config-section-temporadas").hidden      = section !== "temporadas";
+    document.getElementById("config-section-prorrateo").hidden       = section !== "prorrateo";
     document.querySelectorAll(".config-subnav-item[data-config-section]").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.configSection === section);
     });
@@ -464,6 +465,7 @@
     if (section === "security" && window.LiordarkSecurity) window.LiordarkSecurity.load();
     if (section === "avisos" && window.LiordarkAvisos) window.LiordarkAvisos.load();
     if (section === "temporadas" && window.LiordarkTemporadas) window.LiordarkTemporadas.load();
+    if (section === "prorrateo" && window.LiordarkProrrateo) window.LiordarkProrrateo.load();
     if (section === "reviews" && window.LiordarkReviews) window.LiordarkReviews.load();
     if (section === "mail" && window.LiordarkMail) window.LiordarkMail.load();
     if (section === "backup" && window.LiordarkBackup) window.LiordarkBackup.load();

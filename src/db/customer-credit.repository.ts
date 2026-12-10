@@ -1,0 +1,160 @@
+import { db } from "./db";
+
+// ─────────────────────────────────────────────────────────────
+// SALDO A FAVOR DEL CLIENTE (tienda liordark.com).
+//   · customer_credit_ledger: movimientos (+ suma / − uso). Saldo = suma por
+//     los últimos 9 dígitos del celular. Nunca negativo.
+//   · prorrateos: bajas de cuenta con reembolso proporcional (siempre como saldo).
+//   · customer_credit_holds: reserva del saldo mientras el cliente paga su orden
+//     (cuenta como «en uso» solo 15 minutos; al confirmarse el pago pasa a 'uso').
+// ─────────────────────────────────────────────────────────────
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS customer_credit_ledger (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone       TEXT NOT NULL,
+  amount      REAL NOT NULL,
+  kind        TEXT NOT NULL,
+  order_name  TEXT,
+  prorrateo_id INTEGER,
+  note        TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_credit_ledger_phone ON customer_credit_ledger(phone);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_ledger_uso ON customer_credit_ledger(order_name) WHERE kind = 'uso';
+CREATE TABLE IF NOT EXISTS prorrateos (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone         TEXT NOT NULL,
+  platform      TEXT NOT NULL,
+  account_email TEXT NOT NULL DEFAULT '',
+  profile_name  TEXT NOT NULL DEFAULT '',
+  expires_at    TEXT,
+  days_left     INTEGER NOT NULL DEFAULT 0,
+  price_base    REAL NOT NULL DEFAULT 0,
+  period_days   INTEGER NOT NULL DEFAULT 30,
+  amount        REAL NOT NULL DEFAULT 0,
+  reason        TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  wa_sent_at    TEXT
+);
+CREATE TABLE IF NOT EXISTS customer_credit_holds (
+  order_name TEXT PRIMARY KEY,
+  phone      TEXT NOT NULL,
+  amount     REAL NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
+const HOLD_MINUTES = 15;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+export const last9 = (phone: string): string => String(phone ?? "").replace(/\D/g, "").slice(-9);
+
+export type Prorrateo = {
+  id: number; phone: string; platform: string; accountEmail: string; profileName: string;
+  expiresAt: string | null; daysLeft: number; priceBase: number; periodDays: number;
+  amount: number; reason: string; createdAt: string; waSentAt: string | null;
+};
+
+function mapProrrateo(r: any): Prorrateo {
+  return {
+    id: r.id, phone: r.phone, platform: r.platform, accountEmail: r.account_email, profileName: r.profile_name,
+    expiresAt: r.expires_at, daysLeft: r.days_left, priceBase: r.price_base, periodDays: r.period_days,
+    amount: r.amount, reason: r.reason, createdAt: r.created_at, waSentAt: r.wa_sent_at,
+  };
+}
+
+/** Saldo del cliente (suma del ledger), nunca negativo. */
+export function creditBalance(phone: string): number {
+  const d = last9(phone);
+  if (!d) return 0;
+  const row = db.prepare(`SELECT COALESCE(SUM(amount), 0) AS s FROM customer_credit_ledger WHERE substr(phone, -9) = ?`).get(d) as { s: number };
+  return Math.max(0, r2(row.s));
+}
+
+function activeHolds(phone: string): number {
+  const d = last9(phone);
+  if (!d) return 0;
+  const row = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) AS s FROM customer_credit_holds
+    WHERE substr(phone, -9) = ? AND created_at > datetime('now', '-${HOLD_MINUTES} minutes')
+  `).get(d) as { s: number };
+  return row.s;
+}
+
+/** Saldo que el cliente puede usar ahora: saldo − reservas vigentes. */
+export function availableCredit(phone: string): number {
+  return Math.max(0, r2(creditBalance(phone) - activeHolds(phone)));
+}
+
+export function addCreditMovement(phone: string, amount: number, kind: "prorrateo" | "uso" | "ajuste", opts: { orderName?: string; prorrateoId?: number; note?: string } = {}): void {
+  db.prepare(`INSERT INTO customer_credit_ledger (phone, amount, kind, order_name, prorrateo_id, note) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(phone.replace(/\D/g, ""), r2(amount), kind, opts.orderName ?? null, opts.prorrateoId ?? null, opts.note ?? "");
+}
+
+/** Ajuste manual: puede ser negativo, pero el saldo nunca queda bajo 0. */
+export function adjustCredit(phone: string, amount: number, note: string): number {
+  const run = db.transaction(() => {
+    const bal = creditBalance(phone);
+    if (bal + amount < -0.001) throw new Error("El saldo no puede quedar negativo (saldo actual S/ " + bal.toFixed(2) + ").");
+    addCreditMovement(phone, amount, "ajuste", { note });
+    return creditBalance(phone);
+  });
+  return run();
+}
+
+/** Reserva `amount` del saldo para una orden (la que se está pagando). */
+export function holdCredit(orderName: string, phone: string, amount: number): void {
+  if (!orderName || amount <= 0) return;
+  db.prepare(`INSERT OR REPLACE INTO customer_credit_holds (order_name, phone, amount) VALUES (?, ?, ?)`)
+    .run(orderName, phone.replace(/\D/g, ""), r2(amount));
+}
+
+/** Pago confirmado: la reserva pasa a movimiento 'uso' (negativo) y se borra. Idempotente. */
+export function settleHold(orderName: string): boolean {
+  if (!orderName) return false;
+  const run = db.transaction(() => {
+    const h = db.prepare(`SELECT phone, amount FROM customer_credit_holds WHERE order_name = ?`).get(orderName) as { phone: string; amount: number } | undefined;
+    if (!h) return false;
+    db.prepare(`DELETE FROM customer_credit_holds WHERE order_name = ?`).run(orderName);
+    const used = Math.min(h.amount, creditBalance(h.phone));
+    if (used > 0) addCreditMovement(h.phone, -used, "uso", { orderName, note: "Descuento en compra" });
+    return used > 0;
+  });
+  return run();
+}
+
+/** Barrido: convierte las reservas cuya orden ya está pagada y borra las de más de 2 días sin pago. */
+export function settlePaidHolds(): number {
+  const holds = db.prepare(`SELECT order_name FROM customer_credit_holds`).all() as { order_name: string }[];
+  let n = 0;
+  for (const h of holds) {
+    const paid = !!db.prepare(`
+      SELECT 1 WHERE EXISTS (SELECT 1 FROM payments WHERE order_name = ? AND status = 'matched')
+        OR EXISTS (SELECT 1 FROM pending_orders_log WHERE order_name = ? AND payment_confirmed = 1)
+    `).get(h.order_name, h.order_name);
+    if (paid && settleHold(h.order_name)) n++;
+  }
+  db.prepare(`DELETE FROM customer_credit_holds WHERE created_at < datetime('now', '-2 days')`).run();
+  return n;
+}
+
+export function insertProrrateo(p: Omit<Prorrateo, "id" | "createdAt" | "waSentAt">): number {
+  const info = db.prepare(`
+    INSERT INTO prorrateos (phone, platform, account_email, profile_name, expires_at, days_left, price_base, period_days, amount, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(p.phone, p.platform, p.accountEmail, p.profileName, p.expiresAt, p.daysLeft, p.priceBase, p.periodDays, p.amount, p.reason);
+  return Number(info.lastInsertRowid);
+}
+
+export function getProrrateo(id: number): Prorrateo | null {
+  const r = db.prepare(`SELECT * FROM prorrateos WHERE id = ?`).get(id);
+  return r ? mapProrrateo(r) : null;
+}
+
+export function listProrrateos(limit = 200): Prorrateo[] {
+  return (db.prepare(`SELECT * FROM prorrateos ORDER BY id DESC LIMIT ?`).all(limit) as any[]).map(mapProrrateo);
+}
+
+export function markProrrateoWaSent(id: number): void {
+  db.prepare(`UPDATE prorrateos SET wa_sent_at = COALESCE(wa_sent_at, datetime('now')) WHERE id = ?`).run(id);
+}

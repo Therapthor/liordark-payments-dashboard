@@ -28,6 +28,8 @@ import stockRoutes from "./routes/stock.routes";
 import renewalsRoutes from "./routes/renewals.routes";
 import botFlowRoutes from "./routes/bot-flow.routes";
 import temporadasRoutes, { storeBannerHandler } from "./routes/temporadas.routes";
+import prorrateoRoutes from "./routes/prorrateo.routes";
+import { settlePaidHolds } from "./db/customer-credit.repository";
 import avisosRoutes, { storeAvisoHandler, wholesaleAvisoHandler, avisoImageHandler } from "./routes/avisos.routes";
 import reviewsRoutes from "./routes/reviews.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
@@ -147,6 +149,7 @@ apiRouter.use("/auth", authRoutes);
 // Avisos (ventana con imagen): la arma el admin; la leen la tienda y el mayorista.
 apiRouter.use("/avisos", requireAuth, avisosRoutes);
 apiRouter.use("/temporadas", requireAuth, temporadasRoutes);
+apiRouter.use("/prorrateo", requireAuth, prorrateoRoutes);
 apiRouter.use("/reviews", requireAuth, reviewsRoutes);
 apiRouter.use("/mail", requireAuth, mailConnectionsRoutes);
 apiRouter.use("/masivo", requireAuth, masivoRoutes);
@@ -476,6 +479,8 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
 
   runArchiveExpiredAccounts();
   setInterval(runArchiveExpiredAccounts, ARCHIVE_INTERVAL_MS);
+  // Saldo a favor: reservas de órdenes ya pagadas pasan a «uso» (respaldo del aviso del bot).
+  setInterval(() => { try { settlePaidHolds(); } catch (err: any) { console.error("⚠️ saldo:", err?.message); } }, 60_000);
 
   // Curso: pedidos que nunca se pagaron (más de 1 día) se borran.
   const cleanCourse = () => { try { cleanOldPendingPurchases(); cleanOldCodeLinks(); cleanPinLinks(); cleanThrottleAndCodes(); cleanSmsPinData(); cleanOldUnlockRequests(); cleanOldPlanOrders(); cleanOldLoginTraces(); cleanOldIpFailures(); } catch { /* no crítico */ } };

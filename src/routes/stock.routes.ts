@@ -1,4 +1,5 @@
 import { sameSecret } from "../utils/safe-compare.util";
+import { settleHold } from "../db/customer-credit.repository";
 import { Router } from "express";
 import { env } from "../config/env";
 import { listCatalogProducts } from "../db/catalog.repository";
@@ -273,6 +274,7 @@ router.post("/pending-orders", (req, res) => {
 
 router.post("/pending-orders/:orderName/confirm-payment", (req, res) => {
   const { found } = confirmPendingOrderPayment(req.params.orderName);
+  try { settleHold(req.params.orderName); } catch (err: any) { console.error("⚠️ saldo:", err?.message); } // saldo a favor usado en esta orden
   res.json({ success: true, found });
 });
 
