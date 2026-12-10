@@ -59,6 +59,7 @@
   const LEDGER_TYPE_LABEL = {
     topup_yape:            "Recarga Yape",
     gift_course:            "Regalo curso",
+    prorrateo:              "Reembolso por prorrateo",
     topup_manual_admin:    "Ajuste manual (+)",
     debit_manual_admin:    "Ajuste manual (-)",
     purchase_profile:      "Compra de perfil",
