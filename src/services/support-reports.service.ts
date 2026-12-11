@@ -56,7 +56,7 @@ export type ReportableAccount = {
 export function listReportableAccounts(phone: string): ReportableAccount[] {
   const today = limaTodayISO();
   const seen = new Set<string>();
-  return listAccountsByClientPhone(phone)
+  return listAccountsByClientPhone(phone, { retailOnly: true })
     .filter(a => !a.expiresAt || a.expiresAt >= today)
     .filter(a => {
       const key = a.platform.toUpperCase() + "|" + a.email.toLowerCase();
@@ -108,7 +108,7 @@ export function reportClientProblem(phone: string, platform: string, email: stri
   if (countTicketsTodayForClient(phone) >= MAX_REPORTS_PER_DAY) {
     return { ok: false, status: 429, message: "Ya enviaste varios reportes hoy ✋. Los estamos revisando: síguelos en «Mis reportes»." };
   }
-  const profile = listAccountsByClientPhone(phone)
+  const profile = listAccountsByClientPhone(phone, { retailOnly: true })
     .find(a => a.platform.toUpperCase() === account.platform.toUpperCase() && a.email === account.email);
   const ticket = createSupportTicket({
     clientPhone: phone, wholesalerId: null, platform: account.platform, accountEmail: account.email,

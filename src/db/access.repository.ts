@@ -1227,7 +1227,7 @@ function last9(digits: string): string {
   return digits.slice(-9);
 }
 
-export function listAccountsByClientPhone(clientPhone: string): CustomerAccount[] {
+export function listAccountsByClientPhone(clientPhone: string, opts: { retailOnly?: boolean } = {}): CustomerAccount[] {
   const digits = clientPhone.replace(/\D/g, "");
   if (!digits) return [];
 
@@ -1243,7 +1243,7 @@ export function listAccountsByClientPhone(clientPhone: string): CustomerAccount[
            COALESCE(p.order_ref, '') AS orderRef
     FROM access_profiles p
     JOIN access_accounts a ON a.id = p.account_id
-    WHERE substr(p.client_phone, -9) = ?
+    WHERE substr(p.client_phone, -9) = ?${opts.retailOnly ? " AND p.wholesaler_id IS NULL" : ""}
   `).all(last9(digits)) as CustomerAccount[];
 
   // Reemplazos manuales de Soporte (garantía sin cuenta real en Accesos —

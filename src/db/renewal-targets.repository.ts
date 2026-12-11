@@ -42,6 +42,7 @@ export function renewalCandidates(phone: string, platform: string): RenewalCandi
     FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
     WHERE UPPER(TRIM(a.platform)) = UPPER(TRIM(?)) AND p.client_phone != ''
       AND COALESCE(p.order_ref, '') NOT LIKE 'combo:%'
+      AND p.wholesaler_id IS NULL -- lo de un mayorista lo renueva solo el mayorista, desde su panel
   `).all(platform) as RenewalCandidate[];
   return rows
     .filter(r => last9(r.clientPhone) === d9)

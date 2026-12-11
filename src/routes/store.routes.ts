@@ -213,7 +213,7 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
   const target = pickRenewalProfile(phone, platform, accountEmail, profileName);
   if (!target) {
     // Cuenta de un combo: se renueva el combo completo el día que vence.
-    const inCombo = listAccountsByClientPhone(phone).some(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase() && (a.orderRef ?? "").startsWith("combo:"));
+    const inCombo = listAccountsByClientPhone(phone, { retailOnly: true }).some(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase() && (a.orderRef ?? "").startsWith("combo:"));
     if (inCombo) return res.status(409).json({ message: "Esta cuenta es parte de un combo: el combo se renueva completo el día que vence (botón «Renovar combo» en Mis cuentas) y recibes credenciales nuevas." });
     return res.status(404).json({ message: "No encontramos esa cuenta para este celular." });
   }
@@ -668,7 +668,7 @@ router.use(requireCustomerSession);
 // Reseña del cliente (una por cliente; solo con alguna compra). Queda
 // pendiente hasta que el dueño la publica en Configuración › Reseñas.
 function hasPurchased(phone: string): boolean {
-  try { return listAccountsByClientPhone(phone).length > 0 || listArchivedAccountsByPhone(phone).length > 0; }
+  try { return listAccountsByClientPhone(phone, { retailOnly: true }).length > 0 || listArchivedAccountsByPhone(phone).length > 0; }
   catch { return false; }
 }
 router.get("/my-review", (req, res) => {
@@ -833,7 +833,7 @@ router.get("/dashboard", (req, res) => {
   // support: reporte abierto de esa cuenta (Mis cuentas la marca en rojo).
   // combo: las cuentas compradas juntas en un combo — se ven como combo y se
   // renuevan completas el día que vencen (compra nueva, credenciales nuevas).
-  const all = listAccountsByClientPhone(customer.phone);
+  const all = listAccountsByClientPhone(customer.phone, { retailOnly: true });
   const combos = new Map<string, { platforms: string[]; daysLeft: number | null }>();
   for (const a of all) {
     if (!a.orderRef || !a.orderRef.startsWith("combo:")) continue;

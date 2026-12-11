@@ -216,7 +216,7 @@ function matchOptionByText(text: string, options: BotOption[]): BotOption | null
 function activeAccounts(phone: string): { platform: string; email: string }[] {
   const today = limaTodayISO();
   const seen = new Set<string>();
-  return listAccountsByClientPhone(phone)
+  return listAccountsByClientPhone(phone, { retailOnly: true })
     .filter(a => !a.expiresAt || a.expiresAt >= today)
     .filter(a => {
       const key = a.platform.toUpperCase() + "|" + a.email.toLowerCase();
