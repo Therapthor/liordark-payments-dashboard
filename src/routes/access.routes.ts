@@ -1,3 +1,4 @@
+import { OZARK_ID, ozarkOptionsFor } from "../services/ozark.service";
 import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
 import { findCustomerByEmail } from "../db/customer.repository";
 import { Router } from "express";
@@ -866,6 +867,14 @@ function adminOnlyValue(sourceId: string | null, value: string): boolean {
 // todo. Si la fuente tiene sub-acciones (ver listSourceActions),
 // body.actionId dice cuál puntual consultar — si no se manda, cae a la
 // consulta normal (prueba todas).
+// Ozark: el admin también elige la opción (código, hogar, TV…) antes de buscar.
+router.get("/codes/:accountId/ozark-options", async (req, res) => {
+  const account = getAccountById(Number(req.params.accountId));
+  if (!account || account.codeSource !== OZARK_ID) { res.json({ options: [] }); return; }
+  try { res.json({ options: await ozarkOptionsFor(account.platform) }); }
+  catch (err) { res.status(502).json({ message: err instanceof Error ? err.message : "No se pudo leer las opciones de Ozark." }); }
+});
+
 router.post("/codes/:accountId/lookup-now", async (req, res) => {
   const accountId = Number(req.params.accountId);
   const account = getAccountById(accountId);

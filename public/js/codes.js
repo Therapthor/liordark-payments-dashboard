@@ -730,6 +730,20 @@
       renderQuick();
       return;
     }
+    if (target.account && target.account.codeSource === "ozark_sdnet" && !target.actionId) {
+      quick = { seq, target, state: "choose", ozark: null };
+      renderQuick();
+      try {
+        const { options } = await api("/codes/" + target.account.id + "/ozark-options");
+        if (seq !== quickSeq) return;
+        quick.ozark = options || [];
+      } catch (err) {
+        if (seq !== quickSeq) return;
+        quick = { seq, target, state: "error", error: err.message || "No se pudo leer las opciones de Ozark." };
+      }
+      renderQuick();
+      return;
+    }
     quick = { seq, target, state: "searching", startedAt: Date.now() };
     renderQuick();
 
@@ -947,7 +961,16 @@
       ? `<button type="button" class="cx-ghost-btn" data-q-act="${wantsLink ? "code" : "link"}">${wantsLink ? "Pedir código" : "Pedir enlace"}</button>`
       : "";
 
-    if (q.state === "choose") {
+    const isOzark = a && a.codeSource === "ozark_sdnet";
+    const ozarkSwitch = isOzark ? `<button type="button" class="cx-ghost-btn" data-q-act="ozark-menu">Otra opción</button>` : "";
+    if (q.state === "choose" && isOzark) {
+      body = !q.ozark
+        ? statusHtml("spin", "Cargando opciones de Ozark…", "")
+        : q.ozark.length
+          ? `<div class="cx-q-choose"><p>¿Qué pides para esta cuenta?</p><div class="cx-q-choose-btns">${q.ozark.map(o =>
+              `<button type="button" class="cx-q-choose-btn" data-q-act="ozark" data-opt="${escapeHtml(o.id)}" title="${escapeHtml(o.description || "")}">${escapeHtml(o.label)}</button>`).join("")}</div></div>`
+          : statusHtml("warn", "Ozark no tiene opciones para esta plataforma.", "");
+    } else if (q.state === "choose") {
       body = `<div class="cx-q-choose">
           <p>¿Qué pides para esta cuenta?</p>
           <div class="cx-q-choose-btns">
@@ -979,12 +1002,12 @@
       actions = retry +
         (link ? `<button type="button" class="cx-ghost-btn" data-q-copy="${escapeHtml(link)}">${res.approval ? "Copiar link de Aprobar" : "Copiar enlace"}</button>` : "") +
         (res.inboxId ? `<button type="button" class="cx-ghost-btn" data-mail="${escapeHtml(res.inboxId)}">Ver correo</button>` : "") +
-        switchBtn + share;
+        switchBtn + ozarkSwitch + share;
     } else if (q.state === "notfound") {
       body = a
         ? statusHtml("warn", wantsLink ? "Todavía no hay enlace nuevo para esa cuenta." : "Todavía no hay código nuevo para esa cuenta.", wantsLink ? "Pide el enlace en la app y toca Reintentar." : "Pide el código en la app y toca Reintentar.")
         : statusHtml("warn", `No se encontró ningún código reciente para ${escapeHtml(t.email)}.`, "Se buscó en todas las fuentes. Pide el código en la app y toca Reintentar.");
-      actions = retry + switchBtn + share;
+      actions = retry + switchBtn + ozarkSwitch + share;
     } else {
       body = statusHtml("bad", "No se pudo consultar.", escapeHtml(q.error || ""));
       actions = retry + switchBtn + share;
@@ -1185,6 +1208,8 @@
       const act = e.target.closest("[data-q-act]");
       if (!act || act.disabled || !quick || !quick.target) return;
       if (act.dataset.qAct === "retry") runQuick(quick.target);
+      if (act.dataset.qAct === "ozark") runQuick({ ...quick.target, actionId: act.dataset.opt });
+      if (act.dataset.qAct === "ozark-menu") runQuick({ ...quick.target, actionId: null });
       if (act.dataset.qAct === "code" || act.dataset.qAct === "link") {
         runQuick({ ...quick.target, actionId: act.dataset.qAct === "link" ? "link_login" : "codigo_login" });
       }
