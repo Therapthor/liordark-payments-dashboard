@@ -1036,6 +1036,8 @@ export type PendingActivation = {
   createdAt:   string;
   isRenewal:   boolean;
   wholesaler:  boolean;
+  /** Renovación pagada por un mayorista: el dueño la renueva con el proveedor. */
+  wsRenewal:   boolean;
 };
 
 export function listPendingActivations(): PendingActivation[] {
@@ -1062,6 +1064,7 @@ export function listPendingActivations(): PendingActivation[] {
       createdAt:    a.created_at,
       isRenewal:    !!a.activation_prev || Date.now() - new Date(String(a.created_at).replace(" ", "T") + "Z").getTime() > 2 * 86400_000,
       wholesaler:   !!a.ws,
+      wsRenewal:    !!a.ws && !!a.activation_prev,
     };
   });
 }

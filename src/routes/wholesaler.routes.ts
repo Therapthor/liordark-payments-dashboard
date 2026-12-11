@@ -1,3 +1,4 @@
+import { saveActivationPrev, markActivationPending } from "../db/access.repository";
 import { OZARK_ID } from "../services/ozark.service";
 import crypto from "crypto";
 import { Router } from "express";
@@ -702,8 +703,14 @@ router.post("/clients/:profileId/renew", (req, res) => {
 
   // Cerebro: el cliente suma sus 30 días al instante (cada uno tiene su
   // fecha); qué cuentas renovar con el proveedor lo decide el cerebro.
+  // Cuenta sin perfiles (completa o individual): el dueño la renueva con el
+  // proveedor → queda en «Pedidos pendientes» hasta que la marque renovada.
+  const flagForOwner = !quote.pending;
+  if (flagForOwner) saveActivationPrev(account.id);
+
   if (isBrainPlatform(account.platform)) {
     const newDate = extendClientDate(profile.id, 30);
+    if (flagForOwner) markActivationPending(account.id);
     createWholesalerNotification(wholesalerId, "renewal_active", account.platform, account.email);
     notifyAdminOfRenewal(wholesalerId, account, profile.clientPhone, { ...quote, pending: false }, newDate);
     return res.json({
@@ -725,6 +732,7 @@ router.post("/clients/:profileId/renew", (req, res) => {
   }
 
   const renewed = renewAccount(account.id);
+  if (flagForOwner) markActivationPending(account.id);
   notifyAdminOfRenewal(wholesalerId, account, profile.clientPhone, quote, renewed?.expiresAt ?? null);
   res.json({ ok: true, account: publicAccount(renewed ?? getAccountById(account.id)), kind: quote.kind, priceCents: quote.priceCents });
 });
