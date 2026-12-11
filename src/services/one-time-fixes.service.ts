@@ -7,6 +7,8 @@ import { createPendingAssignment } from "../db/pending-assignments.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { normalizePeruPhone } from "../utils/phone.util";
 import fs from "fs";
+import { linkFullAccountOrder } from "./full-account-link.service";
+import { getFullAccountOrderById } from "../db/wholesale-full-account.repository";
 import path from "path";
 
 // ─────────────────────────────────────────────────────────────
@@ -119,11 +121,28 @@ function combo3472(): string {
   return `entregadas: ${done.join(", ") || "ninguna"} · pendientes: ${pending.join(", ") || "ninguna"}`;
 }
 
+/** Cuentas completas «a pedido» ya entregadas → a Accesos, para que el mayorista las vea y renueve.
+ *  Vence a los 30 días de la entrega; si eso ya pasó, vence hoy (no se regalan días). */
+function fullAccountOrders(): string {
+  const today = limaTodayISOLocal();
+  const rows = db.prepare(`SELECT id, delivered_at FROM wholesale_full_account_orders WHERE status = 'delivered'`).all() as { id: number; delivered_at: string | null }[];
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    const order = getFullAccountOrderById(r.id);
+    if (!order) continue;
+    const due = r.delivered_at ? addDaysISOLocal(String(r.delivered_at).slice(0, 10), 30) : today;
+    const k = linkFullAccountOrder(order, due < today ? today : due);
+    out[k] = (out[k] || 0) + 1;
+  }
+  return JSON.stringify(out);
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
   "2026-12-aviso-whatsapp": avisoWhatsapp,
   "2026-12-veguita-fuente-web": veguitaSources,
+  "2026-12-cuentas-completas-a-pedido": fullAccountOrders,
 };
 
 export function runOneTimeFixes(): void {

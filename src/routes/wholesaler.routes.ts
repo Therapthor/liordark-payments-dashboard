@@ -58,6 +58,7 @@ function isNonRenewablePlatform(platform: string): boolean {
 }
 import {
   createFullAccountOrder,
+  getFullAccountOrderById,
   listFullAccountOrdersForWholesaler,
   markFullAccountSeenByWholesaler,
   countUnseenFullAccountsForWholesaler,
@@ -534,7 +535,13 @@ function renewQuoteFor(
     products?.set(account.platform, product);
   }
   const full = isFullAccountSale(account.hasProfiles, account.platform, orderRef, product);
-  const price = Number(full ? product?.wholesaleFullPrice : product?.wholesalePrice);
+  let price = Number(full ? product?.wholesaleFullPrice : product?.wholesalePrice);
+  // «Cuenta completa a pedido» sin precio de cuenta completa en el catálogo: se renueva al precio que pagó.
+  const fo = /^full-order:(\d+)$/.exec(String(orderRef || ""));
+  if (full && !(price > 0) && fo) {
+    const o = getFullAccountOrderById(Number(fo[1]));
+    if (o && o.unitPriceCents > 0) price = o.unitPriceCents / 100;
+  }
   if (!Number.isFinite(price) || price <= 0) {
     return {
       ok: false, status: 422,

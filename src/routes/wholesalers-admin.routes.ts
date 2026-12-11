@@ -1,3 +1,4 @@
+import { linkFullAccountOrder } from "../services/full-account-link.service";
 import { Router } from "express";
 import {
   createWholesaler,
@@ -415,6 +416,7 @@ router.post("/full-account-queue/:id/prepare", (req, res) => {
 router.post("/full-account-queue/:id/deliver", (req, res) => {
   const order = markFullAccountDelivered(Number(req.params.id));
   if (!order) return res.status(404).json({ message: "Pedido no encontrado o todavía no está preparado." });
+  try { linkFullAccountOrder(order); } catch (err) { console.error("⚠️ cuenta completa a pedido → Accesos:", err instanceof Error ? err.message : err); }
   res.json({ order });
 });
 
