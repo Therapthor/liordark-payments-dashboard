@@ -18,6 +18,7 @@ import {
   getAccountById,
   createManualActivationForClient,
   updateAccount,
+  saveActivationPrev,
   markActivationPending,
   setAccountExpiry,
   setAccountPlanMonths,
@@ -365,6 +366,7 @@ router.post("/canva-orders", (req, res) => {
     // vez dejaría duplicados dando vueltas en Accesos y en "Mis cuentas".
     const existing = findAccountByClientPhone(platformTag, phone);
     if (existing) {
+      saveActivationPrev(existing.id);
       updateAccount(existing.id, password ? { email, password } : { email });
       const renewed = renewAccount(existing.id);
       // renewAccount suma 30 días; un plan de 3/6/12 meses suma lo que corresponde.

@@ -329,6 +329,7 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
 .feed-item .row-action, .access-table .row-action { background: #fff; }
 .feed-item .row-action:hover, .access-table .row-action:hover { background: var(--mp-soft); }
 .activation-done-btn { background: var(--mp-leaf) !important; color: #fff !important; padding: 0 14px; }
+.activation-discard-btn { background: #fde8e6 !important; color: #b3261e !important; padding: 0 12px; margin-top: 6px; }
 .row-delete-btn { color: var(--mp-muted); font-weight: 800; border-radius: 10px; min-width: 32px; min-height: 32px; }
 .row-delete-btn:hover { color: var(--mp-danger-ink); background: #FFE1E1; }
 

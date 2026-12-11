@@ -1021,6 +1021,7 @@
       </div>
       <div class="pending-order-actions">
         <button class="row-action activation-done-btn" data-account="${a.accountId}" title="Ya la activé en la plataforma">✅ Activada</button>
+        <button class="row-action activation-discard-btn" data-account="${a.accountId}" data-renewal="${a.isRenewal ? 1 : 0}" data-ws="${a.wholesaler ? 1 : 0}" data-label="${escapeHtml(a.platform)}" title="Borrar pedido (reembolso o pago equivocado)">🗑️ Borrar</button>
       </div>
     `;
     return li;
@@ -1120,6 +1121,26 @@
   // Se usa para "Pedidos pendientes" y "Renovaciones pendientes" por igual.
   function wireOrderActions(containerId) {
     document.getElementById(containerId).addEventListener("click", async (e) => {
+      const discardBtn = e.target.closest(".activation-discard-btn");
+      if (discardBtn) {
+        const d = discardBtn.dataset;
+        const what = d.renewal === "1"
+          ? "Era una RENOVACIÓN: la cuenta del cliente vuelve a su fecha y correo de antes (no se borra)."
+          : "Era una COMPRA NUEVA: se borra la cuenta que se creó para este pedido.";
+        const ws = d.ws === "1" ? "\n\nEs de un mayorista: si corresponde, devuélvele su saldo desde Mayoristas." : "";
+        if (!confirm(`¿Borrar el pedido pendiente de ${d.label}?\n\n${what}${ws}\n\nNo se le avisa al cliente.`)) return;
+        discardBtn.disabled = true;
+        discardBtn.innerHTML = '<span class="btn-spinner"></span>';
+        try {
+          await api("/access/activation-pending/" + d.account + "/discard", { method: "POST" });
+        } catch (err) {
+          alert(err.message || "No se pudo borrar el pedido.");
+        } finally {
+          loadPendingOrders();
+        }
+        return;
+      }
+
       const doneBtn = e.target.closest(".activation-done-btn");
       if (doneBtn) {
         doneBtn.disabled = true;

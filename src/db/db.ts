@@ -199,6 +199,8 @@ ensureColumn("access_accounts", "code_source_secret", "code_source_secret TEXT N
 // Antes esto no quedaba registrado en ningún lado — "Pedidos pendientes"
 // no mostraba nada y era fácil olvidar activarla.
 ensureColumn("access_accounts", "activation_pending", "activation_pending INTEGER NOT NULL DEFAULT 0");
+// Cómo estaba la cuenta antes de una renovación de activación manual: «🗑️ Borrar» la deja así.
+ensureColumn("access_accounts", "activation_prev", "activation_prev TEXT");
 
 // Renovación automática por ciclo (ver access.service.ts runRenewalCutover):
 // renewal_cleanup_due_at = fecha en que toca borrar los perfiles que no

@@ -34,6 +34,7 @@ import {
   markPasswordChanged,
   listPendingActivations,
   markActivationDone,
+  discardPendingActivation,
   getProfileForRenewalMessage,
   setAccountExpiry,
   duplicateAccount,
@@ -1188,6 +1189,15 @@ router.get("/activation-pending", (_req, res) => {
 router.post("/activation-pending/:id/done", (req, res) => {
   markActivationDone(Number(req.params.id));
   res.json({ ok: true });
+});
+
+// 🗑️ Borrar: reembolso o pago equivocado. Compra nueva → se borra la cuenta;
+// renovación → la cuenta vuelve a como estaba.
+router.post("/activation-pending/:id/discard", (req, res) => {
+  const r = discardPendingActivation(Number(req.params.id), (platform, months) =>
+    (months ? planFor(platform, months)?.days : undefined) ?? plansFor(platform)?.[0]?.days ?? 30);
+  if (!r.ok) { res.status(409).json({ message: r.message }); return; }
+  res.json(r);
 });
 
 // ── BUSCADOR ──

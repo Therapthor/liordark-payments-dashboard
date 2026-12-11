@@ -980,8 +980,50 @@ export function markActivationPending(accountId: number): void {
 }
 
 export function markActivationDone(accountId: number): void {
-  db.prepare(`UPDATE access_accounts SET activation_pending = 0, updated_at = datetime('now') WHERE id = ?`).run(accountId);
+  db.prepare(`UPDATE access_accounts SET activation_pending = 0, activation_prev = NULL, updated_at = datetime('now') WHERE id = ?`).run(accountId);
 }
+
+/** Antes de renovar una cuenta de activación manual: guarda cómo estaba, para poder deshacerlo. */
+export function saveActivationPrev(accountId: number): void {
+  const a = db.prepare(`SELECT email, password, expires_at, plan_months FROM access_accounts WHERE id = ?`).get(accountId) as any;
+  if (!a) return;
+  db.prepare(`UPDATE access_accounts SET activation_prev = ? WHERE id = ?`)
+    .run(JSON.stringify({ email: a.email, password: a.password, expiresAt: a.expires_at, planMonths: a.plan_months ?? null }), accountId);
+}
+
+/**
+ * «🗑️ Borrar» un pedido pendiente de activación (reembolso, pago equivocado):
+ * - compra nueva → se borra la cuenta que se creó para ese pedido;
+ * - renovación → la cuenta del cliente vuelve a como estaba (no se borra).
+ */
+export const discardPendingActivation = db.transaction((accountId: number, planDaysOf: (platform: string, months: number | null) => number):
+  { ok: true; action: "deleted" | "reverted" } | { ok: false; message: string } => {
+  const a = db.prepare(`SELECT id, platform, expires_at, plan_months, activation_pending, activation_prev, created_at FROM access_accounts WHERE id = ?`).get(accountId) as any;
+  if (!a || !a.activation_pending) return { ok: false, message: "Ese pedido ya no está pendiente." };
+  if (a.activation_prev) {
+    let prev: any = null;
+    try { prev = JSON.parse(a.activation_prev); } catch { /* dato dañado: se trata como sin copia */ }
+    if (prev) {
+      db.prepare(`UPDATE access_accounts SET email = ?, password = ?, expires_at = ?, plan_months = ?, activation_pending = 0, activation_prev = NULL, updated_at = datetime('now') WHERE id = ?`)
+        .run(prev.email ?? "", prev.password ?? "", prev.expiresAt ?? null, prev.planMonths ?? null, accountId);
+      return { ok: true, action: "reverted" };
+    }
+  }
+  // Sin copia: si la cuenta es de hace más de 2 días era una renovación de antes
+  // de este cambio → se le restan los días del plan en vez de borrarla.
+  const ageMs = Date.now() - new Date(String(a.created_at).replace(" ", "T") + "Z").getTime();
+  if (ageMs > 2 * 86400_000) {
+    const days = planDaysOf(a.platform, a.plan_months ?? null);
+    if (a.expires_at) {
+      const d = new Date(a.expires_at + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - days);
+      db.prepare(`UPDATE access_accounts SET expires_at = ? WHERE id = ?`).run(d.toISOString().slice(0, 10), accountId);
+    }
+    db.prepare(`UPDATE access_accounts SET activation_pending = 0, updated_at = datetime('now') WHERE id = ?`).run(accountId);
+    return { ok: true, action: "reverted" };
+  }
+  db.prepare(`DELETE FROM access_accounts WHERE id = ?`).run(accountId);
+  return { ok: true, action: "deleted" };
+});
 
 export type PendingActivation = {
   accountId:   number;
@@ -992,11 +1034,14 @@ export type PendingActivation = {
   expiresAt:   string | null;
   planMonths:  number | null;
   createdAt:   string;
+  isRenewal:   boolean;
+  wholesaler:  boolean;
 };
 
 export function listPendingActivations(): PendingActivation[] {
   const accounts = db.prepare(`
-    SELECT id, platform, email, password, expires_at, plan_months, created_at
+    SELECT id, platform, email, password, expires_at, plan_months, created_at, activation_prev,
+      EXISTS(SELECT 1 FROM access_profiles p WHERE p.account_id = access_accounts.id AND p.wholesaler_id IS NOT NULL) AS ws
     FROM access_accounts
     WHERE activation_pending = 1
     ORDER BY created_at ASC
@@ -1015,6 +1060,8 @@ export function listPendingActivations(): PendingActivation[] {
       expiresAt:    a.expires_at,
       planMonths:   a.plan_months ?? null,
       createdAt:    a.created_at,
+      isRenewal:    !!a.activation_prev || Date.now() - new Date(String(a.created_at).replace(" ", "T") + "Z").getTime() > 2 * 86400_000,
+      wholesaler:   !!a.ws,
     };
   });
 }
