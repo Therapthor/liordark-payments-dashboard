@@ -264,10 +264,20 @@ async function fnsForPlatform(platform: string | null | undefined): Promise<(Oza
   });
 }
 
+/** Nombres claros para el cliente (el de Ozark se deja si no coincide con ninguno). */
+const FRIENDLY_NAMES: [RegExp, string][] = [
+  [/c[oó]digo de acceso temporal/i, "Código de acceso temporal (código hogar)"],
+  [/nueva solicitud de inicio/i, "Nueva solicitud (enlace de inicio de sesión)"],
+  [/c[oó]digo de verificaci[oó]n de inicio/i, "Código de verificación de inicio de sesión (6 dígitos)"],
+];
+function friendlyName(name: string): string {
+  return FRIENDLY_NAMES.find(([re]) => re.test(name))?.[1] ?? name;
+}
+
 export async function ozarkOptionsFor(platform: string | null | undefined): Promise<OzarkOption[]> {
   const fns = await fnsForPlatform(platform);
   if (!fns.length) throw new ProviderError("provider", "Ozark no tiene opciones disponibles para esta plataforma por ahora.");
-  return fns.map(f => ({ id: f.optionId, label: f.name, description: f.description.replace(/\s+/g, " ").slice(0, 140) }));
+  return fns.map(f => ({ id: f.optionId, label: friendlyName(f.name), description: f.description.replace(/\s+/g, " ").slice(0, 140) }));
 }
 
 /** ¿Es una opción válida (y no «restablecer») para esa plataforma? */
