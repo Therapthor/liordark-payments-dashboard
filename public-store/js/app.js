@@ -83,6 +83,8 @@
   // liordark.com/codigos y liordark.com/soporte (los links que el admin
   // copia para WhatsApp) llegan como #codigos / #soporte.
   const LINK_PAGES = { "#codigos": "codes", "#soporte": "support" };
+  let pendingBuy = null;
+  try { const m = /^#comprar=(.{1,120})$/.exec(location.hash); if (m) pendingBuy = decodeURIComponent(m[1]); } catch { /* hash raro */ }
   const LINK_LOGIN_TEXTS = {
     codes: {
       title: "Tus códigos",
@@ -735,6 +737,12 @@
       openAuthModal({ title: "Manguito Pro", subtitle: "Ingresa para usar Manguito Pro.", button: "Entrar" });
       return;
     }
+    if (location.hash === "#directo-login") {
+      history.replaceState(null, "", location.pathname + location.search);
+      pendingAfterAuth = () => location.assign("/directo");
+      openAuthModal({ title: "Ingresar", subtitle: "Entra gratis para ver el directo.", button: "Entrar" });
+      return;
+    }
     const linkPage = LINK_PAGES[location.hash];
     if (linkPage) {
       history.replaceState(null, "", location.pathname + location.search);
@@ -1289,6 +1297,12 @@
       }
       container.innerHTML = html;
       startPromoTicker();
+      // «Comprar» desde el directo: liordark.com/#comprar=<plataforma> abre ese producto.
+      if (pendingBuy) {
+        const wanted = pendingBuy; pendingBuy = null;
+        try { history.replaceState(null, "", location.pathname + location.search); } catch { /* nada */ }
+        if (cachedProducts.some(p => p.platform === wanted)) openProductDetail({ kind: "platform", id: wanted });
+      }
 
       // Animación escalonada de entrada
       container.querySelectorAll(".product-card").forEach((card, i) => {

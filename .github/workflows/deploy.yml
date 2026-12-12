@@ -55,3 +55,7 @@ jobs:
             npx --no-install puppeteer browsers install chrome >/dev/null 2>&1 || echo "⚠️ No se pudo bajar el navegador de «Aprobar solo»"
             npm run build
             pm2 restart 1
+            # Servidor de video de «Directos» (MediaMTX, usuario sin privilegios).
+            # Si falla, solo avisa: el panel ya quedó desplegado.
+            bash deploy/directos-setup.sh || echo "⚠️ Directos: no se pudo preparar el servidor de video (el panel sigue bien)"
+            echo "== directos: $(pm2 jlist 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d).find(x=>x.name==="liordark-directos");console.log(p?p.pm2_env.status:"no existe")}catch{console.log("sin dato")}})')"

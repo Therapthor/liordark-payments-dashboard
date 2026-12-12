@@ -17,6 +17,7 @@ import { startSync, stopSync } from "./services/sync.service";
 import { requireAuth } from "./middleware/auth.middleware";
 import authRoutes from "./routes/auth.routes";
 import liveRoutes from "./routes/live.routes";
+import { liveRouter, liveAuthHandler } from "./routes/directos.routes";
 import statsRoutes from "./routes/stats.routes";
 import historyRoutes from "./routes/history.routes";
 import accessRoutes from "./routes/access.routes";
@@ -166,6 +167,8 @@ apiRouter.get("/store/aviso", storeAvisoHandler);
 apiRouter.get("/store/banner", storeBannerHandler);
 apiRouter.get("/wholesaler/aviso", requireWholesalerSession, wholesaleAvisoHandler);
 apiRouter.get("/aviso-img/:file", avisoImageHandler);
+// Directos (OBS → MediaMTX): sus rutas fijas van primero; lo demás sigue al panel.
+apiRouter.use("/live", liveRouter);
 apiRouter.use("/live", requireAuth, liveRoutes);
 apiRouter.use("/stats", requireAuth, statsRoutes);
 apiRouter.use("/history", requireAuth, historyRoutes);
@@ -213,6 +216,8 @@ app.get("/api/store-version", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({ v: STORE_BUILD });
 });
+// Solo MediaMTX (local) puede preguntar aquí; ver liveAuthHandler.
+app.post("/internal/live-auth/:secret", liveAuthHandler);
 app.use("/api", apiRouter);
 
 app.get("/api/health", (_req, res) => {
@@ -304,6 +309,11 @@ const panelStatic      = express.static(PANEL_DIR, {
 const TP_PANEL_FILES: Record<string, string> = {
   "/tp/temporadas.js": path.resolve(process.cwd(), "public-store/js/temporadas.js"),
   "/tp/temporadas.css": path.resolve(process.cwd(), "public-store/css/temporadas.css"),
+  // Directos: «Probar en privado» abre la misma pantalla de la tienda dentro del panel.
+  "/directo-preview": path.resolve(process.cwd(), "public-store/directo.html"),
+  "/tp/directo.js": path.resolve(process.cwd(), "public-store/js/directo.js"),
+  "/tp/directo.css": path.resolve(process.cwd(), "public-store/css/directo.css"),
+  "/tp/hls.min.js": path.resolve(process.cwd(), "public-store/js/vendor/hls.min.js"),
 };
 const wholesaleStatic  = express.static(path.resolve(process.cwd(), "public-wholesale"), noCacheHeaders);
 
@@ -378,6 +388,27 @@ app.get(/^\/manguito\/s\/[A-Za-z0-9_-]{22}\/?$/, (req, res, next) => {
   res.setHeader("X-Robots-Tag", "noindex");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.sendFile(MANGUITO_SHARE_PAGE);
+});
+
+// liordark.com/directo — pantalla del directo (pide sesión dentro de la página).
+const DIRECTO_PAGE = path.resolve(process.cwd(), "public-store/directo.html");
+app.get(/^\/directo\/?$/, (req, res, next) => {
+  if (req.hostname === "mayorista.liordark.com" || req.hostname === "panel.liordark.com") return next();
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex");
+  res.sendFile(DIRECTO_PAGE);
+});
+
+// Archivos de la pantalla del directo: mismos rutas en la tienda y en la vista previa del panel.
+const DIRECTO_ASSETS: Record<string, string> = {
+  "/tp/directo.js": TP_PANEL_FILES["/tp/directo.js"]!,
+  "/tp/directo.css": TP_PANEL_FILES["/tp/directo.css"]!,
+  "/tp/hls.min.js": TP_PANEL_FILES["/tp/hls.min.js"]!,
+};
+app.get(/^\/tp\/(directo\.js|directo\.css|hls\.min\.js)$/, (req, res, next) => {
+  if (req.hostname === "mayorista.liordark.com") return next();
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(DIRECTO_ASSETS[req.path]!);
 });
 
 app.use((req, res, next) => {

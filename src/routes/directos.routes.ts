@@ -1,0 +1,232 @@
+import { Router, type Request, type Response } from "express";
+import http from "http";
+import { requireAuth } from "../middleware/auth.middleware";
+import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { clientIp } from "../services/security.service";
+import { liveActive, monthlyBasePrice } from "../services/promos.service";
+import { listCatalogProducts } from "../db/catalog.repository";
+import {
+  getLiveConfig, saveLiveConfig, setLiveActive, streamKey, regenerateKey, keyMatches, publishBlocked, recordPublishFail,
+  issueViewerToken, verifyViewerToken, mediaStatus, addReaction, reactionsSince, liveProductsView, REACTIONS,
+  decideAuth, authSecretOk, isLoopback, LIVE_PATH,
+} from "../services/directos.service";
+
+// ─────────────────────────────────────────────────────────────
+// DIRECTOS. Se monta en /api/live ANTES del router del panel (que usa
+// /api/live/initial, /search, /stream…): lo que no es de aquí pasa de largo.
+//  · Proxy a MediaMTX: SOLO 127.0.0.1 y rutas fijas (nada viene del usuario).
+//  · Público: /public (banner). Cliente con sesión: /token, /info, /state, /react.
+//  · Admin (panel): /admin/*.
+// ─────────────────────────────────────────────────────────────
+
+export const liveRouter = Router();
+
+const MTX_HOST = "127.0.0.1";
+const BODY_MAX = 64 * 1024;
+const SESSION_RE = /^[A-Za-z0-9-]{8,64}$/;
+const FILE_RE = /^[A-Za-z0-9_.-]{1,80}$/;
+
+function bearer(req: Request): string {
+  const h = String(req.headers.authorization ?? "");
+  const m = /^Bearer\s+([\x21-\x7e]{1,300})$/i.exec(h);
+  return m ? m[1]! : "";
+}
+
+function readBody(req: Request, res: Response): Promise<Buffer | null> {
+  return new Promise(resolve => {
+    const chunks: Buffer[] = []; let size = 0; let over = false;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > BODY_MAX) { over = true; return; }
+      chunks.push(c);
+    });
+    req.on("end", () => { if (over) { res.status(413).end(); resolve(null); } else resolve(Buffer.concat(chunks)); });
+    req.on("error", () => resolve(null));
+  });
+}
+
+/** Reenvía a MediaMTX con lo mínimo necesario. `cred` va como Basic (MediaMTX lo lee como usuario/clave). */
+function forward(req: Request, res: Response, opts: { method: string; port: number; path: string; body?: Buffer | null; cred: string; kind: "whip" | "whep" | "hls" }): void {
+  const headers: Record<string, string> = {
+    Authorization: "Basic " + Buffer.from("v:" + opts.cred).toString("base64"),
+    "X-Forwarded-For": clientIp(req),
+  };
+  for (const h of ["content-type", "if-match", "accept"]) {
+    const v = req.headers[h];
+    if (typeof v === "string" && v.length < 200) headers[h] = v;
+  }
+  if (opts.body) headers["content-length"] = String(opts.body.length);
+  const up = http.request({ host: MTX_HOST, port: opts.port, method: opts.method, path: opts.path, headers, timeout: 30_000 }, ur => {
+    const out: Record<string, string | string[]> = {};
+    for (const h of ["content-type", "etag", "link", "accept-patch", "cache-control", "content-length", "content-range", "accept-ranges"]) {
+      const v = ur.headers[h];
+      if (v !== undefined) out[h] = v;
+    }
+    const loc = ur.headers.location;
+    if (loc && opts.kind !== "hls") {
+      const id = String(loc).split("?")[0]!.split("/").filter(Boolean).pop() ?? "";
+      if (SESSION_RE.test(id)) out["location"] = `/api/live/${opts.kind}/${id}`;
+    }
+    if (opts.kind === "hls") out["cache-control"] = "no-store";
+    res.writeHead(ur.statusCode ?? 502, out);
+    ur.pipe(res);
+  });
+  up.on("timeout", () => up.destroy());
+  up.on("error", () => { if (!res.headersSent) res.status(502).json({ message: "El servidor de video no responde." }); else res.end(); });
+  req.on("close", () => up.destroy());
+  up.end(opts.body ?? undefined);
+}
+
+// ── WHIP (OBS → servidor): Bearer = clave de transmisión ──
+
+liveRouter.post("/whip", async (req, res) => {
+  const ip = clientIp(req);
+  if (publishBlocked(ip)) { res.status(429).json({ message: "Demasiados intentos. Espera unos minutos." }); return; }
+  const key = bearer(req);
+  if (!keyMatches(key)) { recordPublishFail(ip); res.status(401).end(); return; }
+  const body = await readBody(req, res); if (!body) return;
+  forward(req, res, { method: "POST", port: 8889, path: `/${LIVE_PATH}/whip`, body, cred: key, kind: "whip" });
+});
+
+liveRouter.all("/whip/:id", async (req, res) => {
+  if (!["PATCH", "DELETE", "OPTIONS"].includes(req.method) || !SESSION_RE.test(req.params.id)) { res.status(404).end(); return; }
+  const ip = clientIp(req);
+  if (publishBlocked(ip)) { res.status(429).end(); return; }
+  const key = bearer(req);
+  if (!keyMatches(key)) { recordPublishFail(ip); res.status(401).end(); return; }
+  const body = req.method === "PATCH" ? await readBody(req, res) : Buffer.alloc(0); if (!body) return;
+  forward(req, res, { method: req.method, port: 8889, path: `/${LIVE_PATH}/whip/${req.params.id}`, body, cred: key, kind: "whip" });
+});
+
+// ── WHEP (espectador): Bearer = token firmado ──
+
+liveRouter.post("/whep", async (req, res) => {
+  const tok = bearer(req);
+  if (!verifyViewerToken(tok)) { res.status(401).end(); return; }
+  const body = await readBody(req, res); if (!body) return;
+  forward(req, res, { method: "POST", port: 8889, path: `/${LIVE_PATH}/whep`, body, cred: tok, kind: "whep" });
+});
+
+liveRouter.all("/whep/:id", async (req, res) => {
+  if (!["PATCH", "DELETE", "OPTIONS"].includes(req.method) || !SESSION_RE.test(req.params.id)) { res.status(404).end(); return; }
+  const tok = bearer(req);
+  // El token vive 5 min; la sesión ya abierta puede cerrarse o recibir candidatos ICE aunque venza: basta que la firma sea nuestra.
+  if (!verifyViewerToken(tok, 0) && !verifyViewerToken(tok)) { res.status(401).end(); return; }
+  const body = req.method === "PATCH" ? await readBody(req, res) : Buffer.alloc(0); if (!body) return;
+  forward(req, res, { method: req.method, port: 8889, path: `/${LIVE_PATH}/whep/${req.params.id}`, body, cred: tok, kind: "whep" });
+});
+
+// ── HLS de respaldo. Token en el encabezado Authorization o como primer tramo de la ruta (Safari nativo) ──
+
+liveRouter.get(/^\/hls\/(.+)$/, (req, res) => {
+  const parts = String((req.params as any)[0] ?? "").split("/");
+  let tok = bearer(req);
+  if (parts[0]?.startsWith("v1.")) tok = parts.shift()!;
+  if (parts.length !== 1 || !FILE_RE.test(parts[0]!) || !verifyViewerToken(tok)) { res.status(401).end(); return; }
+  const q = new URLSearchParams();
+  for (const k of ["_HLS_msn", "_HLS_part", "_HLS_skip"]) {
+    const v = typeof req.query[k] === "string" ? (req.query[k] as string) : "";
+    if (/^[0-9]{1,9}$|^YES$/.test(v)) q.set(k, v);
+  }
+  const qs = q.toString();
+  forward(req, res, { method: "GET", port: 8888, path: `/${LIVE_PATH}/${parts[0]}${qs ? "?" + qs : ""}`, cred: tok, kind: "hls" });
+});
+
+// ── Público: lo que muestra el banner de la tienda (nada si está apagado) ──
+
+liveRouter.get("/public", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!liveActive()) { res.json({ active: false }); return; }
+  const c = getLiveConfig();
+  res.json({ active: true, title: c.title, description: c.description, bannerUrl: c.bannerUrl });
+});
+
+// ── Cliente con sesión ──
+
+liveRouter.post("/token", requireCustomerSession, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
+  const { token, expiresAt } = issueViewerToken("u", (req as RequestWithCustomer).customerId);
+  res.json({ token, expiresAt });
+});
+
+function infoPayload() {
+  const c = getLiveConfig();
+  return { title: c.title, description: c.description, products: liveProductsView(), reactions: REACTIONS };
+}
+liveRouter.get("/info", requireCustomerSession, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
+  res.json(infoPayload());
+});
+
+async function statePayload(since: number) {
+  const m = await mediaStatus();
+  return { onAir: m.onAir, viewers: m.viewers, ...reactionsSince(since) };
+}
+liveRouter.get("/state", requireCustomerSession, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
+  res.json(await statePayload(Math.max(0, parseInt(String(req.query.since ?? "0"), 10) || 0)));
+});
+
+liveRouter.post("/react", requireCustomerSession, (req, res) => {
+  if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
+  const r = addReaction((req as RequestWithCustomer).customerId, String(req.body?.emoji ?? ""));
+  if (r === "limit") { res.status(429).json({ message: "Más despacio." }); return; }
+  if (!r) { res.status(400).json({ message: "Reacción no válida." }); return; }
+  res.json({ ok: true });
+});
+
+// ── Admin (panel) ──
+
+function adminView() {
+  const c = getLiveConfig();
+  const catalog = listCatalogProducts(true).map(p => ({ platform: p.platform, title: p.title, basePrice: monthlyBasePrice(p.platform) }));
+  return { ...c, key: streamKey(), catalog };
+}
+liveRouter.get("/admin/config", requireAuth, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(adminView());
+});
+liveRouter.put("/admin/config", requireAuth, (req, res) => {
+  const r = saveLiveConfig(req.body);
+  if (!r.ok) { res.status(400).json({ message: r.message }); return; }
+  res.json(adminView());
+});
+liveRouter.post("/admin/active", requireAuth, (req, res) => {
+  setLiveActive(req.body?.active === true);
+  res.json(adminView());
+});
+liveRouter.post("/admin/regenerate-key", requireAuth, (_req, res) => {
+  regenerateKey();
+  res.json(adminView());
+});
+liveRouter.get("/admin/status", requireAuth, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const m = await mediaStatus();
+  res.json({ onAir: m.onAir, viewers: m.viewers });
+});
+// Vista previa: el admin entra aunque el directo esté apagado.
+liveRouter.post("/admin/token", requireAuth, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { token, expiresAt } = issueViewerToken("a", 0);
+  res.json({ token, expiresAt });
+});
+liveRouter.get("/admin/info", requireAuth, (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(infoPayload()); });
+liveRouter.get("/admin/state", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await statePayload(Math.max(0, parseInt(String(req.query.since ?? "0"), 10) || 0)));
+});
+
+// ── Enlace interno: MediaMTX pregunta si puede publicar/leer ──
+// nginx también llega desde 127.0.0.1, por eso además se exige: sin cabeceras de
+// proxy, «Host» local y un secreto que solo existe en el servidor.
+
+export function liveAuthHandler(req: Request, res: Response): void {
+  const sock = String(req.socket.remoteAddress ?? "");
+  const proxied = !!(req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.headers["x-forwarded-host"]);
+  const hostOk = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(String(req.headers.host ?? ""));
+  if (!isLoopback(sock) || proxied || !hostOk || !authSecretOk(String(req.params.secret ?? ""))) { res.status(404).end(); return; }
+  res.status(decideAuth(req.body) ? 200 : 401).end();
+}

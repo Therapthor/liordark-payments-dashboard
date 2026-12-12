@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="css/rest.css" />
 <link rel="stylesheet" href="css/avisos-admin.css" />
 <link rel="stylesheet" href="css/temporadas-admin.css" />
+<link rel="stylesheet" href="css/directos-admin.css" />
 <link rel="stylesheet" href="css/reviews-admin.css" />
 <link rel="stylesheet" href="css/mail-admin.css" />
 </head>
@@ -834,6 +835,7 @@
           <button class="config-subnav-item" data-config-section="soporte-ia">🎧 Soporte IA</button>
           <button class="config-subnav-item" data-config-section="telegram">📲 Telegram</button>
           <button class="config-subnav-item" data-config-section="ozark">🎬 Ozark</button>
+          <button class="config-subnav-item" data-config-section="directos">🎥 Directos</button>
           <button class="config-subnav-item" data-config-section="prorrateo">💸 Prorrateo</button>
           <button class="config-subnav-item" data-config-section="security">🔒 Seguridad</button>
           <button class="config-subnav-item" data-config-section="backup">💾 Copias</button>
@@ -853,6 +855,62 @@
               <button class="btn-secondary btn-sm" id="oz-del" type="button" hidden>Quitar datos</button>
             </div>
             <p class="form-error" id="oz-msg" hidden></p>
+          </div>
+        </div>
+
+        <!-- DIRECTOS — transmisión en vivo desde OBS. Ver js/directos-admin.js y routes/directos.routes.ts -->
+        <div id="config-section-directos" class="config-section" hidden>
+          <div class="panel dr-panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>🎥 Directos</h2></div>
+            <div class="dr-top">
+              <label class="dr-switch"><input type="checkbox" id="dr-active"><span class="dr-slider"></span><b id="dr-active-txt">Apagado</b></label>
+              <div class="dr-state" id="dr-state">Recibiendo señal de OBS: —</div>
+              <button class="btn-secondary btn-sm" id="dr-preview" type="button">Probar en privado</button>
+            </div>
+            <p class="panel-hint">Apagado, nadie lo ve. Encendido, aparece la lámina «EN VIVO» en la portada de la tienda y los precios de directo se aplican.</p>
+
+            <div class="dr-grid">
+              <div class="dr-col">
+                <label class="dr-lbl">Título</label>
+                <input type="text" id="dr-title" maxlength="80" spellcheck="false">
+                <label class="dr-lbl">Descripción</label>
+                <textarea id="dr-desc" rows="3" maxlength="300"></textarea>
+                <label class="dr-lbl">Imagen del banner</label>
+                <div class="dr-img-row">
+                  <img id="dr-banner-img" alt="" hidden>
+                  <input type="file" id="dr-banner-file" accept="image/*" hidden>
+                  <button class="btn-secondary btn-sm" id="dr-banner-btn" type="button">📷 Subir imagen</button>
+                  <button class="btn-secondary btn-sm" id="dr-banner-del" type="button" hidden>Quitar</button>
+                </div>
+              </div>
+              <div class="dr-col">
+                <label class="dr-lbl">Productos debajo del video</label>
+                <div id="dr-items"></div>
+                <div class="dr-add-row">
+                  <select id="dr-add-sel"></select>
+                  <button class="btn-secondary btn-sm" id="dr-add-btn" type="button">Agregar</button>
+                </div>
+                <p class="panel-hint">El precio de directo debe ser menor al normal de 1 mes. Sin precio, el producto se muestra sin descuento.</p>
+              </div>
+            </div>
+            <div class="dr-actions">
+              <button class="btn-primary btn-sm" id="dr-save" type="button">Guardar</button>
+            </div>
+            <p class="form-error" id="dr-msg" hidden></p>
+          </div>
+
+          <div class="panel dr-panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>Datos para OBS</h2></div>
+            <p class="panel-hint">Opción recomendada (OBS 30 o más nuevo): Ajustes › Emisión › Servicio «WHIP».</p>
+            <div class="dr-copy"><span>Servidor</span><code id="dr-whip-url">https://liordark.com/api/live/whip</code><button class="btn-secondary btn-sm" data-copy="dr-whip-url" type="button">Copiar</button></div>
+            <div class="dr-copy"><span>Token (clave)</span><code id="dr-key">—</code><button class="btn-secondary btn-sm" data-copy="dr-key" type="button">Copiar</button></div>
+            <p class="panel-hint">Respaldo (cualquier OBS): Servicio «Personalizado».</p>
+            <div class="dr-copy"><span>Servidor</span><code id="dr-rtmp-url">rtmp://liordark.com:1935/live</code><button class="btn-secondary btn-sm" data-copy="dr-rtmp-url" type="button">Copiar</button></div>
+            <div class="dr-copy"><span>Clave de retransmisión</span><code id="dr-rtmp-key">—</code><button class="btn-secondary btn-sm" data-copy="dr-rtmp-key" type="button">Copiar</button></div>
+            <div class="dr-actions">
+              <button class="btn-secondary btn-sm" id="dr-regen" type="button">🔄 Regenerar clave</button>
+            </div>
+            <p class="panel-hint">La clave es secreta: quien la tenga puede transmitir. Si la compartiste por error, regénérala y actualiza OBS.</p>
           </div>
         </div>
 
@@ -2609,6 +2667,7 @@
   <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>
   <script src="js/ozark-admin.js"></script>
+  <script src="js/directos-admin.js"></script>
   <script src="js/temporadas-admin.js"></script>
   <script src="js/prorrateo-admin.js"></script>
   <script src="js/app.js"></script>

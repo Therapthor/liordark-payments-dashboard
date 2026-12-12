@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/css/resenas.css">
 <link rel="stylesheet" href="/css/soporte-chat.css">
 <link rel="stylesheet" href="/css/temporadas.css">
+<link rel="stylesheet" href="/css/directo-banner.css">
 </head>
 <body>
 
@@ -237,6 +238,16 @@
       </div>
 
       <section id="page-catalog" class="page">
+        <!-- Directo: primera lámina de la portada; solo aparece con el directo activo (ver js/directo-banner.js). -->
+        <a class="live-banner" id="live-banner" href="/directo" hidden>
+          <span class="live-banner-txt">
+            <span class="live-banner-tag">EN VIVO</span>
+            <b class="live-banner-title" id="live-banner-title"></b>
+            <small id="live-banner-sub">Regístrate gratis y entra a ver</small>
+            <span class="live-banner-btn">▶ Ver ahora</span>
+          </span>
+          <img class="live-banner-img" id="live-banner-img" alt="" hidden>
+        </a>
         <a class="course-banner" href="/curso/" id="course-banner" hidden>
           <span class="course-banner-txt"><b>Curso: Tus Primeros S/ 1,000</b><small>Aprende a vender cuentas streaming desde cero · Episodio 1 gratis</small></span>
           <span class="course-banner-cta">Ver curso →</span>
@@ -587,5 +598,6 @@
 <script src="/js/resenas.js"></script>
 <script src="/js/soporte-chat.js"></script>
 <script src="/js/temporadas.js" defer></script>
+<script src="/js/directo-banner.js" defer></script>
 </body>
 </html>

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Directo · Manguitope</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#241A10">
+<link rel="icon" href="/assets/logo.webp">
+<link rel="stylesheet" href="/css/mango-base.css">
+<link rel="stylesheet" href="/tp/directo.css">
+</head>
+<body class="dr">
+<header class="dr-top">
+  <a class="dr-back" id="dr-back" href="/">← Tienda</a>
+  <span class="dr-brand">Manguitope</span>
+</header>
+
+<main class="dr-main">
+  <section class="dr-gate" id="dr-gate" hidden>
+    <span class="dr-live-tag">EN VIVO</span>
+    <h1 id="dr-gate-title">Directo de Manguitope</h1>
+    <p id="dr-gate-text">Regístrate gratis y entra a ver.</p>
+    <button class="dr-btn" id="dr-gate-btn" type="button">Registrarme o iniciar sesión</button>
+  </section>
+
+  <section class="dr-stage-wrap" id="dr-stage-wrap" hidden>
+    <div class="dr-stage" id="dr-stage">
+      <video id="dr-video" playsinline muted autoplay></video>
+      <div class="dr-badges">
+        <span class="dr-live-tag" id="dr-live-tag" hidden>EN VIVO</span>
+        <span class="dr-viewers" id="dr-viewers" hidden>👁 <b id="dr-viewers-n">0</b></span>
+      </div>
+      <div class="dr-soon" id="dr-soon"><span>El directo empieza pronto</span></div>
+      <button class="dr-sound" id="dr-sound" type="button" hidden>🔊 Activar sonido</button>
+      <div class="dr-float" id="dr-float" aria-hidden="true"></div>
+    </div>
+    <div class="dr-react" id="dr-react" role="group" aria-label="Reacciones"></div>
+    <h1 class="dr-title" id="dr-title"></h1>
+    <p class="dr-desc" id="dr-desc"></p>
+    <h2 class="dr-sec" id="dr-sec" hidden>Ofertas del directo</h2>
+    <div class="dr-products" id="dr-products"></div>
+  </section>
+
+  <p class="dr-msg" id="dr-msg" hidden></p>
+</main>
+<script src="/tp/hls.min.js"></script>
+<script src="/tp/directo.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+:root { --mango:#FFC93C; --ink:#2B1B0E; --brown:#241A10; --leaf:#1F6B44; --cream:#FFF8EC; --live:#E5303A; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.dr { background: var(--brown); color: var(--cream); font-family: "Nunito Sans", system-ui, sans-serif; min-height: 100vh; -webkit-text-size-adjust: 100%; }
+.dr-top { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; max-width: 1080px; margin: 0 auto; }
+.dr-back { color: var(--cream); text-decoration: none; font-weight: 700; opacity: .85; }
+.dr-brand { font-family: "Outfit", sans-serif; font-weight: 800; color: var(--mango); font-size: 1.15rem; }
+.dr-main { max-width: 1080px; margin: 0 auto; padding: 0 16px 48px; }
+.dr-stage { position: relative; aspect-ratio: 16/9; background: #000; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+.dr-stage video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+.dr-badges { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: center; pointer-events: none; }
+.dr-live-tag { background: var(--live); color: #fff; font: 800 .78rem/1 "Outfit", sans-serif; letter-spacing: .08em; padding: 6px 10px; border-radius: 6px; display: inline-block; }
+.dr-viewers { background: rgba(0,0,0,.55); color: #fff; font-weight: 700; font-size: .85rem; padding: 5px 10px; border-radius: 6px; }
+.dr-soon { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; background: radial-gradient(circle at 50% 40%, #3a2a18, #17100a); font: 800 clamp(1.1rem, 4vw, 1.7rem)/1.2 "Outfit", sans-serif; color: var(--mango); }
+.dr-soon[hidden] { display: none; }
+.dr-sound { position: absolute; bottom: 12px; left: 12px; background: rgba(0,0,0,.65); color: #fff; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+.dr-float { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dr-float span { position: absolute; bottom: 8px; font-size: 2rem; animation: dr-up 3s ease-out forwards; }
+@keyframes dr-up { from { transform: translateY(0) scale(.7); opacity: 1; } to { transform: translateY(-260px) scale(1.25); opacity: 0; } }
+.dr-react { display: flex; gap: 10px; justify-content: center; padding: 14px 0 4px; }
+.dr-react button { background: rgba(255,248,236,.08); border: 1px solid rgba(255,248,236,.18); border-radius: 999px; width: 54px; height: 54px; font-size: 1.6rem; cursor: pointer; transition: transform .1s; }
+.dr-react button:active { transform: scale(.88); }
+.dr-title { font: 800 clamp(1.4rem, 4.5vw, 2.1rem)/1.15 "Outfit", sans-serif; color: var(--mango); margin: 14px 0 4px; }
+.dr-desc { margin: 0 0 8px; opacity: .85; line-height: 1.45; }
+.dr-sec { font: 800 1.15rem "Outfit", sans-serif; margin: 22px 0 10px; }
+.dr-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+.dr-card { background: var(--cream); color: var(--ink); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; }
+.dr-card img { width: 100%; aspect-ratio: 16/10; object-fit: cover; background: #eadfca; display: block; }
+.dr-card-b { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.dr-card h3 { margin: 0; font: 800 1rem/1.2 "Outfit", sans-serif; }
+.dr-price { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.dr-old { text-decoration: line-through; opacity: .55; font-weight: 700; }
+.dr-new { color: var(--leaf); font: 800 1.35rem "Outfit", sans-serif; }
+.dr-buy { margin-top: auto; text-align: center; background: var(--leaf); color: #fff; text-decoration: none; font-weight: 800; padding: 11px; border-radius: 10px; }
+.dr-gate { text-align: center; padding: 56px 16px; }
+.dr-gate h1 { font: 800 clamp(1.6rem, 6vw, 2.4rem) "Outfit", sans-serif; color: var(--mango); margin: 14px 0 6px; }
+.dr-btn { background: var(--mango); color: var(--ink); border: 0; border-radius: 12px; padding: 14px 22px; font: 800 1rem "Outfit", sans-serif; cursor: pointer; margin-top: 8px; }
+.dr-msg { text-align: center; padding: 56px 16px; font-size: 1.1rem; color: var(--mango); }
+[hidden] { display: none !important; }
