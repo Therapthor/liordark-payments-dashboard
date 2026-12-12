@@ -637,6 +637,15 @@ db.exec(`
     platform    TEXT PRIMARY KEY,
     promo_price REAL NOT NULL
   );
+  -- Directos: links de prueba para ver sin cuenta (solo se guarda el hash del token; un solo uso; caducan a los 2 min si no se abren).
+  CREATE TABLE IF NOT EXISTS live_links (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT    NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER,
+    revoked    INTEGER NOT NULL DEFAULT 0
+  );
   -- Aviso de promos por correo: bajas por cliente y envíos (uno por campaña; no se duplica el correo a un cliente).
   CREATE TABLE IF NOT EXISTS promo_unsub (
     customer_id INTEGER PRIMARY KEY,

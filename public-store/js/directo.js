@@ -5,13 +5,18 @@
   const $ = id => document.getElementById(id);
   const PREVIEW = location.pathname.indexOf("/directo-preview") === 0;
   const API = "/api/live";
-  const A = PREVIEW ? API + "/admin" : API;
+  // Link de prueba (sin cuenta): /directo/prueba/<token>
+  const GM = /^\/directo\/prueba\/([A-Za-z0-9_.-]{40,120})\/?$/.exec(location.pathname);
+  const GUEST = !!GM;
+  const A = PREVIEW ? API + "/admin" : GUEST ? API + "/guest" : API;
   const STORE = PREVIEW ? "https://liordark.com" : "";
   const video = $("dr-video");
   let token = "", tokenAt = 0, since = 0, playing = false, starting = false, mode = "", pc = null, whepUrl = "", hls = null, onAir = false, sound = false;
 
   async function call(method, url, body) {
-    const r = await fetch(url, { method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+    const h = body ? { "Content-Type": "application/json" } : {};
+    if (GUEST && token) h.Authorization = "Bearer " + token;
+    const r = await fetch(url, { method, credentials: "same-origin", headers: h, body: body ? JSON.stringify(body) : undefined });
     const data = await r.json().catch(() => ({}));
     return { status: r.status, ok: r.ok, data };
   }
@@ -35,6 +40,7 @@
     const r = await call("POST", A + "/token");
     if (!r.ok) return false;
     token = r.data.token; tokenAt = Date.now();
+    if (GUEST) { try { sessionStorage.setItem("dr_guest", JSON.stringify({ link: GM[1], token })); } catch (e) { /* sin almacenamiento */ } }
     return true;
   }
 
@@ -122,6 +128,8 @@
   // Token nuevo cada ~3 min mientras mira (el HLS lo usa en cada pedido).
   setInterval(async () => {
     if (!token) return;
+    if (GUEST && !(await newToken())) { ended("Tu acceso de prueba terminó."); return; }
+    if (GUEST) { if (mode === "hls-native") { const t = video.currentTime; video.src = API + "/hls/" + token + "/index.m3u8"; video.currentTime = t; video.play().catch(() => {}); } return; }
     if (await newToken() && mode === "hls-native") { const t = video.currentTime; video.src = API + "/hls/" + token + "/index.m3u8"; video.currentTime = t; video.play().catch(() => {}); }
   }, 180000);
 
@@ -134,8 +142,16 @@
     $("dr-float").appendChild(s);
     setTimeout(() => s.remove(), 3100);
   }
+  let pollTimer = null;
+  function ended(text) {
+    clearInterval(pollTimer); stopPlayer();
+    $("dr-stage-wrap").hidden = true; token = "";
+    try { sessionStorage.removeItem("dr_guest"); } catch (e) { /* nada */ }
+    say(text);
+  }
   async function poll() {
     const r = await call("GET", A + "/state?since=" + since);
+    if (GUEST && (r.status === 401 || r.status === 409)) { ended("Tu acceso de prueba terminó."); return; }
     if (r.status === 401 || r.status === 409) { location.reload(); return; }
     if (!r.ok) return;
     const d = r.data;
@@ -150,8 +166,26 @@
     if (!onAir && playing) stopPlayer();
   }
 
+  async function openGuest() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem("dr_guest") || "null"); } catch (e) { /* nada */ }
+    if (saved && saved.link === GM[1] && saved.token) {
+      token = saved.token;
+      if (await newToken()) return true;   // recarga de la misma pestaña: sigue dentro de sus 30 min
+      token = "";
+      return false;
+    }
+    const r = await call("POST", API + "/guest/open", { link: GM[1] });
+    if (!r.ok) return false;
+    token = r.data.token; tokenAt = Date.now();
+    try { sessionStorage.setItem("dr_guest", JSON.stringify({ link: GM[1], token })); } catch (e) { /* nada */ }
+    return true;
+  }
+
   async function init() {
+    if (GUEST && !(await openGuest())) { say("Link vencido"); return; }
     const r = await call("GET", A + "/info");
+    if (GUEST && !r.ok) { say(r.status === 401 || r.status === 409 ? "Link vencido" : "No se pudo cargar el directo."); return; }
     if (r.status === 401) { gate(); return; }
     if (r.status === 409) { say("El directo no está activo en este momento."); return; }
     if (!r.ok) { say("No se pudo cargar el directo. Intenta de nuevo."); return; }
@@ -163,7 +197,7 @@
     $("dr-back").href = STORE + "/";
     // Reacciones (solo clientes; el admin solo mira).
     const bar = $("dr-react");
-    if (PREVIEW) bar.hidden = true;
+    if (PREVIEW || GUEST) bar.hidden = true;   // el admin y los invitados solo miran
     (d.reactions || []).forEach(e => {
       const b = el("button", "", e); b.type = "button"; b.setAttribute("aria-label", "Reaccionar " + e);
       b.addEventListener("click", () => { floatEmoji(e); call("POST", API + "/react", { emoji: e }); });
@@ -186,7 +220,7 @@
     });
     $("dr-sec").hidden = !(d.products || []).length;
     await poll();
-    setInterval(poll, 2000);
+    pollTimer = setInterval(poll, 2000);
   }
   window.addEventListener("pagehide", () => { if (whepUrl && token) { try { fetch(whepUrl, { method: "DELETE", headers: { Authorization: "Bearer " + token }, keepalive: true }); } catch (e) { /* nada */ } } });
   init().catch(() => say("No se pudo cargar el directo. Intenta de nuevo."));

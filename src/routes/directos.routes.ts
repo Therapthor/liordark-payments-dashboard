@@ -6,9 +6,9 @@ import { clientIp } from "../services/security.service";
 import { liveActive, monthlyBasePrice } from "../services/promos.service";
 import { listCatalogProducts } from "../db/catalog.repository";
 import {
-  getLiveConfig, saveLiveConfig, setLiveActive, streamKey, regenerateKey, keyMatches, publishBlocked, recordPublishFail,
+  getLiveConfig, saveLiveConfig, setLiveMode, createLink, linkState, revokeAllLinks, openLink, issueGuestToken, openBlocked, recordOpenFail, type LiveMode, streamKey, regenerateKey, keyMatches, publishBlocked, recordPublishFail,
   issueViewerToken, verifyViewerToken, mediaStatus, addReaction, reactionsSince, liveProductsView, REACTIONS,
-  decideAuth, authSecretOk, isLoopback, LIVE_PATH,
+  decideAuth, authSecretOk, liveMode, isLoopback, LIVE_PATH,
 } from "../services/directos.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -178,6 +178,36 @@ liveRouter.post("/react", requireCustomerSession, (req, res) => {
   res.json({ ok: true });
 });
 
+// ── Invitado con link de prueba (sin cuenta) ──
+
+liveRouter.post("/guest/open", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const ip = clientIp(req);
+  if (openBlocked(ip)) { res.status(429).json({ message: "Demasiados intentos." }); return; }
+  const id = openLink(String(req.body?.link ?? ""));
+  const t = id ? issueGuestToken(id) : null;
+  if (!t) { recordOpenFail(ip); res.status(410).json({ message: "Link vencido" }); return; }
+  res.json(t);
+});
+
+function requireGuest(req: Request, res: Response, next: () => void): void {
+  const v = verifyViewerToken(bearer(req));
+  if (!v || v.kind !== "g") { res.status(401).json({ message: "Link vencido" }); return; }
+  (req as any).linkId = v.customerId;
+  next();
+}
+liveRouter.post("/guest/token", requireGuest, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const t = issueGuestToken((req as any).linkId);
+  if (!t) { res.status(401).json({ message: "Link vencido" }); return; }
+  res.json(t);
+});
+liveRouter.get("/guest/info", requireGuest, (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(infoPayload()); });
+liveRouter.get("/guest/state", requireGuest, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await statePayload(Math.max(0, parseInt(String(req.query.since ?? "0"), 10) || 0)));
+});
+
 // ── Admin (panel) ──
 
 function adminView() {
@@ -194,9 +224,30 @@ liveRouter.put("/admin/config", requireAuth, (req, res) => {
   if (!r.ok) { res.status(400).json({ message: r.message }); return; }
   res.json(adminView());
 });
-liveRouter.post("/admin/active", requireAuth, (req, res) => {
-  setLiveActive(req.body?.active === true);
+liveRouter.post("/admin/mode", requireAuth, (req, res) => {
+  const m = String(req.body?.mode ?? "");
+  if (m !== "off" && m !== "test" && m !== "all") { res.status(400).json({ message: "Modo no válido." }); return; }
+  setLiveMode(m as LiveMode);
   res.json(adminView());
+});
+
+// Links de prueba (ver sin cuenta). El token se muestra una sola vez; en la base solo queda su hash.
+liveRouter.post("/admin/links", requireAuth, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (liveMode() === "off") { res.status(409).json({ message: "Pasa a «Modo test» o «Transmitir para todos» para generar un link." }); return; }
+  const r = createLink();
+  if (!r.ok) { res.status(429).json({ message: r.message }); return; }
+  res.json({ id: r.id, url: `https://liordark.com/directo/prueba/${r.token}`, expiresAt: r.expiresAt });
+});
+liveRouter.get("/admin/links/:id", requireAuth, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const st = linkState(parseInt(String(req.params.id), 10) || 0);
+  if (!st) { res.status(404).json({ message: "No existe." }); return; }
+  res.json(st);
+});
+liveRouter.post("/admin/links/revoke", requireAuth, (_req, res) => {
+  revokeAllLinks();
+  res.json({ ok: true });
 });
 liveRouter.post("/admin/regenerate-key", requireAuth, (_req, res) => {
   regenerateKey();

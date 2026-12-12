@@ -392,10 +392,11 @@ app.get(/^\/manguito\/s\/[A-Za-z0-9_-]{22}\/?$/, (req, res, next) => {
 
 // liordark.com/directo — pantalla del directo (pide sesión dentro de la página).
 const DIRECTO_PAGE = path.resolve(process.cwd(), "public-store/directo.html");
-app.get(/^\/directo\/?$/, (req, res, next) => {
+app.get(/^\/directo(\/prueba\/[A-Za-z0-9_.-]{40,120})?\/?$/, (req, res, next) => {
   if (req.hostname === "mayorista.liordark.com" || req.hostname === "panel.liordark.com") return next();
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex");
+  res.setHeader("Referrer-Policy", "no-referrer");
   res.sendFile(DIRECTO_PAGE);
 });
 

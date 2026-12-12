@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import http from "http";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
+import { db } from "../db/db";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { monthlyBasePrice, setLivePromos, liveActive } from "./promos.service";
 import { env } from "../config/env";
@@ -50,8 +51,22 @@ export function liveItems(): LiveItem[] {
   return out;
 }
 
+// ── Modo: «off» (apagado) · «test» (solo admin y links de prueba) · «all» (para todos) ──
+export type LiveMode = "off" | "test" | "all";
+export function liveMode(): LiveMode {
+  const m = getAdminSetting("live_mode");
+  if (m === "off" || m === "test" || m === "all") return m;
+  return liveActive() ? "all" : "off";
+}
+/** live_active = '1' SOLO en «all»: de ahí cuelgan el banner, los tokens de clientes y los precios de directo. */
+export function setLiveMode(m: LiveMode): void {
+  setAdminSetting("live_mode", m);
+  setAdminSetting("live_active", m === "all" ? "1" : "0");
+}
+
 export function getLiveConfig() {
   return {
+    mode: liveMode(),
     active: liveActive(),
     title: getAdminSetting(K_TITLE) ?? "Directo de Manguitope",
     description: getAdminSetting(K_DESC) ?? "",
@@ -89,9 +104,6 @@ export function saveLiveConfig(body: any): { ok: true } | { ok: false; message: 
   return { ok: true };
 }
 
-export function setLiveActive(on: boolean): void {
-  setAdminSetting("live_active", on ? "1" : "0");
-}
 
 /** Clave de transmisión (la ve solo el admin logueado). Se crea sola la primera vez. */
 export function streamKey(): string {
@@ -139,22 +151,101 @@ export function isLoopback(ip: string): boolean { return ip === "127.0.0.1" || i
 function tokenKey(): Buffer { return crypto.createHash("sha256").update("live-view|" + env.SESSION_SECRET).digest(); }
 function sign(payload: string): string { return crypto.createHmac("sha256", tokenKey()).update(payload).digest("base64url"); }
 
-/** kind "u" = cliente de la tienda; "a" = vista previa del admin (id 0). */
+/** kind "u" = cliente de la tienda; "a" = vista previa del admin (id 0); "g" = link de prueba (id del link). */
 export function issueViewerToken(kind: "u" | "a", customerId: number, now = Date.now()): { token: string; expiresAt: number } {
   const exp = now + TOKEN_TTL_MS;
   const payload = `v1.${kind}.${kind === "a" ? 0 : customerId}.${exp}`;
   return { token: `${payload}.${sign(payload)}`, expiresAt: exp };
 }
-export function verifyViewerToken(token: string, now = Date.now()): { kind: "u" | "a"; customerId: number } | null {
-  const m = /^(v1)\.([ua])\.(\d{1,12})\.(\d{10,15})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
+export function verifyViewerToken(token: string, now = Date.now()): { kind: "u" | "a" | "g"; customerId: number } | null {
+  const m = /^(v1)\.([uag])\.(\d{1,12})\.(\d{10,15})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
   if (!m) return null;
+  const kind = m[2] as "u" | "a" | "g";
   const payload = `${m[1]}.${m[2]}.${m[3]}.${m[4]}`;
-  if (!safeEq(sign(payload), m[5]!)) return null;
+  if (!safeEq(sign(kind === "g" ? payload + "|" + linksVersion() : payload), m[5]!)) return null;
   if (Number(m[4]) < now) return null;
-  const kind = m[2] as "u" | "a";
-  // Un token de cliente solo vale con el directo activo; el de admin, siempre.
+  // Un token de cliente solo vale con el directo para todos; el de admin, siempre.
   if (kind === "u" && !liveActive()) return null;
+  // Link de prueba: vale con el directo en test o para todos, sin anular y dentro de sus 30 min.
+  if (kind === "g" && !guestSessionOk(Number(m[3]), now)) return null;
   return { kind, customerId: Number(m[3]) };
+}
+
+// ── Links de prueba (ver sin cuenta) ──
+
+export const LINK_OPEN_MS = 2 * 60_000;      // para abrirlo
+export const LINK_VIEW_MS = 30 * 60_000;     // mirando, como máximo
+const LINKS_PER_HOUR = 10;
+function linksVersion(): string { return getAdminSetting("live_links_ver") ?? "0"; }
+function linkSig(id: number, rand: string): string {
+  return crypto.createHmac("sha256", tokenKey()).update(`live-link|${linksVersion()}|${id}.${rand}`).digest("base64url");
+}
+const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+
+export function guestSessionOk(linkId: number, now = Date.now()): boolean {
+  if (liveMode() === "off") return false;
+  const r = db.prepare(`SELECT used_at, revoked FROM live_links WHERE id = ?`).get(linkId) as { used_at: number | null; revoked: number } | undefined;
+  return !!r && !r.revoked && r.used_at !== null && now < r.used_at + LINK_VIEW_MS;
+}
+
+/** Crea un link: devuelve el token UNA vez (en la base solo queda su hash). */
+export function createLink(): { ok: true; token: string; id: number; expiresAt: number } | { ok: false; message: string } {
+  const now = Date.now();
+  const n = (db.prepare(`SELECT COUNT(*) AS n FROM live_links WHERE created_at > ?`).get(now - 3600_000) as { n: number }).n;
+  if (n >= LINKS_PER_HOUR) return { ok: false, message: "Ya generaste 10 links en la última hora. Espera un poco." };
+  db.prepare(`DELETE FROM live_links WHERE created_at < ?`).run(now - 2 * 86400_000);
+  const rand = crypto.randomBytes(16).toString("base64url");
+  const exp = now + LINK_OPEN_MS;
+  const id = Number(db.prepare(`INSERT INTO live_links (token_hash, created_at, expires_at) VALUES ('', ?, ?)`).run(now, exp).lastInsertRowid);
+  const token = `${id}.${rand}.${linkSig(id, rand)}`;
+  db.prepare(`UPDATE live_links SET token_hash = ? WHERE id = ?`).run(sha(token), id);
+  return { ok: true, token, id, expiresAt: exp };
+}
+
+export function linkState(id: number, now = Date.now()): { state: "pending" | "used" | "expired" | "revoked"; expiresAt: number } | null {
+  const r = db.prepare(`SELECT expires_at, used_at, revoked FROM live_links WHERE id = ?`).get(id) as { expires_at: number; used_at: number | null; revoked: number } | undefined;
+  if (!r) return null;
+  const state = r.revoked ? "revoked" : r.used_at !== null ? "used" : now >= r.expires_at ? "expired" : "pending";
+  return { state, expiresAt: r.expires_at };
+}
+
+/** Anula todos los links y sus sesiones (cambia la versión de la firma). */
+export function revokeAllLinks(): void {
+  db.prepare(`UPDATE live_links SET revoked = 1`).run();
+  setAdminSetting("live_links_ver", crypto.randomBytes(8).toString("hex"));
+}
+
+/** Abre el link (un solo uso). Devuelve el id del link, o null si no vale. */
+export function openLink(token: string, now = Date.now()): number | null {
+  const m = /^(\d{1,9})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
+  if (!m || liveMode() === "off") return null;
+  const id = Number(m[1]);
+  if (!safeEq(linkSig(id, m[2]!), m[3]!)) return null;
+  const r = db.prepare(`SELECT token_hash, expires_at, used_at, revoked FROM live_links WHERE id = ?`).get(id) as { token_hash: string; expires_at: number; used_at: number | null; revoked: number } | undefined;
+  if (!r || r.revoked || r.used_at !== null || now >= r.expires_at || !safeEq(sha(token), r.token_hash)) return null;
+  const ch = db.prepare(`UPDATE live_links SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked = 0`).run(now, id).changes;
+  return ch === 1 ? id : null;
+}
+
+/** Token de lectura del link: 5 min, renovable, nunca pasa de los 30 min desde que se abrió. */
+export function issueGuestToken(linkId: number, now = Date.now()): { token: string; expiresAt: number } | null {
+  const r = db.prepare(`SELECT used_at FROM live_links WHERE id = ?`).get(linkId) as { used_at: number | null } | undefined;
+  if (!r || r.used_at === null || !guestSessionOk(linkId, now)) return null;
+  const exp = Math.min(now + TOKEN_TTL_MS, r.used_at + LINK_VIEW_MS);
+  const payload = `v1.g.${linkId}.${exp}`;
+  return { token: `${payload}.${sign(payload + "|" + linksVersion())}`, expiresAt: exp };
+}
+
+// Intentos fallidos de abrir links (por IP)
+const openFails = new Map<string, number[]>();
+export function openBlocked(ip: string): boolean {
+  const now = Date.now(); const a = (openFails.get(ip) ?? []).filter(t => now - t < 600_000);
+  if (a.length) openFails.set(ip, a); else openFails.delete(ip);
+  return a.length >= 15;
+}
+export function recordOpenFail(ip: string): void {
+  const a = openFails.get(ip) ?? []; a.push(Date.now()); openFails.set(ip, a);
+  if (openFails.size > 5000) openFails.clear();
 }
 
 // ── Autenticación para MediaMTX (POST local) ──

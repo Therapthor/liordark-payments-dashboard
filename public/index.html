@@ -863,11 +863,27 @@
           <div class="panel dr-panel" style="margin-bottom:16px">
             <div class="panel-header"><h2>🎥 Directos</h2></div>
             <div class="dr-top">
-              <label class="dr-switch"><input type="checkbox" id="dr-active"><span class="dr-slider"></span><b id="dr-active-txt">Apagado</b></label>
+              <div class="dr-modes" id="dr-modes" role="radiogroup" aria-label="Modo del directo">
+                <button type="button" class="dr-mode m-off" data-mode="off" role="radio">Apagado</button>
+                <button type="button" class="dr-mode m-test" data-mode="test" role="radio">🧪 Modo test</button>
+                <button type="button" class="dr-mode m-all" data-mode="all" role="radio">🔴 Transmitir para todos</button>
+              </div>
               <div class="dr-state" id="dr-state">Recibiendo señal de OBS: —</div>
               <button class="btn-secondary btn-sm" id="dr-preview" type="button">Probar en privado</button>
             </div>
-            <p class="panel-hint">Apagado, nadie lo ve. Encendido, aparece la lámina «EN VIVO» en la portada de la tienda y los precios de directo se aplican.</p>
+            <div class="dr-modebar off" id="dr-modebar"></div>
+            <div class="dr-links">
+              <div class="dr-links-row">
+                <button class="btn-primary btn-sm" id="dr-link-new" type="button">🔗 Generar link de prueba</button>
+                <button class="btn-secondary btn-sm" id="dr-link-revoke" type="button">Anular links</button>
+              </div>
+              <div class="dr-copy" id="dr-link-box" hidden>
+                <code id="dr-link-url"></code>
+                <button class="btn-secondary btn-sm" id="dr-link-copy" type="button">Copiar</button>
+              </div>
+              <p class="dr-link-state" id="dr-link-state" hidden></p>
+              <p class="panel-hint">El link deja ver el directo sin cuenta, como lo ve el público. Se abre una sola vez, caduca a los 2 minutos si nadie lo abre y quien lo abra puede mirar hasta 30 minutos. Máximo 10 links por hora.</p>
+            </div>
 
             <div class="dr-grid">
               <div class="dr-col">

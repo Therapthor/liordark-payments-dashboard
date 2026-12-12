@@ -2,7 +2,26 @@
 (function () {
   "use strict";
   const $ = id => document.getElementById(id);
-  let wired = false, cfg = null, items = [], timer = null;
+  let wired = false, cfg = null, items = [], timer = null, link = null, linkTimer = null;
+
+  function linkMsg(text, cls) {
+    const e = $("dr-link-state"); e.hidden = !text; e.textContent = text || ""; e.className = "dr-link-state " + (cls || "");
+  }
+  // Cuenta regresiva del link; pregunta al servidor si ya lo abrieron o lo anularon.
+  async function tickLink() {
+    clearTimeout(linkTimer);
+    if (!link) return;
+    const left = Math.max(0, Math.ceil((link.expiresAt - Date.now()) / 1000));
+    link.n = (link.n || 0) + 1;
+    if (link.state === "pending" && link.n % 3 === 1) {
+      try { const st = await call("GET", "/links/" + link.id); link.state = st.state; } catch { /* se reintenta */ }
+    }
+    if (link.state === "used") { linkMsg("✅ Link abierto. Ya no se puede volver a usar (quien lo abrió mira hasta 30 min).", "ok"); $("dr-link-box").hidden = true; return; }
+    if (link.state === "revoked") { linkMsg("Link anulado — genera otro.", "warn"); $("dr-link-box").hidden = true; return; }
+    if (link.state === "expired" || left === 0) { linkMsg("Link vencido — genera otro", "warn"); $("dr-link-box").hidden = true; return; }
+    linkMsg("Vence en " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " si nadie lo abre.", "");
+    linkTimer = setTimeout(tickLink, 1000);
+  }
 
   async function call(method, path, body) {
     const res = await fetch("/api/live/admin" + path, {
@@ -23,9 +42,17 @@
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   const money = n => "S/ " + (Math.round(Number(n) * 100) / 100).toFixed(2).replace(/\.00$/, "");
 
+  const MODE_TXT = {
+    off: "Apagado: nadie puede ver el directo.",
+    test: "🧪 MODO TEST: solo tú y los links de prueba ven el directo. La tienda no muestra nada y los precios de directo no se aplican.",
+    all: "🔴 EN VIVO PARA TODOS: la portada muestra el banner y los precios de directo están activos.",
+  };
   function paintActive() {
-    $("dr-active").checked = !!cfg.active;
-    $("dr-active-txt").textContent = cfg.active ? "Encendido (visible al público)" : "Apagado";
+    document.querySelectorAll("#dr-modes .dr-mode").forEach(b => {
+      const on = b.dataset.mode === cfg.mode;
+      b.classList.toggle("on", on); b.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    const bar = $("dr-modebar"); bar.className = "dr-modebar " + cfg.mode; bar.textContent = MODE_TXT[cfg.mode] || "";
   }
   function paintBanner() {
     const img = $("dr-banner-img");
@@ -113,10 +140,32 @@
   function wire() {
     if (wired) return;
     wired = true;
-    $("dr-active").addEventListener("change", async () => {
-      const want = $("dr-active").checked;
-      try { render(await call("POST", "/active", { active: want })); msg(want ? "Directo encendido: ya se ve en la tienda." : "Directo apagado.", true); }
-      catch (err) { $("dr-active").checked = !want; msg(err.message); }
+    document.querySelectorAll("#dr-modes .dr-mode").forEach(b => {
+      b.addEventListener("click", async () => {
+        const want = b.dataset.mode;
+        if (want === cfg.mode) return;
+        if (want === "all" && !confirm("¿Transmitir para todos? Se verá el banner «EN VIVO» en la tienda y se aplicarán los precios de directo.")) return;
+        try { render(await call("POST", "/mode", { mode: want })); msg("", true); if (want === "off") linkMsg("", ""); }
+        catch (err) { msg(err.message); }
+      });
+    });
+    $("dr-link-new").addEventListener("click", async () => {
+      msg("");
+      try {
+        const r = await call("POST", "/links");
+        link = { id: r.id, url: r.url, expiresAt: r.expiresAt, state: "pending" };
+        $("dr-link-url").textContent = r.url; $("dr-link-box").hidden = false;
+        tickLink();
+      } catch (err) { msg(err.message); }
+    });
+    $("dr-link-copy").addEventListener("click", async () => {
+      const b = $("dr-link-copy");
+      try { await navigator.clipboard.writeText($("dr-link-url").textContent); b.textContent = "¡Copiado!"; } catch { b.textContent = "Selecciona y copia"; }
+      setTimeout(() => { b.textContent = "Copiar"; }, 1500);
+    });
+    $("dr-link-revoke").addEventListener("click", async () => {
+      if (!confirm("¿Anular TODOS los links de prueba? Quien esté mirando con uno se corta al instante.")) return;
+      try { await call("POST", "/links/revoke"); link = null; linkMsg("Todos los links fueron anulados.", "ok"); $("dr-link-box").hidden = true; } catch (err) { msg(err.message); }
     });
     $("dr-add-btn").addEventListener("click", () => {
       const v = $("dr-add-sel").value; if (!v) return;

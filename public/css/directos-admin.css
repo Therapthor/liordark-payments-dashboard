@@ -28,3 +28,19 @@
 .dr-copy span { flex: 0 0 150px; font-weight: 800; font-size: 13.5px; }
 .dr-copy code { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; background: var(--mp-soft, #F6EFE4); padding: 8px 10px; border-radius: 10px; font-size: 13px; }
 @media (max-width: 600px) { .dr-copy span { flex-basis: 100%; } }
+
+/* Selector de modo (3 estados) */
+.dr-modes { display: inline-flex; flex-wrap: wrap; background: var(--mp-soft, #F6EFE4); border-radius: 99px; padding: 4px; gap: 4px; }
+.dr-mode { border: 0; background: transparent; padding: 10px 16px; border-radius: 99px; font: 800 14px/1 inherit; font-family: inherit; cursor: pointer; color: var(--mp-ink, #2B1B0E); }
+.dr-mode.on.m-off { background: #6E5F4D; color: #fff; }
+.dr-mode.on.m-test { background: #FFB21A; color: #2B1B0E; }
+.dr-mode.on.m-all { background: #E5303A; color: #fff; }
+.dr-modebar { margin: 10px 0 4px; padding: 10px 14px; border-radius: 14px; font-weight: 800; font-size: 14px; }
+.dr-modebar.off { background: #ECE6DC; color: #4E4233; }
+.dr-modebar.test { background: #FFE9B3; color: #6B4200; }
+.dr-modebar.all { background: #FDE1E3; color: #9B1C25; }
+.dr-links { margin: 14px 0 6px; padding: 12px 14px; border: 1px dashed var(--mp-line, #E5D6B8); border-radius: 16px; }
+.dr-links-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.dr-link-state { margin: 8px 0 0; font-weight: 800; }
+.dr-link-state.warn { color: #9B1C25; }
+.dr-link-state.ok { color: var(--mp-green, #1F6B44); }
