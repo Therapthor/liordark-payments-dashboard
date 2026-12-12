@@ -79,6 +79,8 @@ const fastSince = new Map<string, number>();
 function checkEveryMs(req: CodeRequestRow): number {
   // Ozark: proveedor externo, primera consulta al instante y luego cada 20 s (el link dura ~200 s).
   if (req.sourceId === OZARK_ID) return OZARK_EVERY_MS;
+  // Bandeja mailreader: bloquea la IP si se le consulta seguido → cada 25 s.
+  if (req.sourceId === "mailreader_bandeja") return 25_000;
   if (!FAST_SOURCES.has(req.sourceId)) return CHECK_EVERY_MS;
   if (laneIsSlow(req.sourceId)) return BRAKED_CHECK_EVERY_MS;
   const since = fastSince.get(req.token) ?? sqliteDate(req.createdAt)?.getTime() ?? 0;

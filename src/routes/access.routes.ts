@@ -890,7 +890,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   // Pally ya espera el correo por su cuenta (10–40 s): una sola consulta.
   // Bandejas (Juanpa, Gralexander): 4 intentos ≈ 40 s, bajo el minuto que
   // nginx espera al panel (6 intentos pasaban de 60 s y salía error 504).
-  const attempts = laneIdOf(account.codeSource) === "pally" ? 1 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
+  const attempts = laneIdOf(account.codeSource) === "pally" ? 1 : account.codeSource === "mailreader_bandeja" ? 2 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
   let result = await withLookupContext({ origin: "panel", accountId },
     () => lookupCodeActionWithRetries(account.codeSource!, account.email, actionId, exclude, attempts));
   // El admin ve TODO lo que llega (6 dígitos, cambio de datos…); en la

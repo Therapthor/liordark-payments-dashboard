@@ -1558,7 +1558,9 @@ export const MAILREADER_ID = "mailreader_bandeja";
 const MR_SITE = "https://www.mailreader.tech";
 const MR_API = "https://mailreader-backend-himanshu-57d055153f77.herokuapp.com";
 const MR_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MR_LIST_TTL_MS = 8_000;
+const MR_LIST_TTL_MS = 20_000;
+// Si mailreader bloquea (403 «blocked» / 429), no se le vuelve a consultar hasta que pase el bloqueo.
+let mrBlockedUntil = 0;
 const MR_FOLDERS = ["inbox", "junk"];
 const mrListCache = new Map<string, { at: number; mails: JuanpaMail[] }>();
 
@@ -1574,6 +1576,10 @@ function mrSessionId(): string {
 
 /** GET al servicio de mailreader; si su servidor principal falla, por la web. */
 async function mrGet(pathAndQuery: string): Promise<{ status: number; data: any }> {
+  if (Date.now() < mrBlockedUntil) {
+    const h = new Date(mrBlockedUntil).toLocaleString("es-PE", { timeZone: "America/Lima", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    throw new ProviderError("provider", `Bandeja mailreader bloqueó las consultas por exceso; se vuelve a intentar desde el ${h}.`);
+  }
   const sid = mrSessionId();
   const q = pathAndQuery + (pathAndQuery.includes("?") ? "&" : "?") + "session_id=" + encodeURIComponent(sid);
   const headers = { "User-Agent": JP_UA, Accept: "application/json", "Content-Type": "application/json", "X-Session-ID": sid, "X-Mailbox-Origin": "mailreader-frontend", Origin: MR_SITE, Referer: MR_SITE + "/" };
@@ -1584,6 +1590,12 @@ async function mrGet(pathAndQuery: string): Promise<{ status: number; data: any 
     try {
       const res = await axios.get(base + q, { headers, timeout: 15_000, validateStatus: () => true, transformResponse: r => { try { return JSON.parse(r); } catch { return r; } } });
       last = { status: res.status, data: res.data };
+      const txt = typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "");
+      if (res.status === 429 || (res.status === 403 && /block/i.test(txt))) {
+        mrBlockedUntil = Date.now() + (/24\s*hours?/i.test(txt) ? 24 * 3600_000 : 15 * 60_000);
+        console.error("⚠️ mailreader bloqueó las consultas hasta", new Date(mrBlockedUntil).toISOString());
+        return last;
+      }
       if (![502, 503, 504].includes(res.status)) return last;
     } catch { /* se prueba por la web */ }
   }
@@ -1633,8 +1645,8 @@ async function mailreaderFetch(email: string, sourceId = MAILREADER_ID): Promise
     const from = String(m.from?.emailAddress?.name ?? "") + " " + String(m.from?.emailAddress?.address ?? "");
     const key = "juanpa|" + email.toLowerCase() + "|" + id;
     let body = lcBodyCache.get(key);
-    // Los 3 más nuevos se bajan completos (el código puede no estar en la vista previa).
-    if (body === undefined && id && bodiesAsked < 3) {
+    // Solo el más nuevo se baja completo (menos consultas: mailreader bloquea la IP si son muchas).
+    if (body === undefined && id && bodiesAsked < 1) {
       bodiesAsked++;
       try {
         const r = await mrGet(`/api/message?uuid=${encodeURIComponent(uuid)}&folder=${folder}&id=${encodeURIComponent(id)}`);
