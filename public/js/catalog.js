@@ -584,14 +584,17 @@
     return m + " min " + (s % 60) + " s";
   }
   function promoWhen(p) {
-    if (p.status === "terminada") return "Terminada";
-    if (p.status === "pausada") return "En pausa";
-    if (p.mode === "stock") return "Hasta agotar este stock · quedan " + (p.stockTotal - p.stockSold) + " de " + p.stockTotal;
-    return "Quedan " + fmtLeft(Date.parse(p.endsAt) - Date.now());
+    if (p.status === "terminada") return p.mode === "campaign" ? "Terminada (campaña vencida)" : "Terminada";
+    const pausa = p.status === "pausada" ? "En pausa · " : "";
+    if (p.mode === "stock") return pausa + "Exclusiva · quedan " + (p.stockTotal - p.stockSold) + " de " + p.stockTotal;
+    return pausa + "Con la campaña · quedan " + fmtLeft(Date.parse(p.endsAt) - Date.now());
   }
 
   function renderPromos() {
     document.getElementById("promos-master").checked = !!promoData.enabled;
+    const cs = document.getElementById("promos-campaign-state");
+    const ce = promoData.campaignEndsAt;
+    cs.textContent = ce && Date.parse(ce) > Date.now() ? "Ahora: termina en " + fmtLeft(Date.parse(ce) - Date.now()) + "." : "Ahora: sin campaña activa.";
     const ul = document.getElementById("promos-list");
     document.getElementById("promos-empty").hidden = promoData.promos.length > 0;
     ul.innerHTML = promoData.promos.map(p => `
@@ -642,9 +645,15 @@
       }, 1000);
     });
     document.getElementById("promos-platform").addEventListener("change", syncPromoBase);
-    document.getElementById("promos-mode").addEventListener("change", e => {
-      document.getElementById("promos-until-wrap").hidden = e.target.value !== "until";
-    });
+    const campErr = document.getElementById("promos-campaign-error");
+    const campCall = async (path, method, body) => {
+      campErr.hidden = true;
+      try { await api(path, { method, body: JSON.stringify(body || {}) }); await loadPromos(); }
+      catch (e) { campErr.textContent = e.message || "No se pudo guardar."; campErr.hidden = false; }
+    };
+    document.getElementById("promos-campaign-save").addEventListener("click", () => campCall("/promos/campaign", "PUT", { mode: "until", until: document.getElementById("promos-campaign-until").value }));
+    document.getElementById("promos-campaign-today").addEventListener("click", () => campCall("/promos/campaign", "PUT", { mode: "today" }));
+    document.getElementById("promos-campaign-end").addEventListener("click", () => { if (confirm("¿Terminar la campaña ahora? Las promos «con el tiempo de la campaña» vuelven al precio normal.")) campCall("/promos/campaign/end", "POST"); });
     document.getElementById("promos-master").addEventListener("change", async e => {
       try { await api("/promos/enabled", { method: "PUT", body: JSON.stringify({ enabled: e.target.checked }) }); } catch (err) { e.target.checked = !e.target.checked; }
     });
@@ -656,7 +665,6 @@
           platform: document.getElementById("promos-platform").value,
           promoPrice: document.getElementById("promos-price").value,
           mode: document.getElementById("promos-mode").value,
-          until: document.getElementById("promos-until").value,
         }) });
         await loadPromos();
       } catch (e) { err.textContent = e.message || "No se pudo guardar la promo."; err.hidden = false; }

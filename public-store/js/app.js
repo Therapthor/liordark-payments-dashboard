@@ -1107,44 +1107,39 @@
   function promoLive(p) {
     const pr = p && p.promo;
     if (!pr) return null;
-    if (pr.mode !== "stock" && pr.endsAt && Date.parse(pr.endsAt) <= Date.now() + promoSkew) return null;
+    if (pr.mode === "campaign" && pr.endsAt && Date.parse(pr.endsAt) <= Date.now() + promoSkew) return null;
     return pr;
   }
   /** Precio de 1 mes que se cobra hoy (texto, 2 decimales como el catálogo). */
   function effPrice(p) { const pr = promoLive(p); return pr ? pr.price : p.price; }
   function pad2(n) { return String(n).padStart(2, "0"); }
   function promoTimerText(pr) {
-    if (pr.mode === "stock") return "Hasta agotar stock";
+    if (pr.mode === "stock") return pr.left != null ? "Quedan " + pr.left : "Hasta agotar stock";
     if (pr.mode === "directo") return "Mientras dure el directo";
-    const end = Date.parse(pr.endsAt);
-    const left = end - (Date.now() + promoSkew);
-    if (left <= 0) return "Terminando…";
+    const left = Date.parse(pr.endsAt) - (Date.now() + promoSkew);
+    if (!(left > 0)) return "Terminando…";
     const h = Math.floor(left / 3600000), m = Math.floor((left % 3600000) / 60000), sec = Math.floor((left % 60000) / 1000);
-    if (pr.mode === "today") {
-      const t = new Date(end).toLocaleTimeString("es-PE", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Lima" }).replace(/\s/g, " ").toLowerCase().replace("a. m.", "am").replace("p. m.", "pm");
-      return "Hoy hasta las " + t;
-    }
     const d = Math.floor(h / 24);
     return d >= 1 ? "Termina en " + d + " d " + pad2(h % 24) + ":" + pad2(m) + ":" + pad2(sec) : "Termina en " + pad2(h) + ":" + pad2(m) + ":" + pad2(sec);
   }
-  /** Reloj vivo: texto para mostrar + (opcional) barra de tiempo del día. */
+  /** Reloj vivo (solo el de la campaña corre; «Quedan N» y «directo» son texto fijo). */
   function promoTimerHtml(pr, cls) {
-    return `<span class="promo-timer ${cls || ""}" data-promo-mode="${escapeHtml(pr.mode)}" data-promo-end="${escapeHtml(pr.endsAt || "")}"><b class="promo-timer-ic">⏱</b><span class="promo-timer-txt">${escapeHtml(promoTimerText(pr))}</span></span>`;
+    const live = pr.mode === "campaign";
+    return `<span class="promo-timer ${cls || ""}"${live ? ` data-promo-end="${escapeHtml(pr.endsAt || "")}"` : ""}><b class="promo-timer-ic">${pr.mode === "stock" ? "📦" : "⏱"}</b><span class="promo-timer-txt">${escapeHtml(promoTimerText(pr))}</span></span>`;
   }
   function promoBarHtml(pr) {
-    return pr.mode === "stock" || pr.mode === "directo" ? "" : `<span class="promo-bar" aria-hidden="true"><i data-promo-bar-end="${escapeHtml(pr.endsAt || "")}"></i></span>`;
+    return pr.mode === "campaign" ? `<span class="promo-bar" aria-hidden="true"><i data-promo-bar-end="${escapeHtml(pr.endsAt || "")}"></i></span>` : "";
   }
   let promoTick = null;
   function startPromoTicker() {
     if (promoTick) return;
     promoTick = setInterval(() => {
-      const els = document.querySelectorAll(".promo-timer[data-promo-end]");
       let expired = false;
-      els.forEach(el => {
-        const pr = { mode: el.dataset.promoMode, endsAt: el.dataset.promoEnd };
+      document.querySelectorAll(".promo-timer[data-promo-end]").forEach(el => {
+        const pr = { mode: "campaign", endsAt: el.dataset.promoEnd };
         const t = el.querySelector(".promo-timer-txt");
         if (t) t.textContent = promoTimerText(pr);
-        if (pr.mode !== "stock" && pr.endsAt && Date.parse(pr.endsAt) <= Date.now() + promoSkew) expired = true;
+        if (pr.endsAt && Date.parse(pr.endsAt) <= Date.now() + promoSkew) expired = true;
       });
       document.querySelectorAll("[data-promo-bar-end]").forEach(i => {
         const left = Date.parse(i.dataset.promoBarEnd) - (Date.now() + promoSkew);
@@ -1156,22 +1151,29 @@
       }
     }, 1000);
   }
-  /** Fila «🔥 En tendencia ahora» (solo si hay promos). */
+  /** Fila «🔥 En tendencia ahora»: UN solo reloj grande (el de la campaña) y las exclusivas de stock con cinta. */
   function promoRowHtml(products) {
     const list = products.filter(p => promoLive(p) && !isOutOfStock(p, "platform"));
     if (!list.length) return "";
+    const camp = list.map(promoLive).find(pr => pr.mode === "campaign");
     const money = (p) => `<span class="promo-mini-price"><s>S/ ${escapeHtml(p.price)}</s> <b>S/ ${escapeHtml(promoLive(p).price)}</b></span>`;
-    const minis = list.map(p => `
-      <div class="promo-mini" data-detail-platform="${escapeHtml(p.platform)}" role="button" tabindex="0" aria-label="${escapeHtml(p.title)} en promo">
-        <div class="promo-mini-img">${productImgHtml(p, "platform")}<span class="promo-flag">🔥 Promo</span></div>
+    const minis = list.map(p => {
+      const pr = promoLive(p);
+      const ex = pr.mode === "stock";
+      return `
+      <div class="promo-mini${ex ? " promo-mini-ex" : ""}" data-detail-platform="${escapeHtml(p.platform)}" role="button" tabindex="0" aria-label="${escapeHtml(p.title)} en promo${ex ? " exclusiva" : ""}">
+        <div class="promo-mini-img">${productImgHtml(p, "platform")}${ex ? "" : '<span class="promo-flag">🔥 Promo</span>'}</div>
         <span class="promo-mini-title">${escapeHtml(p.title)}</span>
         ${money(p)}
-        ${promoTimerHtml(promoLive(p), "promo-timer-sm")}
-        ${promoBarHtml(promoLive(p))}
-      </div>`).join("");
+        ${ex ? promoTimerHtml(pr, "promo-timer-sm") : ""}
+        ${ex ? '<span class="promo-ribbon-ex"><b>EXCLUSIVO</b>hasta agotar stock</span>' : ""}
+      </div>`;
+    }).join("");
+    const big = camp ? `
+        <div class="promo-row-clock">${promoTimerHtml(camp, "promo-timer-big")}${promoBarHtml(camp)}</div>` : "";
     return `
       <section class="promo-row" aria-label="En tendencia ahora">
-        <div class="promo-row-head"><span class="promo-row-title">🔥 En tendencia ahora</span><span class="promo-row-sub">Precio rebajado · 1 mes</span></div>
+        <div class="promo-row-head"><span class="promo-row-title">🔥 En tendencia ahora</span><span class="promo-row-sub">Precio rebajado · 1 mes</span></div>${big}
         <div class="promo-row-track">${minis}</div>
       </section>`;
   }

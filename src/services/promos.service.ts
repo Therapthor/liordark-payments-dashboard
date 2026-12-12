@@ -11,7 +11,8 @@ import { getAdminSetting } from "../db/security.repository";
 // calcula el precio al crear el pedido; el navegador nunca lo decide.
 // ─────────────────────────────────────────────────────────────
 
-export type PromoMode = "until" | "today" | "stock" | "directo";
+// campaign = usa el tiempo único de la campaña; stock = exclusiva hasta agotar ESTE stock; directo = lo maneja la sección Directos.
+export type PromoMode = "campaign" | "stock" | "directo";
 type Row = { platform: string; promo_price: number; mode: PromoMode; ends_at: string | null; enabled: number; ended_at: string | null; stock_total: number; stock_sold: number };
 export type PromoStatus = "activa" | "pausada" | "terminada";
 export type PromoView = {
@@ -49,27 +50,60 @@ export function setPromosEnabled(on: boolean): void {
   db.prepare(`INSERT INTO promos_settings (key, value) VALUES ('enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(on ? "1" : "0");
 }
 
-/** Marca como terminadas las promos vencidas o sin stock (idempotente). */
+// ── Hora de fin de la campaña: UN solo tiempo para todas las promos «con el tiempo de la campaña» ──
+export function campaignEndsAt(): string | null {
+  const r = db.prepare(`SELECT value FROM promos_settings WHERE key = 'campaign_ends_at'`).get() as { value: string } | undefined;
+  return r?.value || null;
+}
+function campaignLive(now = Date.now()): boolean {
+  const e = campaignEndsAt();
+  return !!e && Date.parse(e) > now;
+}
+export function setCampaign(input: { mode: unknown; until?: unknown }): { ok: true } | { ok: false; message: string } {
+  let iso: string | null;
+  if (input.mode === "today") iso = endOfTodayLima();
+  else iso = limaLocalToISO(String(input.until ?? ""));
+  if (!iso || Date.parse(iso) <= Date.now() + 60_000) return { ok: false, message: "Elige una fecha y hora futura (hora de Lima)." };
+  db.prepare(`INSERT INTO promos_settings (key, value) VALUES ('campaign_ends_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(iso);
+  return { ok: true };
+}
+/** Termina la campaña ahora (las promos de tiempo vuelven al precio normal). */
+export function endCampaignNow(): void {
+  db.prepare(`INSERT INTO promos_settings (key, value) VALUES ('campaign_ends_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(new Date().toISOString());
+}
+
+/** Migración (una vez): las promos «hasta fecha» / «hoy» pasan al tiempo único de la campaña. */
+function migrateToCampaign(): void {
+  const old = db.prepare(`SELECT ends_at, ended_at FROM promos WHERE mode IN ('until', 'today')`).all() as { ends_at: string | null; ended_at: string | null }[];
+  if (!old.length) return;
+  if (!campaignEndsAt()) {
+    const ends = old.filter(r => !r.ended_at && r.ends_at).map(r => r.ends_at as string).sort();
+    if (ends.length) db.prepare(`INSERT INTO promos_settings (key, value) VALUES ('campaign_ends_at', ?)`).run(ends[ends.length - 1]);
+  }
+  db.prepare(`UPDATE promos SET mode = 'campaign', ends_at = NULL WHERE mode IN ('until', 'today')`).run();
+}
+migrateToCampaign();
+
+/** Marca como terminadas las exclusivas de stock agotadas (idempotente). Las de campaña terminan solas con la hora. */
 function sweep(now = Date.now()): Row[] {
   const rows = db.prepare(`SELECT * FROM promos`).all() as Row[];
   const end = db.prepare(`UPDATE promos SET ended_at = ? WHERE platform = ? AND ended_at IS NULL`);
   for (const r of rows) {
     if (r.ended_at) continue;
-    const timeUp = r.mode !== "stock" && r.ends_at && Date.parse(r.ends_at) <= now;
     // «Hasta agotar ESTE stock»: termina al venderse las unidades que había al activarla (aunque luego se cargue más).
-    const empty  = r.mode === "stock" && r.stock_sold >= r.stock_total;
-    if (timeUp || empty) { end.run(new Date(now).toISOString(), r.platform); r.ended_at = new Date(now).toISOString(); }
+    if (r.mode === "stock" && r.stock_sold >= r.stock_total) { end.run(new Date(now).toISOString(), r.platform); r.ended_at = new Date(now).toISOString(); }
   }
   return rows;
 }
 
 function viewOf(r: Row, now: number): PromoView {
   const prod = listCatalogProducts().find(p => key(p.platform) === key(r.platform));
-  const status: PromoStatus = r.ended_at ? "terminada" : r.enabled ? "activa" : "pausada";
+  const camp = r.mode === "campaign" ? campaignEndsAt() : null;
+  const status: PromoStatus = r.ended_at || (r.mode === "campaign" && !campaignLive(now)) ? "terminada" : r.enabled ? "activa" : "pausada";
   return {
     platform: r.platform, title: prod?.title || r.platform, basePrice: monthlyBasePrice(r.platform) ?? 0,
-    promoPrice: r.promo_price, mode: r.mode, endsAt: r.ends_at, enabled: !!r.enabled, status,
-    remainingMs: status === "activa" && r.ends_at ? Math.max(0, Date.parse(r.ends_at) - now) : null,
+    promoPrice: r.promo_price, mode: r.mode, endsAt: camp, enabled: !!r.enabled, status,
+    remainingMs: status !== "terminada" && camp ? Math.max(0, Date.parse(camp) - now) : null,
     stockTotal: r.stock_total, stockSold: Math.min(r.stock_sold, r.stock_total),
   };
 }
@@ -145,7 +179,7 @@ export function limaLocalToISO(local: string): string | null {
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 
-export function savePromo(input: { platform: string; promoPrice: unknown; mode: unknown; until?: unknown }): { ok: true } | { ok: false; message: string } {
+export function savePromo(input: { platform: string; promoPrice: unknown; mode: unknown }): { ok: true } | { ok: false; message: string } {
   const platform = String(input.platform ?? "").trim();
   const prod = listCatalogProducts().find(p => key(p.platform) === key(platform));
   if (!prod) return { ok: false, message: "Producto no encontrado." };
@@ -154,25 +188,21 @@ export function savePromo(input: { platform: string; promoPrice: unknown; mode: 
   if (base === null || !Number.isFinite(price) || price <= 0) return { ok: false, message: "Escribe un precio de promo válido." };
   if (price >= base) return { ok: false, message: `El precio de promo debe ser menor al normal (S/ ${base.toFixed(2)}).` };
   const mode = String(input.mode) as PromoMode;
-  let endsAt: string | null = null;
   let stockTotal = 0;
-  if (mode === "until") {
-    endsAt = limaLocalToISO(String(input.until ?? ""));
-    if (!endsAt || Date.parse(endsAt) <= Date.now() + 60_000) return { ok: false, message: "Elige una fecha y hora futura (hora de Lima)." };
-  } else if (mode === "today") {
-    endsAt = endOfTodayLima();
+  if (mode === "campaign") {
+    if (!campaignLive()) return { ok: false, message: "Primero define la hora de fin de la campaña (arriba)." };
   } else if (mode === "stock") {
-    if (manual(prod.platform)) return { ok: false, message: "Este producto no maneja stock: elige otra duración." };
+    if (manual(prod.platform)) return { ok: false, message: "Este producto no maneja stock: elige «con el tiempo de la campaña»." };
     stockTotal = stockMap().get(key(prod.platform)) ?? 0;
     if (stockTotal <= 0) return { ok: false, message: "Ahora no hay stock vendible de este producto." };
   } else {
-    return { ok: false, message: "Duración no válida." };
+    return { ok: false, message: "Elige cómo termina la promo." };
   }
   db.prepare(`
     INSERT INTO promos (platform, promo_price, mode, ends_at, enabled, ended_at, stock_total, stock_sold) VALUES (?, ?, ?, ?, 1, NULL, ?, 0)
     ON CONFLICT(platform) DO UPDATE SET promo_price = excluded.promo_price, mode = excluded.mode,
       ends_at = excluded.ends_at, enabled = 1, ended_at = NULL, stock_total = excluded.stock_total, stock_sold = 0, created_at = datetime('now')
-  `).run(prod.platform, price, mode, endsAt, stockTotal);
+  `).run(prod.platform, price, mode, null, stockTotal);
   return { ok: true };
 }
 

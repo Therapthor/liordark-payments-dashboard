@@ -2841,3 +2841,4 @@ button.mp-kpi:active { transform: scale(0.98); }
 .promos-master input { width: auto; flex: none; }
 .promos-card .catalog-item { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .promos-card .catalog-item-actions { flex-direction: row; }
+.promos-btnrow { display: flex; gap: 8px; flex-wrap: wrap; }

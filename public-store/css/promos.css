@@ -75,3 +75,21 @@
 .promo-timer-sm { white-space: nowrap; }
 .promo-timer-sm .promo-timer-ic { display: none; }
 @media (max-width: 480px) { .promo-row-sub { display: none; } }
+
+/* ── Un solo reloj grande para toda la campaña ── */
+.promo-row-clock { margin: 2px 2px 12px; padding: 10px 14px 12px; border-radius: 16px; background: rgba(255,201,60,.12); text-align: center; }
+.promo-timer-big { font-family: var(--font-display); font-weight: 800; font-size: 26px; color: var(--mango) !important; letter-spacing: -.01em; justify-content: center; }
+.promo-timer-big .promo-timer-ic { font-size: 22px; }
+.promo-row-clock .promo-bar { margin-top: 8px; height: 7px; }
+
+/* ── Exclusivas de stock: cinta diagonal mango/ink ── */
+.promo-mini { position: relative; overflow: hidden; }
+.promo-mini-ex { box-shadow: inset 0 0 0 1.5px var(--mango) !important; }
+.promo-ribbon-ex {
+  position: absolute; top: 24px; right: -40px; width: 160px; box-sizing: border-box; padding-right: 22px !important; transform: rotate(40deg); text-align: center; line-height: 1.15;
+  background: var(--mango); color: var(--ink); font-family: var(--font-body); font-size: 7.5px; font-weight: 800;
+  letter-spacing: .02em; padding: 3px 0; box-shadow: 0 2px 5px rgba(0,0,0,.35); white-space: nowrap; pointer-events: none;
+}
+.promo-ribbon-ex b { display: block; font-size: 9.5px; letter-spacing: .1em; }
+.promo-mini-ex .promo-timer-sm { color: var(--mango); font-weight: 800; }
+@media (min-width: 760px) { .promo-ribbon-ex { top: 26px; right: -42px; } }

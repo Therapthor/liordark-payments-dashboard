@@ -587,7 +587,7 @@ router.get("/catalog", (_req, res) => {
     return {
       ...p,
       // Promo (solo plan de 1 mes). La tienda solo la muestra; el precio real lo recalcula /checkout.
-      ...(pv ? { promo: { price: money(pv.promoPrice), mode: pv.mode, endsAt: pv.endsAt } } : {}),
+      ...(pv ? { promo: { price: money(pv.promoPrice), mode: pv.mode, endsAt: pv.endsAt, ...(pv.mode === "stock" ? { left: Math.max(0, pv.stockTotal - pv.stockSold) } : {}) } } : {}),
       ...(plans ? {
         price: money(plans[0]!.price),
         plans: plans.map(pl => ({ months: pl.months, label: pl.label, price: money(pl.price) })),
