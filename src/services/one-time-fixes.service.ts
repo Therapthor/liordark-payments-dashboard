@@ -137,12 +137,20 @@ function fullAccountOrders(): string {
   return JSON.stringify(out);
 }
 
+/** Adobe por 4 meses registrado a mano (cuenta 1417): vence el 2027-04-08. Solo esa cuenta. */
+function adobe4Meses(): string {
+  const r = db.prepare(`UPDATE access_accounts SET expires_at = '2027-04-08', plan_months = 4, updated_at = datetime('now')
+    WHERE id = 1417 AND UPPER(platform) LIKE '%ADOBE%' AND has_profiles = 0`).run();
+  return r.changes ? "cuenta 1417 → 2027-04-08" : "no se encontró la cuenta";
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
   "2026-12-aviso-whatsapp": avisoWhatsapp,
   "2026-12-veguita-fuente-web": veguitaSources,
   "2026-12-cuentas-completas-a-pedido": fullAccountOrders,
+  "2026-12-adobe-4-meses-1417": adobe4Meses,
 };
 
 export function runOneTimeFixes(): void {
