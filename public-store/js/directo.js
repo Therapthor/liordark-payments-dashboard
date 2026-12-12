@@ -11,7 +11,8 @@
   const A = PREVIEW ? API + "/admin" : GUEST ? API + "/guest" : API;
   const STORE = PREVIEW ? "https://liordark.com" : "";
   const video = $("dr-video");
-  let token = "", tokenAt = 0, since = 0, playing = false, starting = false, mode = "", pc = null, whepUrl = "", hls = null, onAir = false, sound = false;
+  let token = "", tokenAt = 0, since = 0, playing = false, starting = false, mode = "", pc = null, whepUrl = "", hls = null, onAir = false;
+  const player = $("dr-player");
 
   async function call(method, url, body) {
     const h = body ? { "Content-Type": "application/json" } : {};
@@ -51,9 +52,9 @@
     pc = null;
     if (hls) { try { hls.destroy(); } catch (e) { /* nada */ } hls = null; }
     video.srcObject = null; video.removeAttribute("src"); try { video.load(); } catch (e) { /* nada */ }
-    $("dr-soon").hidden = false; $("dr-sound").hidden = true;
+    $("dr-soon").hidden = false; $("dr-unmute").hidden = true; paintCtl();
   }
-  function shown() { playing = true; $("dr-soon").hidden = true; $("dr-sound").hidden = !video.muted; video.play().catch(() => {}); }
+  function shown() { playing = true; $("dr-soon").hidden = true; $("dr-unmute").hidden = !(video.muted && !userMuted); video.play().catch(() => {}); paintCtl(); wake(); }
 
   function waitIce(p) {
     return new Promise(res => {
@@ -133,7 +134,84 @@
     if (await newToken() && mode === "hls-native") { const t = video.currentTime; video.src = API + "/hls/" + token + "/index.m3u8"; video.currentTime = t; video.play().catch(() => {}); }
   }, 180000);
 
-  $("dr-sound").addEventListener("click", () => { video.muted = false; sound = true; $("dr-sound").hidden = true; video.play().catch(() => {}); });
+  // ── Controles propios ──
+  let userMuted = false, hideT = null;
+  function loadVol() {
+    try { const v = JSON.parse(localStorage.getItem("dr_vol") || "null"); if (v) { if (typeof v.v === "number") video.volume = Math.min(1, Math.max(0, v.v)); userMuted = !!v.m; } } catch (e) { /* sin almacenamiento */ }
+    $("dr-vol").value = String(video.volume);
+  }
+  function saveVol() { try { localStorage.setItem("dr_vol", JSON.stringify({ v: video.volume, m: userMuted })); } catch (e) { /* nada */ } }
+  function atLive() {
+    if (video.paused) return false;
+    if (mode === "hls" && hls && hls.liveSyncPosition) return hls.liveSyncPosition - video.currentTime < 4;
+    if (mode === "hls-native" && video.seekable && video.seekable.length) return video.seekable.end(video.seekable.length - 1) - video.currentTime < 4;
+    return true;
+  }
+  function goLive() {
+    try {
+      if (mode === "hls" && hls && hls.liveSyncPosition) video.currentTime = hls.liveSyncPosition;
+      else if (video.seekable && video.seekable.length) video.currentTime = video.seekable.end(video.seekable.length - 1) - 0.5;
+    } catch (e) { /* nada */ }
+    video.play().catch(() => {});
+  }
+  function paintCtl() {
+    player.classList.toggle("paused", video.paused);
+    player.classList.toggle("muted", video.muted || video.volume === 0);
+    $("dr-play").setAttribute("aria-label", video.paused ? "Reanudar" : "Pausar");
+    $("dr-mute").setAttribute("aria-label", video.muted ? "Activar sonido" : "Silenciar");
+    $("dr-livebtn").classList.toggle("at", playing && atLive());
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    player.classList.toggle("isfull", fs === player);
+  }
+  function wake() {
+    player.classList.remove("idle"); clearTimeout(hideT);
+    hideT = setTimeout(() => player.classList.add("idle"), 3000);
+  }
+  function togglePlay() { if (video.paused) { goLive(); } else { video.pause(); } paintCtl(); wake(); }
+  function setMuted(m) {
+    video.muted = m; userMuted = m;
+    if (!m && video.volume === 0) { video.volume = 0.6; $("dr-vol").value = "0.6"; }
+    $("dr-unmute").hidden = true; saveVol(); paintCtl(); wake();
+  }
+  function toggleFull() {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    try {
+      if (fs) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+      else if (player.requestFullscreen) player.requestFullscreen().catch(() => {});
+      else if (player.webkitRequestFullscreen) player.webkitRequestFullscreen();
+      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();   // iPhone
+    } catch (e) { /* nada */ }
+  }
+  function togglePip() {
+    try {
+      if (document.pictureInPictureElement) document.exitPictureInPicture();
+      else if (video.requestPictureInPicture) video.requestPictureInPicture().catch(() => {});
+    } catch (e) { /* nada */ }
+  }
+  loadVol();
+  if (document.pictureInPictureEnabled && video.requestPictureInPicture && !video.disablePictureInPicture) $("dr-pip").hidden = false;
+  $("dr-play").addEventListener("click", togglePlay);
+  $("dr-mute").addEventListener("click", () => setMuted(!video.muted));
+  $("dr-unmute").addEventListener("click", () => { video.volume = video.volume || 0.8; $("dr-vol").value = String(video.volume); setMuted(false); video.play().catch(() => {}); });
+  $("dr-vol").addEventListener("input", () => { video.volume = parseFloat($("dr-vol").value); if (video.volume > 0 && video.muted) { video.muted = false; userMuted = false; $("dr-unmute").hidden = true; } saveVol(); paintCtl(); wake(); });
+  $("dr-livebtn").addEventListener("click", () => { goLive(); paintCtl(); wake(); });
+  $("dr-full").addEventListener("click", toggleFull);
+  $("dr-pip").addEventListener("click", togglePip);
+  video.addEventListener("click", e => { if (e.pointerType === "touch" || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) { wake(); return; } togglePlay(); });
+  video.addEventListener("dblclick", toggleFull);
+  ["mousemove", "touchstart", "pointerdown", "keydown"].forEach(ev => player.addEventListener(ev, wake, { passive: true }));
+  ["play", "pause", "volumechange", "playing"].forEach(ev => video.addEventListener(ev, paintCtl));
+  document.addEventListener("fullscreenchange", paintCtl); document.addEventListener("webkitfullscreenchange", paintCtl);
+  setInterval(paintCtl, 500);
+  document.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || $("dr-stage-wrap").hidden) return;
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" && e.target.type !== "range") return;
+    const k = e.key.toLowerCase();
+    if (k === " " && tag !== "BUTTON" && tag !== "A") { e.preventDefault(); togglePlay(); }
+    else if (k === "m") { setMuted(!video.muted); }
+    else if (k === "f") { toggleFull(); }
+  });
 
   // ── Estado, espectadores y reacciones ──
   function floatEmoji(e) {
@@ -194,7 +272,7 @@
     $("dr-title").textContent = d.title;
     $("dr-desc").textContent = d.description || ""; $("dr-desc").hidden = !d.description;
     $("dr-stage-wrap").hidden = false;
-    $("dr-back").href = STORE + "/";
+    $("dr-back").href = STORE + "/"; $("dr-brand").href = STORE + "/";
     // Reacciones (solo clientes; el admin solo mira).
     const bar = $("dr-react");
     if (PREVIEW || GUEST) bar.hidden = true;   // el admin y los invitados solo miran
@@ -203,22 +281,25 @@
       b.addEventListener("click", () => { floatEmoji(e); call("POST", API + "/react", { emoji: e }); });
       bar.appendChild(b);
     });
-    // Productos
+    // Productos: con precio de directo, normal tachado → directo; sin él, solo el normal
     const box = $("dr-products");
     (d.products || []).forEach(p => {
       const c = el("div", "dr-card");
+      const imgw = el("div", "dr-card-img");
       const u = safeImg(p.imageUrl);
-      if (u) { const im = el("img"); im.src = u; im.alt = ""; im.loading = "lazy"; c.appendChild(im); }
+      if (u) { const im = el("img"); im.src = u; im.alt = ""; im.loading = "lazy"; imgw.appendChild(im); }
+      c.appendChild(imgw);
       const b = el("div", "dr-card-b");
+      if (p.livePrice) b.appendChild(el("span", "dr-badge", "Precio de directo"));
       b.appendChild(el("h3", "", p.title));
       const pr = el("div", "dr-price");
-      if (p.livePrice) { pr.appendChild(el("span", "dr-old", money(p.price))); pr.appendChild(el("span", "dr-new", money(p.livePrice))); }
+      if (p.livePrice) { pr.appendChild(el("span", "dr-new", money(p.livePrice))); pr.appendChild(el("span", "dr-old", money(p.price))); }
       else if (p.price) pr.appendChild(el("span", "dr-new", money(p.price)));
       b.appendChild(pr);
       const a = el("a", "dr-buy", "Comprar"); a.href = STORE + "/#comprar=" + encodeURIComponent(p.platform);
       b.appendChild(a); c.appendChild(b); box.appendChild(c);
     });
-    $("dr-sec").hidden = !(d.products || []).length;
+    $("dr-offers").hidden = !(d.products || []).length;
     await poll();
     pollTimer = setInterval(poll, 2000);
   }
