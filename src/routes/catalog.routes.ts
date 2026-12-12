@@ -6,6 +6,8 @@ import {
   deleteCatalogProduct,
   setCatalogProductActive,
   setCatalogProductImage,
+  setCatalogOrder,
+  clampProfiles,
   type CatalogProductInput,
 } from "../db/catalog.repository";
 import {
@@ -54,6 +56,8 @@ function parseProductBody(body: any): CatalogProductInput {
     wholesalePrice:     String(body?.wholesalePrice ?? "0").trim(),
     wholesaleFullPrice: String(body?.wholesaleFullPrice ?? "0").trim(),
     hasProfiles: !!body?.hasProfiles,
+    profilesPerAccount: clampProfiles(body?.profilesPerAccount ?? 5),
+    exclusive:   !!body?.exclusive,
     description: String(body?.description ?? "").trim(),
     imageUrl:    String(body?.imageUrl ?? "").trim(),
     keywords:    String(body?.keywords ?? "").trim(),
@@ -103,6 +107,13 @@ router.post("/products", (req, res) => {
   if (imgErr) { res.status(400).json({ message: imgErr }); return; }
   res.status(201).json({ product: createCatalogProduct(data) });
   localizeSoon(data.imageUrl);
+});
+
+router.put("/products/order", (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : [];
+  if (!ids.length) { res.status(400).json({ message: "Falta el orden." }); return; }
+  setCatalogOrder(ids);
+  res.json({ ok: true });
 });
 
 router.put("/products/:id", (req, res) => {

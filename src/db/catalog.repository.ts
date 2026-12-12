@@ -17,6 +17,9 @@ export type CatalogProduct = {
   wholesalePrice:    string; // precio mayorista — perfil, consume créditos del mayorista
   wholesaleFullPrice: string; // precio mayorista — cuenta completa a pedido
   hasProfiles: boolean;
+  profilesPerAccount: number;
+  exclusive:   boolean;
+  sortOrder:   number;
   description: string;
   imageUrl:    string;
   keywords:    string;
@@ -32,10 +35,17 @@ export type CatalogProductInput = {
   wholesalePrice:     string;
   wholesaleFullPrice: string;
   hasProfiles: boolean;
+  profilesPerAccount: number;
+  exclusive:   boolean;
   description: string;
   imageUrl:    string;
   keywords:    string;
 };
+
+export function clampProfiles(n: unknown): number {
+  const v = Math.round(Number(n));
+  return Number.isFinite(v) ? Math.min(10, Math.max(1, v)) : 5;
+}
 
 function toProduct(row: any): CatalogProduct {
   return {
@@ -46,6 +56,9 @@ function toProduct(row: any): CatalogProduct {
     wholesalePrice:     row.wholesale_price ?? "0",
     wholesaleFullPrice: row.wholesale_full_price ?? "0",
     hasProfiles: !!row.has_profiles,
+    profilesPerAccount: clampProfiles(row.profiles_per_account),
+    exclusive:   !!row.exclusive,
+    sortOrder:   Number(row.sort_order) || 0,
     description: row.description,
     imageUrl:    row.image_url,
     keywords:    row.keywords ?? "",
@@ -59,7 +72,7 @@ function toProduct(row: any): CatalogProduct {
 export function listCatalogProducts(activeOnly = false): CatalogProduct[] {
   const where = activeOnly ? "WHERE active = 1" : "";
   return (db.prepare(`
-    SELECT * FROM catalog_products ${where} ORDER BY platform ASC
+    SELECT * FROM catalog_products ${where} ORDER BY sort_order ASC, platform ASC
   `).all() as any[]).map(toProduct);
 }
 
@@ -87,9 +100,9 @@ export function getCatalogProductByPlatform(platform: string): CatalogProduct | 
 
 export function createCatalogProduct(p: CatalogProductInput): CatalogProduct {
   const result = db.prepare(`
-    INSERT INTO catalog_products (platform, title, price, wholesale_price, wholesale_full_price, has_profiles, description, image_url, keywords)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, p.description, p.imageUrl, p.keywords);
+    INSERT INTO catalog_products (platform, title, price, wholesale_price, wholesale_full_price, has_profiles, description, image_url, keywords, profiles_per_account, exclusive, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM catalog_products))
+  `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, p.description, p.imageUrl, p.keywords, clampProfiles(p.profilesPerAccount), p.exclusive ? 1 : 0);
 
   return toProduct(db.prepare(`SELECT * FROM catalog_products WHERE id = ?`).get(result.lastInsertRowid));
 }
@@ -98,12 +111,18 @@ export function updateCatalogProduct(id: number, p: CatalogProductInput): Catalo
   db.prepare(`
     UPDATE catalog_products
     SET platform = ?, title = ?, price = ?, wholesale_price = ?, wholesale_full_price = ?,
-        has_profiles = ?, description = ?, image_url = ?, keywords = ?, updated_at = datetime('now')
+        has_profiles = ?, profiles_per_account = ?, exclusive = ?, description = ?, image_url = ?, keywords = ?, updated_at = datetime('now')
     WHERE id = ?
-  `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, p.description, p.imageUrl, p.keywords, id);
+  `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, clampProfiles(p.profilesPerAccount), p.exclusive ? 1 : 0, p.description, p.imageUrl, p.keywords, id);
 
   const row = db.prepare(`SELECT * FROM catalog_products WHERE id = ?`).get(id);
   return row ? toProduct(row) : null;
+}
+
+/** Guarda el orden: ids en el orden deseado (los que falten quedan al final). */
+export function setCatalogOrder(ids: number[]): void {
+  const up = db.prepare(`UPDATE catalog_products SET sort_order = ? WHERE id = ?`);
+  db.transaction(() => { ids.forEach((id, i) => up.run(i + 1, id)); })();
 }
 
 export function deleteCatalogProduct(id: number): void {

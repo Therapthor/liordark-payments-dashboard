@@ -144,6 +144,11 @@ function adobe4Meses(): string {
   return r.changes ? "cuenta 1417 → 2027-04-08" : "no se encontró la cuenta";
 }
 
+function movistar2Perfiles(): string {
+  const r = db.prepare(`UPDATE catalog_products SET profiles_per_account = 2 WHERE has_profiles = 1 AND (platform LIKE '%movistar%' OR title LIKE '%movistar%')`).run();
+  return r.changes ? "Movistar → 2 perfiles por cuenta" : "no se encontró Movistar";
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
@@ -151,6 +156,7 @@ const FIXES: Record<string, () => string> = {
   "2026-12-veguita-fuente-web": veguitaSources,
   "2026-12-cuentas-completas-a-pedido": fullAccountOrders,
   "2026-12-adobe-4-meses-1417": adobe4Meses,
+  "2026-12-movistar-2-perfiles": movistar2Perfiles,
 };
 
 export function runOneTimeFixes(): void {

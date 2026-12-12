@@ -174,7 +174,8 @@
       <div class="catalog-main">
         <div class="catalog-name">
           ${escapeHtml(p.platform)}
-          ${p.hasProfiles ? "" : '<span class="catalog-tag">Sin perfiles</span>'}
+          ${p.hasProfiles ? (p.profilesPerAccount !== 5 ? `<span class="catalog-tag">${p.profilesPerAccount} perfiles</span>` : "") : '<span class="catalog-tag">Sin perfiles</span>'}
+          ${p.exclusive ? '<span class="catalog-tag">⭐ Exclusivo</span>' : ""}
           ${p.active ? "" : '<span class="catalog-tag catalog-tag-off">Apagado</span>'}
           ${externalImageTag(p.imageUrl)}
         </div>
@@ -185,6 +186,8 @@
         <div class="catalog-price-wholesale text-muted">Mayorista: S/ ${escapeHtml(p.wholesalePrice)} · Completa: S/ ${escapeHtml(p.wholesaleFullPrice)}</div>
       </div>
       <div class="catalog-actions">
+        <button class="icon-btn-sm catalog-up-btn" title="Subir">▲</button>
+        <button class="icon-btn-sm catalog-down-btn" title="Bajar">▼</button>
         <button class="icon-btn-sm catalog-toggle-btn" title="${p.active ? "Apagar (deja de venderse)" : "Encender"}">${p.active ? "🟢" : "⚫"}</button>
         <button class="icon-btn-sm catalog-edit-btn" title="Editar">✏️</button>
         <button class="icon-btn-sm catalog-delete-btn" title="Eliminar">🗑️</button>
@@ -294,6 +297,9 @@
     document.getElementById("catalog-wholesale-price").value      = product?.wholesalePrice ?? "";
     document.getElementById("catalog-wholesale-full-price").value = product?.wholesaleFullPrice ?? "";
     document.getElementById("catalog-has-profiles").checked = product ? product.hasProfiles : true;
+    document.getElementById("catalog-ppa").value = product?.profilesPerAccount ?? 5;
+    document.getElementById("catalog-exclusive").checked = !!product?.exclusive;
+    syncPpaRow();
     document.getElementById("catalog-description").value    = product?.description ?? "";
     document.getElementById("catalog-image-url").value      = product?.imageUrl ?? "";
     document.getElementById("catalog-image-status").textContent = "";
@@ -303,7 +309,12 @@
     document.getElementById("catalog-modal").hidden = false;
   }
 
+  function syncPpaRow() {
+    document.getElementById("catalog-ppa-row").hidden = !document.getElementById("catalog-has-profiles").checked;
+  }
+
   function initProductModal() {
+    document.getElementById("catalog-has-profiles").addEventListener("change", syncPpaRow);
     document.getElementById("catalog-new-btn").addEventListener("click", () => openProductModal(null));
     wireImageField("catalog", () => document.getElementById("catalog-platform").value.trim() || "producto", () => editingProductId);
     document.getElementById("catalog-cancel").addEventListener("click", () => {
@@ -322,6 +333,8 @@
         wholesalePrice:     document.getElementById("catalog-wholesale-price").value,
         wholesaleFullPrice: document.getElementById("catalog-wholesale-full-price").value,
         hasProfiles: document.getElementById("catalog-has-profiles").checked,
+        profilesPerAccount: Math.min(10, Math.max(1, Math.round(Number(document.getElementById("catalog-ppa").value) || 5))),
+        exclusive:   document.getElementById("catalog-exclusive").checked,
         description: document.getElementById("catalog-description").value.trim(),
         imageUrl:    document.getElementById("catalog-image-url").value.trim(),
         keywords:    document.getElementById("catalog-keywords").value.trim(),
@@ -350,6 +363,21 @@
       const id = Number(li.dataset.id);
       const product = cachedProducts.find(p => p.id === id);
       if (!product) return;
+
+      const dir = e.target.closest(".catalog-up-btn") ? -1 : e.target.closest(".catalog-down-btn") ? 1 : 0;
+      if (dir) {
+        const ids = cachedProducts.map(p => p.id);
+        const i = ids.indexOf(id), j = i + dir;
+        if (j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        try {
+          await api("/products/order", { method: "PUT", body: JSON.stringify({ ids }) });
+          await loadAll();
+        } catch (err) {
+          alert(err.message || "No se pudo cambiar el orden.");
+        }
+        return;
+      }
 
       if (e.target.closest(".catalog-toggle-btn")) {
         try {

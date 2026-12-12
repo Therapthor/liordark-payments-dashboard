@@ -964,7 +964,7 @@
   }
 
   function isExclusive(item, kind) {
-    return isAnnual(item) || (kind === "platform" && isManualActivationPlatform(item.platform));
+    return !!item.exclusive || isAnnual(item) || (kind === "platform" && isManualActivationPlatform(item.platform));
   }
 
   function productDesc(p, kind) {
@@ -1268,7 +1268,7 @@
       empty.hidden = true;
 
       await refreshStoreCredit();
-      const sortedProducts = [...(products || [])].sort((a, b) => parseFloat(a.price) - parseFloat(b.price));
+      const sortedProducts = [...(products || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || String(a.platform).localeCompare(String(b.platform), "es"));
       cachedProducts = sortedProducts;
       try { paintBandArt(); } catch { /* solo decorativo */ }
 

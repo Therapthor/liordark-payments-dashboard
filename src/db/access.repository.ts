@@ -103,8 +103,11 @@ export type PlatformSummary = {
 // CUENTAS
 // ─────────────────────────────────────────────────────────────
 
-function slotsFor(hasProfiles: boolean): number {
-  return hasProfiles ? 5 : 1;
+function slotsFor(hasProfiles: boolean, platform = ""): number {
+  if (!hasProfiles) return 1;
+  const r = db.prepare(`SELECT profiles_per_account AS n FROM catalog_products WHERE UPPER(TRIM(platform)) = UPPER(TRIM(?)) ORDER BY id LIMIT 1`).get(platform) as { n: number } | undefined;
+  const n = Math.round(Number(r?.n));
+  return Number.isFinite(n) && n >= 1 && n <= 10 ? n : 5;
 }
 
 export function createAccount(params: {
@@ -142,7 +145,7 @@ export function createAccountsBulk(params: {
   providerRenewalNextDate?: string | null;
   codeSource?:              string | null; // de dónde sacar el código (null = sin código)
 }): AccessAccountWithProfiles[] {
-  const slots = slotsFor(params.hasProfiles);
+  const slots = slotsFor(params.hasProfiles, params.platform);
 
   const insertAccount = db.prepare(`
     INSERT INTO access_accounts (

@@ -1705,6 +1705,13 @@
         <input id="catalog-has-profiles" type="checkbox" checked />
         Cuenta con perfiles
       </label>
+      <label id="catalog-ppa-row">Perfiles por cuenta <span class="text-muted">(1 a 10; solo para cuentas nuevas)</span>
+        <input id="catalog-ppa" type="number" min="1" max="10" step="1" value="5" />
+      </label>
+      <label class="catalog-checkbox-label">
+        <input id="catalog-exclusive" type="checkbox" />
+        <span>⭐ Exclusivo <span class="text-muted">(sale en «Exclusivos» de la tienda)</span></span>
+      </label>
       <label>Información del producto
         <textarea id="catalog-description" maxlength="500" rows="3" placeholder="Lo que ve el cliente en la tarjeta del producto"></textarea>
       </label>
