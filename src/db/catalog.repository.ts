@@ -101,7 +101,7 @@ export function getCatalogProductByPlatform(platform: string): CatalogProduct | 
 export function createCatalogProduct(p: CatalogProductInput): CatalogProduct {
   const result = db.prepare(`
     INSERT INTO catalog_products (platform, title, price, wholesale_price, wholesale_full_price, has_profiles, description, image_url, keywords, profiles_per_account, exclusive, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM catalog_products))
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT CASE WHEN MAX(sort_order) > 0 THEN MAX(sort_order) + 1 ELSE 0 END FROM catalog_products))
   `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, p.description, p.imageUrl, p.keywords, clampProfiles(p.profilesPerAccount), p.exclusive ? 1 : 0);
 
   return toProduct(db.prepare(`SELECT * FROM catalog_products WHERE id = ?`).get(result.lastInsertRowid));

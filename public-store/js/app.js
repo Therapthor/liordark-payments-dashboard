@@ -1268,7 +1268,12 @@
       empty.hidden = true;
 
       await refreshStoreCredit();
-      const sortedProducts = [...(products || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || String(a.platform).localeCompare(String(b.platform), "es"));
+      // Orden de siempre: por precio (de menor a mayor). Solo si el dueño
+      // ordenó a mano con ▲▼ (algún sortOrder > 0) se usa ese orden.
+      const manual = (products || []).some(p => (p.sortOrder || 0) > 0);
+      const sortedProducts = [...(products || [])].sort((a, b) => manual
+        ? (a.sortOrder || 0) - (b.sortOrder || 0) || parseFloat(a.price) - parseFloat(b.price)
+        : parseFloat(a.price) - parseFloat(b.price));
       cachedProducts = sortedProducts;
       try { paintBandArt(); } catch { /* solo decorativo */ }
 

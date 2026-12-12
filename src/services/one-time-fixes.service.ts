@@ -149,6 +149,12 @@ function movistar2Perfiles(): string {
   return r.changes ? "Movistar → 2 perfiles por cuenta" : "no se encontró Movistar";
 }
 
+/** Vuelve la tienda al orden de siempre (por precio): borra el orden manual. */
+function ordenOriginal(): string {
+  const r = db.prepare(`UPDATE catalog_products SET sort_order = 0 WHERE sort_order != 0`).run();
+  return "productos con orden manual borrado: " + r.changes;
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
@@ -157,6 +163,7 @@ const FIXES: Record<string, () => string> = {
   "2026-12-cuentas-completas-a-pedido": fullAccountOrders,
   "2026-12-adobe-4-meses-1417": adobe4Meses,
   "2026-12-movistar-2-perfiles": movistar2Perfiles,
+  "2026-12-orden-original-tienda": ordenOriginal,
 };
 
 export function runOneTimeFixes(): void {
