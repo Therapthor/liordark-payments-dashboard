@@ -1098,6 +1098,98 @@
     return used > 0 ? { total, used } : null;
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // PROMOS: precio rebajado SOLO del plan de 1 mes (suelto y en el combo
+  // armado). El servidor manda `promo` y vuelve a calcular el precio al
+  // comprar; acá solo se muestra. El reloj usa la hora del servidor.
+  // ─────────────────────────────────────────────────────────────
+  let promoSkew = 0;
+  function promoLive(p) {
+    const pr = p && p.promo;
+    if (!pr) return null;
+    if (pr.mode !== "stock" && pr.endsAt && Date.parse(pr.endsAt) <= Date.now() + promoSkew) return null;
+    return pr;
+  }
+  /** Precio de 1 mes que se cobra hoy (texto, 2 decimales como el catálogo). */
+  function effPrice(p) { const pr = promoLive(p); return pr ? pr.price : p.price; }
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function promoTimerText(pr) {
+    if (pr.mode === "stock") return "Hasta agotar stock";
+    if (pr.mode === "directo") return "Mientras dure el directo";
+    const end = Date.parse(pr.endsAt);
+    const left = end - (Date.now() + promoSkew);
+    if (left <= 0) return "Terminando…";
+    const h = Math.floor(left / 3600000), m = Math.floor((left % 3600000) / 60000), sec = Math.floor((left % 60000) / 1000);
+    if (pr.mode === "today") {
+      const t = new Date(end).toLocaleTimeString("es-PE", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Lima" }).replace(/\s/g, " ").toLowerCase().replace("a. m.", "am").replace("p. m.", "pm");
+      return "Hoy hasta las " + t;
+    }
+    const d = Math.floor(h / 24);
+    return d >= 1 ? "Termina en " + d + " d " + pad2(h % 24) + ":" + pad2(m) + ":" + pad2(sec) : "Termina en " + pad2(h) + ":" + pad2(m) + ":" + pad2(sec);
+  }
+  /** Reloj vivo: texto para mostrar + (opcional) barra de tiempo del día. */
+  function promoTimerHtml(pr, cls) {
+    return `<span class="promo-timer ${cls || ""}" data-promo-mode="${escapeHtml(pr.mode)}" data-promo-end="${escapeHtml(pr.endsAt || "")}"><b class="promo-timer-ic">⏱</b><span class="promo-timer-txt">${escapeHtml(promoTimerText(pr))}</span></span>`;
+  }
+  function promoBarHtml(pr) {
+    return pr.mode === "stock" || pr.mode === "directo" ? "" : `<span class="promo-bar" aria-hidden="true"><i data-promo-bar-end="${escapeHtml(pr.endsAt || "")}"></i></span>`;
+  }
+  let promoTick = null;
+  function startPromoTicker() {
+    if (promoTick) return;
+    promoTick = setInterval(() => {
+      const els = document.querySelectorAll(".promo-timer[data-promo-end]");
+      let expired = false;
+      els.forEach(el => {
+        const pr = { mode: el.dataset.promoMode, endsAt: el.dataset.promoEnd };
+        const t = el.querySelector(".promo-timer-txt");
+        if (t) t.textContent = promoTimerText(pr);
+        if (pr.mode !== "stock" && pr.endsAt && Date.parse(pr.endsAt) <= Date.now() + promoSkew) expired = true;
+      });
+      document.querySelectorAll("[data-promo-bar-end]").forEach(i => {
+        const left = Date.parse(i.dataset.promoBarEnd) - (Date.now() + promoSkew);
+        i.style.width = Math.max(0, Math.min(100, (left / 86400000) * 100)) + "%";
+      });
+      if (expired && !promoTick.busy) {
+        promoTick.busy = true;
+        loadCatalog().then(() => { if (openDetailRepaint) openDetailRepaint(); }).finally(() => { promoTick.busy = false; });
+      }
+    }, 1000);
+  }
+  /** Fila «🔥 En tendencia ahora» (solo si hay promos). */
+  function promoRowHtml(products) {
+    const list = products.filter(p => promoLive(p) && !isOutOfStock(p, "platform"));
+    if (!list.length) return "";
+    const money = (p) => `<span class="promo-mini-price"><s>S/ ${escapeHtml(p.price)}</s> <b>S/ ${escapeHtml(promoLive(p).price)}</b></span>`;
+    const first = list[0];
+    const hero = `
+      <div class="promo-hero" data-detail-platform="${escapeHtml(first.platform)}" role="button" tabindex="0" aria-label="${escapeHtml(first.title)} en promo">
+        <div class="promo-hero-img">${productImgHtml(first, "platform")}</div>
+        <div class="promo-hero-body">
+          <span class="promo-flag">🔥 Promo</span>
+          <span class="promo-hero-title">${escapeHtml(first.title)}</span>
+          <span class="promo-hero-price"><s>S/ ${escapeHtml(first.price)}</s><b><small>S/</small>${escapeHtml(promoLive(first).price)}</b></span>
+          ${promoTimerHtml(promoLive(first), "promo-timer-big")}
+          ${promoBarHtml(promoLive(first))}
+          <span class="promo-hero-cta">Aprovechar</span>
+        </div>
+      </div>`;
+    const minis = list.map(p => `
+      <div class="promo-mini" data-detail-platform="${escapeHtml(p.platform)}" role="button" tabindex="0" aria-label="${escapeHtml(p.title)} en promo">
+        <div class="promo-mini-img">${productImgHtml(p, "platform")}<span class="promo-flag">🔥 Promo</span></div>
+        <span class="promo-mini-title">${escapeHtml(p.title)}</span>
+        ${money(p)}
+        ${promoTimerHtml(promoLive(p), "promo-timer-sm")}
+        ${promoBarHtml(promoLive(p))}
+      </div>`).join("");
+    return `
+      <section class="promo-row" aria-label="En tendencia ahora">
+        <div class="promo-row-head"><span class="promo-row-title">🔥 En tendencia ahora</span><span class="promo-row-sub">Precio rebajado · 1 mes</span></div>
+        ${hero}
+        <div class="promo-row-track">${minis}</div>
+      </section>`;
+  }
+
   function productCardHtml(p, kind, opts) {
     const annual     = isAnnual(p);
     const exclusive  = !!(opts && opts.exclusive);
@@ -1112,25 +1204,31 @@
     // El precio se ve siempre, con o sin sesión — el registro rápido
     // (celular + PIN) se pide recién al tocar Comprar (ver requireAuth).
     // El «botón» es solo la cara visible: la card entera abre el detalle.
-    const cp = kind === "platform" && !outOfStock ? creditPrice(p.price) : null;
+    const pr = kind === "platform" && !outOfStock ? promoLive(p) : null;
+    const shown = pr ? pr.price : p.price;
+    const cp = kind === "platform" && !outOfStock ? creditPrice(shown) : null;
     const stockHtml = outOfStock
       ? `<span class="product-stock product-stock-out">${CLOCK_SVG}Subiendo stock</span>`
       : '<span class="product-stock"><i></i>Disponible</span>';
 
     return `
-      <div class="product-card${cardClass ? " " + cardClass : ""}" ${detailAttr} role="button" tabindex="0" aria-label="${escapeHtml(title)} · S/ ${escapeHtml(p.price)}${outOfStock ? " · Subiendo stock" : ""}">
+      <div class="product-card${cardClass ? " " + cardClass : ""}${pr ? " has-promo" : ""}" ${detailAttr} role="button" tabindex="0" aria-label="${escapeHtml(title)} · S/ ${escapeHtml(shown)}${pr ? " (promo)" : ""}${outOfStock ? " · Subiendo stock" : ""}">
         <div class="product-img-wrap">
           ${productImgHtml(p, kind)}
           ${overlayBadge}
+          ${pr ? '<span class="promo-flag promo-flag-card">🔥 Promo</span>' : ""}
         </div>
         <div class="product-body">
           <span class="product-title">${escapeHtml(title)}</span>
           ${stockHtml}
+          ${pr ? promoTimerHtml(pr, "promo-timer-card") + promoBarHtml(pr) : ""}
           ${cp ? `<span class="credit-chip">🥭 −S/ ${cp.used.toFixed(2)} con tu saldo</span>` : ""}
           <div class="product-buy-row">
             ${cp
-              ? `<span class="product-price-big product-price-credit"><s>S/ ${escapeHtml(p.price)}</s><small>S/</small>${escapeHtml(cp.total.toFixed(2))}</span>`
-              : `<span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>`}
+              ? `<span class="product-price-big product-price-credit"><s>S/ ${escapeHtml(shown)}</s><small>S/</small>${escapeHtml(cp.total.toFixed(2))}</span>`
+              : pr
+                ? `<span class="product-price-big product-price-promo"><s class="promo-old">S/ ${escapeHtml(p.price)}</s><span><small>S/</small>${escapeHtml(pr.price)}</span></span>`
+                : `<span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>`}
             <span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>
           </div>
         </div>
@@ -1163,7 +1261,8 @@
     const container = document.getElementById("catalog-sections");
     const empty     = document.getElementById("catalog-empty");
     try {
-      const { products } = await api("/catalog");
+      const { products, now } = await api("/catalog");
+      if (now) promoSkew = Number(now) - Date.now();
 
       if (!products || products.length === 0) {
         container.innerHTML = "";
@@ -1184,6 +1283,7 @@
       if (sortedProducts.filter(p => !isOutOfStock(p, "platform")).length >= MIN_CUSTOM_COMBO_ITEMS) {
         html += buildComboPromptHtml();
       }
+      html += promoRowHtml(sortedProducts);
       const exclusiveProducts = sortedProducts.filter(p => isExclusive(p, "platform"));
       const regularProducts   = sortedProducts.filter(p => !isExclusive(p, "platform"));
       // Manguito Pro va primero en «Exclusivos».
@@ -1198,6 +1298,7 @@
         html += `<div class="product-grid">${regularProducts.map(p => productCardHtml(p, "platform")).join("")}</div>`;
       }
       container.innerHTML = html;
+      startPromoTicker();
 
       // Animación escalonada de entrada
       container.querySelectorAll(".product-card").forEach((card, i) => {
@@ -1436,7 +1537,7 @@
     const items = comboBuilderCart
       .map(platform => cachedProducts.find(p => p.platform === platform))
       .filter(Boolean);
-    const sum  = items.reduce((s, p) => s + parseFloat(p.price), 0);
+    const sum  = items.reduce((s, p) => s + parseFloat(effPrice(p)), 0);
     const rate = comboDiscountRate(items.length);
     const total = sum * (1 - rate);
     return { items, sum, rate, total };
@@ -1452,7 +1553,7 @@
           ${platformChip(p.platform, "sm")}
           <div class="build-combo-item-info">
             <span class="build-combo-item-name">${escapeHtml(p.title)}</span>
-            <span class="build-combo-item-price">S/ ${escapeHtml(p.price)}</span>
+            <span class="build-combo-item-price">${promoLive(p) ? `<s class="promo-old">S/ ${escapeHtml(p.price)}</s> <b class="promo-new">🔥 S/ ${escapeHtml(promoLive(p).price)}</b>` : "S/ " + escapeHtml(p.price)}</span>
           </div>
           <button class="build-combo-add-btn" data-platform="${escapeHtml(p.platform)}" type="button" ${added ? "disabled" : ""} aria-label="${added ? "Agregado" : "Agregar"}">
             ${added ? "✓" : "+"}
@@ -1478,7 +1579,7 @@
       list.innerHTML = items.map(p => `
         <div class="build-combo-cart-row">
           <span>${escapeHtml(p.title)}</span>
-          <span>S/ ${escapeHtml(p.price)}</span>
+          <span>S/ ${escapeHtml(effPrice(p))}</span>
           <button class="build-combo-remove-btn" data-platform="${escapeHtml(p.platform)}" type="button" aria-label="Quitar">✕</button>
         </div>
       `).join("");
@@ -1658,7 +1759,14 @@
     document.getElementById("detail-title").textContent = title;
     document.getElementById("detail-annual").hidden = !isAnnual(item);
     renderDesc(document.getElementById("detail-desc"), desc);
-    document.getElementById("detail-price").textContent = "S/ " + item.price;
+    const setDetailPrice = (base, months) => {
+      const el = document.getElementById("detail-price");
+      const pr = kind === "platform" && (!months || months === 1) ? promoLive(item) : null;
+      el.innerHTML = pr
+        ? `<s class="promo-old">S/ ${escapeHtml(base)}</s> <b class="promo-new">S/ ${escapeHtml(pr.price)}</b> <span class="promo-flag">🔥 Promo</span>` + `<span class="promo-detail-timer">${promoTimerHtml(pr, "promo-timer-card")}</span>`
+        : "S/ " + escapeHtml(base);
+    };
+    setDetailPrice(item.price, 0);
 
     // Planes por meses (GEMINI): 1, 3, 6 o 12 meses — cambia el precio.
     const plans = kind === "platform" && Array.isArray(item.plans) ? item.plans : null;
@@ -1671,7 +1779,7 @@
         <button type="button" class="detail-plan${pl.months === selectedPlan.months ? " active" : ""}" data-months="${pl.months}">
           <b>${escapeHtml(pl.label)}</b><span>S/ ${escapeHtml(pl.price)}</span>
         </button>`).join("");
-      document.getElementById("detail-price").textContent = "S/ " + selectedPlan.price;
+      setDetailPrice(selectedPlan.price, selectedPlan.months);
     };
     renderPlans();
     document.getElementById("detail-plans-grid").onclick = (e) => {
@@ -1726,9 +1834,11 @@
       closeProductDetail();
       const months = selectedPlan ? selectedPlan.months : undefined;
       const label = selectedPlan ? title + " · " + selectedPlan.label : title;
-      adTrack("AddToCart", adContent(kind === "combo" ? "combo-" + id : id, label, selectedPlan ? selectedPlan.price : item.price));
+      const promoNow = kind === "platform" && (!selectedPlan || selectedPlan.months === 1) ? promoLive(item) : null;
+      const shownPrice = promoNow ? promoNow.price : (selectedPlan ? selectedPlan.price : item.price);
+      adTrack("AddToCart", adContent(kind === "combo" ? "combo-" + id : id, label, shownPrice));
       requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label })),
-        { label, price: selectedPlan ? selectedPlan.price : item.price });
+        { label, price: shownPrice });
     };
 
     document.getElementById("product-detail-modal").hidden = false;
@@ -3070,5 +3180,10 @@
     await enterGuestMode();
   }
 
+  // Vista previa de diseños de promos (?promo=v1..v5). Temporal: al elegir uno se deja solo ese.
+  try {
+    const pv = new URLSearchParams(location.search).get("promo");
+    document.addEventListener("DOMContentLoaded", () => document.body.classList.add("promo-" + (/^v[1-5]$/.test(pv || "") ? pv : "v1")));
+  } catch { /* sin vista previa */ }
   document.addEventListener("DOMContentLoaded", init);
 })();

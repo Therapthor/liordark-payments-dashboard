@@ -18,6 +18,9 @@ import {
   type ComboInput,
   type ComboItem,
 } from "../db/combo.repository";
+import {
+  listPromoViews, promosEnabled, setPromosEnabled, savePromo, setPromoEnabled, endPromoNow, deletePromo,
+} from "../services/promos.service";
 import multer from "multer";
 import { generateCatalogPdf } from "../services/catalog-pdf.service";
 import { saveProductImageSet, migrateExternalProductImages, isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "../services/product-media.service";
@@ -208,6 +211,32 @@ router.patch("/combos/:id/active", (req, res) => {
 router.delete("/combos/:id", (req, res) => {
   deleteCombo(Number(req.params.id));
   res.status(204).end();
+});
+
+// ── Promociones (solo tienda, solo plan de 1 mes) ──
+router.get("/promos", (_req, res) => {
+  res.json({ enabled: promosEnabled(), promos: listPromoViews() });
+});
+router.put("/promos/enabled", (req, res) => {
+  setPromosEnabled(!!req.body?.enabled);
+  res.json({ enabled: promosEnabled() });
+});
+router.post("/promos", (req, res) => {
+  const r = savePromo({ platform: req.body?.platform, promoPrice: req.body?.promoPrice, mode: req.body?.mode, until: req.body?.until });
+  if (!r.ok) { res.status(400).json({ message: r.message }); return; }
+  res.json({ promos: listPromoViews() });
+});
+router.patch("/promos/:platform/enabled", (req, res) => {
+  if (!setPromoEnabled(req.params.platform, !!req.body?.enabled)) { res.status(404).json({ message: "Promo no encontrada o ya terminada." }); return; }
+  res.json({ promos: listPromoViews() });
+});
+router.post("/promos/:platform/end", (req, res) => {
+  if (!endPromoNow(req.params.platform)) { res.status(404).json({ message: "Promo no encontrada o ya terminada." }); return; }
+  res.json({ promos: listPromoViews() });
+});
+router.delete("/promos/:platform", (req, res) => {
+  deletePromo(req.params.platform);
+  res.json({ promos: listPromoViews() });
 });
 
 export default router;

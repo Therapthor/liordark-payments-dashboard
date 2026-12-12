@@ -15,6 +15,7 @@ import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listCombos } from "../db/combo.repository";
+import { activePromoMap } from "../services/promos.service";
 import { listPaymentMethods } from "../db/payment-method.repository";
 import {
   listAccountsByClientPhone, listPlatforms, listRenewalAccountsByPhone,
@@ -579,10 +580,14 @@ router.get("/catalog", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const available = availabilityByPlatform();
 
+  const promos = activePromoMap();
   const products = listCatalogProducts(true).map(p => {
     const plans = plansFor(p.platform);
+    const pv = promos.get(p.platform.trim().toUpperCase());
     return {
       ...p,
+      // Promo (solo plan de 1 mes). La tienda solo la muestra; el precio real lo recalcula /checkout.
+      ...(pv ? { promo: { price: money(pv.promoPrice), mode: pv.mode, endsAt: pv.endsAt } } : {}),
       ...(plans ? {
         price: money(plans[0]!.price),
         plans: plans.map(pl => ({ months: pl.months, label: pl.label, price: money(pl.price) })),
@@ -596,7 +601,7 @@ router.get("/catalog", (_req, res) => {
     inStock: c.items.every(i => availableFor(i.platform, available) >= i.quantity),
   }));
 
-  res.json({ products, combos });
+  res.json({ products, combos, now: Date.now() });
 });
 
 // GET /api/store/payment-methods — QR de Yape, etc. PÚBLICO a propósito,
@@ -976,6 +981,11 @@ router.post("/checkout", async (req, res) => {
     return res.status(400).json({ message: "Elige un plan válido (1, 3, 6 o 12 meses)." });
   }
 
+  // Promo vigente (solo 1 mes, solo compra suelta): precio decidido acá.
+  const promoMap = activePromoMap();
+  const promo = platform && (!plan || plan.months === 1) ? promoMap.get(platform.trim().toUpperCase()) : undefined;
+  const unitPlanPrice = plan ? (promo ? promo.promoPrice : plan.price) : undefined;
+
   // Combo armado por el cliente ("¿Quieres armar tu combo? ¡Hazlo!") —
   // lista de plataformas elegidas, sin id de catálogo. Se valida y se
   // calcula el precio ACÁ (el panel es la fuente real de precios), nunca
@@ -1043,7 +1053,7 @@ router.post("/checkout", async (req, res) => {
       if (availableFor(plat, available) <= 0) {
         return res.status(409).json({ message: noStockMessage(product.title), noStock: true });
       }
-      sum += parseFloat(product.price);
+      sum += promoMap.get(plat)?.promoPrice ?? parseFloat(product.price);
     }
     const rate = customComboDiscountRate(customComboPlatforms.length);
     customComboTotalPrice = Math.round(sum * (1 - rate) * 100) / 100;
@@ -1058,7 +1068,7 @@ router.post("/checkout", async (req, res) => {
   if (saldo > 0 && platform && !comboId && !customComboPlatforms) {
     let base = 0;
     if (platform) {
-      base = plan ? plan.price : Math.round(parseFloat(String(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0").replace(",", ".")) * 100) / 100;
+      base = plan ? unitPlanPrice! : promo ? promo.promoPrice : Math.round(parseFloat(String(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0").replace(",", ".")) * 100) / 100;
     }
     if (Number.isFinite(base) && base > 1) {
       const total = Math.max(Math.round((base - saldo) * 100) / 100, 1);
@@ -1077,8 +1087,9 @@ router.post("/checkout", async (req, res) => {
         phone: normalizePeruPhone(customer.phone),
         ...emailOnlyFlag(customer.phone),
         platform, comboId, clientEmail, clientPassword,
-        ...(plan ? { planPrice: finalPlatformPrice ?? plan.price, planMonths: plan.months }
-          : finalPlatformPrice !== undefined ? { planPrice: finalPlatformPrice } : {}),
+        ...(plan ? { planPrice: finalPlatformPrice ?? unitPlanPrice, planMonths: plan.months }
+          : finalPlatformPrice !== undefined ? { planPrice: finalPlatformPrice }
+          : promo ? { planPrice: promo.promoPrice } : {}),
         customCombo: customComboPlatforms
           ? {
               platforms:  customComboPlatforms,

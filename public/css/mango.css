@@ -2829,3 +2829,15 @@ button.mp-kpi:active { transform: scale(0.98); }
 .access-account.is-full-account .access-account-summary-email { color: #17672f; font-weight: 800; }
 .access-account.is-full-account[open] .access-account-body { background: rgba(255,255,255,.85); }
 .access-badge-full { background: #d6f3de !important; color: #1f7a3a !important; border: 1px solid #9fd8ae; }
+
+/* ── Promociones (ventana del Catálogo) ── */
+.promos-card { max-height: 90vh; overflow-y: auto; }
+.promos-card h4 { margin: 14px 0 6px; }
+.promos-master { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.promos-form { display: grid; gap: 8px; }
+.promos-card .catalog-item-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.promos-card { width: min(100%, 580px); }
+.promos-master { flex-wrap: wrap; justify-content: flex-start; text-align: left; }
+.promos-master input { width: auto; flex: none; }
+.promos-card .catalog-item { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.promos-card .catalog-item-actions { flex-direction: row; }
