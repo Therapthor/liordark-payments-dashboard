@@ -2842,3 +2842,10 @@ button.mp-kpi:active { transform: scale(0.98); }
 .promos-card .catalog-item { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .promos-card .catalog-item-actions { flex-direction: row; }
 .promos-btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Promociones: ventana más ancha y sin desborde horizontal */
+.modal-backdrop .modal-card.promos-card { width: min(94vw, 820px) !important; max-width: 820px !important; max-height: 92vh; overflow-x: hidden; padding: 24px 28px; }
+.promos-card input, .promos-card select, .promos-card textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
+.promos-card .promos-master input { width: auto; }
+.promos-card .promos-master { justify-content: flex-start; text-align: left; background: #fff; border: 1px solid var(--mp-soft, #F3E2C4); border-radius: 14px; padding: 12px 14px; }
+.promos-card .promos-form button[type="submit"], .promos-card .promos-form .btn-primary { width: 100%; }
