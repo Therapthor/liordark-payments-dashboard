@@ -628,6 +628,8 @@ db.exec(`
     ends_at     TEXT,
     enabled     INTEGER NOT NULL DEFAULT 1,
     ended_at    TEXT,
+    stock_total INTEGER NOT NULL DEFAULT 0,
+    stock_sold  INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
   );
   -- Promos «mientras el directo esté activo» (las maneja la sección Directos; valen solo con admin_settings live_active = '1').

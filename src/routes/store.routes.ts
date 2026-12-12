@@ -15,7 +15,7 @@ import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listCombos } from "../db/combo.repository";
-import { activePromoMap } from "../services/promos.service";
+import { activePromoMap, recordStoreSale } from "../services/promos.service";
 import { listPaymentMethods } from "../db/payment-method.repository";
 import {
   listAccountsByClientPhone, listPlatforms, listRenewalAccountsByPhone,
@@ -1104,6 +1104,12 @@ router.post("/checkout", async (req, res) => {
     // Si guardar el dueño del pedido falla, la compra sigue igual (solo no
     // se podrá mostrar «¡Pago aprobado!» para esa reserva).
     if (response.data?.orderName) {
+      try {
+        const soldItems = platform ? [{ platform }]
+          : customComboPlatforms ? customComboPlatforms.map(pl => ({ platform: pl }))
+          : (listCombos(true).find(c => c.id === comboId)?.items ?? []).map(i => ({ platform: i.platform, qty: i.quantity }));
+        recordStoreSale(soldItems);
+      } catch (err) { console.error("promos stock:", err); }
       try { saveStoreWebOrder(String(response.data.orderName), customerId); } catch (err) { console.error("store_web_orders:", err); }
     }
     // Compra que vino de un link de venta: la orden queda ligada al link

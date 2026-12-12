@@ -1,5 +1,5 @@
 /* Promos de la tienda — rojo promo #E5322D sobre el diseño Manguito Pro.
-   Variantes de vista previa por clase en <body>: promo-v1 … promo-v5. */
+   Diseño elegido: sección oscura «ofertas relámpago». */
 :root { --promo: #E5322D; --promo-soft: #FDECEB; }
 
 /* ── Piezas comunes ── */
@@ -41,86 +41,37 @@
 .promo-mini-price { font-family: var(--font-display); font-size: 14px; color: var(--ink); }
 .promo-mini-price b { color: var(--promo); font-size: 17px; font-weight: 800; }
 .promo-timer-sm { font-size: 11px; }
-.promo-hero { display: none; }
 @media (min-width: 760px) { .promo-mini { flex-basis: 190px; } }
 
-/* ════ V1 — fila de tarjetas con borde rojo ════ */
-.promo-v1 .promo-mini { box-shadow: inset 0 0 0 2px var(--promo), var(--shadow-card); }
-.promo-v1 .product-card.has-promo { box-shadow: inset 0 0 0 2px var(--promo), var(--shadow-card); }
-.promo-v1 .promo-timer-card { background: var(--promo-soft); padding: 4px 8px; border-radius: 8px; align-self: flex-start; }
-
-/* ════ V2 — banner grande mango con la promo principal ════ */
-.promo-v2 .promo-hero {
-  display: grid; grid-template-columns: 1fr 1.1fr; gap: 14px; align-items: center; cursor: pointer;
-  background: linear-gradient(135deg, var(--mango) 0%, var(--mango-deep) 100%);
-  border-radius: 26px; padding: 14px; margin-bottom: 10px; box-shadow: var(--shadow-pop);
+/* ── Sección oscura «ofertas relámpago» con barra de tiempo ── */
+.promo-row {
+  position: relative; background: var(--ink); border-radius: 26px; padding: 14px 12px 8px;
+  border: 2px solid var(--mango); box-shadow: 0 0 14px 1px rgba(255,201,60,.45), var(--shadow-pop);
+  animation: promo-glow 2.6s ease-in-out infinite;
 }
-.promo-v2 .promo-hero-img { border-radius: 18px; overflow: hidden; aspect-ratio: 4 / 3; background: rgba(255,255,255,.4); display: flex; }
-.promo-v2 .promo-hero-img img, .promo-v2 .promo-hero-img .product-img-fallback { width: 100%; height: 100%; object-fit: cover; }
-.promo-v2 .promo-hero-body { display: flex; flex-direction: column; gap: 7px; align-items: flex-start; }
-.promo-v2 .promo-hero-title { font-family: var(--font-display); font-weight: 800; font-size: 20px; color: var(--ink); line-height: 1.1; }
-.promo-v2 .promo-hero-price { display: flex; flex-direction: column; color: var(--ink); }
-.promo-v2 .promo-hero-price s { font-size: 14px; color: var(--ink); }
-.promo-v2 .promo-hero-price b { font-family: var(--font-display); font-weight: 800; font-size: 40px; line-height: 1; letter-spacing: -.02em; }
-.promo-v2 .promo-hero-price small { font-size: 18px; margin-right: 3px; }
-.promo-v2 .promo-timer-big { background: var(--ink); color: var(--mango); font-size: 15px; padding: 7px 12px; border-radius: 12px; }
-.promo-v2 .promo-hero-cta { background: var(--leaf); color: #fff; font-family: var(--font-display); font-weight: 700; padding: 10px 18px; border-radius: 14px; font-size: 14px; }
-.promo-v2 .promo-row-head { display: none; }
-.promo-v2 .promo-row-track { gap: 8px; }
-.promo-v2 .promo-mini { flex-basis: 140px; }
-.promo-v2 .product-card.has-promo .product-price-promo { color: var(--promo); }
-@media (max-width: 480px) {
-  .promo-v2 .promo-hero { grid-template-columns: 1fr; }
-  .promo-v2 .promo-hero-img { aspect-ratio: 16 / 9; }
+@keyframes promo-glow {
+  0%, 100% { box-shadow: 0 0 10px 0 rgba(255,201,60,.35), 0 0 0 0 rgba(255,201,60,.0), var(--shadow-pop); border-color: var(--mango-deep); }
+  50%      { box-shadow: 0 0 26px 4px rgba(255,201,60,.65), 0 0 0 5px rgba(255,201,60,.12), var(--shadow-pop); border-color: var(--mango-light); }
 }
+@media (prefers-reduced-motion: reduce) { .promo-row { animation: none; } }
+.promo-row-title { color: var(--mango); }
+.promo-row-title::after { content: " · ofertas relámpago"; color: #fff; font-weight: 700; font-size: 14px; }
+.promo-row-sub { color: rgba(255,255,255,.65); }
+.promo-mini { background: #3B2815; box-shadow: none; }
+.promo-mini-title, .promo-mini-price { color: #fff; }
+.promo-mini-price b { color: var(--mango); }
+.promo-mini-price s { color: rgba(255,255,255,.6); }
+.promo-row .promo-timer { color: var(--mango); }
+.promo-bar { display: block; background: rgba(255,255,255,.15); }
+.promo-bar i { background: linear-gradient(90deg, var(--promo), var(--mango)); }
+.product-card.has-promo .promo-bar { display: block; background: rgba(0,0,0,.08); }
+.promo-flag { background: var(--mango); color: var(--ink); }
+.product-card.has-promo .product-price-promo { color: var(--promo); }
 
-/* ════ V3 — cinta diagonal «PROMO» + fila compacta ════ */
-.promo-v3 .promo-flag-card {
-  top: 14px; left: auto; right: -34px; transform: rotate(40deg); border-radius: 0; width: 120px;
-  justify-content: center; padding: 5px 0; font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
-  box-shadow: 0 2px 6px rgba(0,0,0,.25);
-}
-.promo-v3 .promo-row-head { margin-bottom: 4px; }
-.promo-v3 .promo-row-sub { display: none; }
-.promo-v3 .promo-row-title { font-size: 16px; }
-.promo-v3 .promo-row-track { flex-direction: column; gap: 6px; overflow: visible; }
-.promo-v3 .promo-mini {
-  flex: none; display: grid; grid-template-columns: 54px 1fr auto; grid-template-areas: "img t p" "img tm p";
-  column-gap: 10px; align-items: center; padding: 6px 10px 6px 6px; border-radius: 16px;
-}
-.promo-v3 .promo-mini-img { grid-area: img; width: 54px; aspect-ratio: 1; }
-.promo-v3 .promo-mini-img .promo-flag { display: none; }
-.promo-v3 .promo-mini-title { grid-area: t; }
-.promo-v3 .promo-timer-sm { grid-area: tm; }
-.promo-v3 .promo-mini-price { grid-area: p; text-align: right; display: flex; flex-direction: column; }
-.promo-v3 .promo-bar { display: none; }
-
-/* ════ V4 — sección oscura «ofertas relámpago» con barra de tiempo ════ */
-.promo-v4 .promo-row { background: var(--ink); border-radius: 26px; padding: 14px 12px 8px; box-shadow: var(--shadow-pop); }
-.promo-v4 .promo-row-title { color: var(--mango); }
-.promo-v4 .promo-row-title::after { content: " · ofertas relámpago"; color: #fff; font-weight: 700; font-size: 14px; }
-.promo-v4 .promo-row-sub { color: rgba(255,255,255,.65); }
-.promo-v4 .promo-mini { background: #3B2815; box-shadow: none; }
-.promo-v4 .promo-mini-title, .promo-v4 .promo-mini-price { color: #fff; }
-.promo-v4 .promo-mini-price b { color: var(--mango); }
-.promo-v4 .promo-mini-price s { color: rgba(255,255,255,.6); }
-.promo-v4 .promo-row .promo-timer { color: var(--mango); }
-.promo-v4 .promo-bar { display: block; background: rgba(255,255,255,.15); }
-.promo-v4 .promo-bar i { background: linear-gradient(90deg, var(--promo), var(--mango)); }
-.promo-v4 .product-card.has-promo .promo-bar { display: block; background: rgba(0,0,0,.08); }
-.promo-v4 .promo-flag { background: var(--mango); color: var(--ink); }
-.promo-v4 .product-card.has-promo .product-price-promo { color: var(--promo); }
-
-/* ════ V5 — etiquetas sutiles verdes, sin fila aparte ════ */
-.promo-v5 .promo-row { display: none; }
-.promo-v5 .promo-flag { background: var(--leaf-soft); color: var(--leaf); box-shadow: inset 0 0 0 1px var(--leaf); }
-.promo-v5 .product-price-promo, .promo-v5 .product-price-promo small, .promo-v5 .promo-new { color: var(--leaf); }
-.promo-v5 .promo-timer { color: var(--leaf-ink); }
-.promo-v5 .product-card.has-promo { box-shadow: inset 0 0 0 1.5px var(--leaf-soft), var(--shadow-card); }
-.promo-v5 .promo-timer-card { background: var(--leaf-soft); padding: 4px 8px; border-radius: 8px; align-self: flex-start; }
 
 /* Reloj dentro de tarjeta: una sola línea, también en celular */
 .promo-timer-card { white-space: nowrap; font-size: 11.5px; }
 .promo-timer-card .promo-timer-ic { display: none; }
 .promo-timer-sm { white-space: nowrap; }
 .promo-timer-sm .promo-timer-ic { display: none; }
+@media (max-width: 480px) { .promo-row-sub { display: none; } }

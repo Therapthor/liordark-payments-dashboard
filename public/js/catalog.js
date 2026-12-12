@@ -586,7 +586,7 @@
   function promoWhen(p) {
     if (p.status === "terminada") return "Terminada";
     if (p.status === "pausada") return "En pausa";
-    if (p.mode === "stock") return "Hasta agotar stock";
+    if (p.mode === "stock") return "Hasta agotar este stock · quedan " + (p.stockTotal - p.stockSold) + " de " + p.stockTotal;
     return "Quedan " + fmtLeft(Date.parse(p.endsAt) - Date.now());
   }
 

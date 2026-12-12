@@ -1161,19 +1161,6 @@
     const list = products.filter(p => promoLive(p) && !isOutOfStock(p, "platform"));
     if (!list.length) return "";
     const money = (p) => `<span class="promo-mini-price"><s>S/ ${escapeHtml(p.price)}</s> <b>S/ ${escapeHtml(promoLive(p).price)}</b></span>`;
-    const first = list[0];
-    const hero = `
-      <div class="promo-hero" data-detail-platform="${escapeHtml(first.platform)}" role="button" tabindex="0" aria-label="${escapeHtml(first.title)} en promo">
-        <div class="promo-hero-img">${productImgHtml(first, "platform")}</div>
-        <div class="promo-hero-body">
-          <span class="promo-flag">🔥 Promo</span>
-          <span class="promo-hero-title">${escapeHtml(first.title)}</span>
-          <span class="promo-hero-price"><s>S/ ${escapeHtml(first.price)}</s><b><small>S/</small>${escapeHtml(promoLive(first).price)}</b></span>
-          ${promoTimerHtml(promoLive(first), "promo-timer-big")}
-          ${promoBarHtml(promoLive(first))}
-          <span class="promo-hero-cta">Aprovechar</span>
-        </div>
-      </div>`;
     const minis = list.map(p => `
       <div class="promo-mini" data-detail-platform="${escapeHtml(p.platform)}" role="button" tabindex="0" aria-label="${escapeHtml(p.title)} en promo">
         <div class="promo-mini-img">${productImgHtml(p, "platform")}<span class="promo-flag">🔥 Promo</span></div>
@@ -1185,7 +1172,6 @@
     return `
       <section class="promo-row" aria-label="En tendencia ahora">
         <div class="promo-row-head"><span class="promo-row-title">🔥 En tendencia ahora</span><span class="promo-row-sub">Precio rebajado · 1 mes</span></div>
-        ${hero}
         <div class="promo-row-track">${minis}</div>
       </section>`;
   }
@@ -1284,8 +1270,10 @@
         html += buildComboPromptHtml();
       }
       html += promoRowHtml(sortedProducts);
-      const exclusiveProducts = sortedProducts.filter(p => isExclusive(p, "platform"));
-      const regularProducts   = sortedProducts.filter(p => !isExclusive(p, "platform"));
+      // Un producto en promo (con stock) sale SOLO en «En tendencia ahora»; al terminar vuelve a su lugar.
+      const inTrend = (p) => !!promoLive(p) && !isOutOfStock(p, "platform");
+      const exclusiveProducts = sortedProducts.filter(p => isExclusive(p, "platform") && !inTrend(p));
+      const regularProducts   = sortedProducts.filter(p => !isExclusive(p, "platform") && !inTrend(p));
       // Manguito Pro va primero en «Exclusivos».
       const mgInfo = await manguitoInfo();
       const mgCard = mgInfo && mgInfo.enabled ? manguitoCardHtml(mgInfo) : "";
@@ -3180,10 +3168,5 @@
     await enterGuestMode();
   }
 
-  // Vista previa de diseños de promos (?promo=v1..v5). Temporal: al elegir uno se deja solo ese.
-  try {
-    const pv = new URLSearchParams(location.search).get("promo");
-    document.addEventListener("DOMContentLoaded", () => document.body.classList.add("promo-" + (/^v[1-5]$/.test(pv || "") ? pv : "v1")));
-  } catch { /* sin vista previa */ }
   document.addEventListener("DOMContentLoaded", init);
 })();

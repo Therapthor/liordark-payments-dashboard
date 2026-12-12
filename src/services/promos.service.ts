@@ -12,11 +12,12 @@ import { getAdminSetting } from "../db/security.repository";
 // ─────────────────────────────────────────────────────────────
 
 export type PromoMode = "until" | "today" | "stock" | "directo";
-type Row = { platform: string; promo_price: number; mode: PromoMode; ends_at: string | null; enabled: number; ended_at: string | null };
+type Row = { platform: string; promo_price: number; mode: PromoMode; ends_at: string | null; enabled: number; ended_at: string | null; stock_total: number; stock_sold: number };
 export type PromoStatus = "activa" | "pausada" | "terminada";
 export type PromoView = {
   platform: string; title: string; basePrice: number; promoPrice: number;
   mode: PromoMode; endsAt: string | null; enabled: boolean; status: PromoStatus; remainingMs: number | null;
+  stockTotal: number; stockSold: number;
 };
 
 const key = (p: string) => p.trim().toUpperCase();
@@ -28,10 +29,6 @@ function stockMap(): Map<string, number> {
   const m = new Map<string, number>();
   for (const s of listPlatforms()) m.set(key(s.platform), s.sellableCount);
   return m;
-}
-function outOfStock(platform: string, stock: Map<string, number>): boolean {
-  if (manual(platform)) return false;
-  return (stock.get(key(platform)) ?? 0) <= 0;
 }
 
 /** Precio normal del plan de 1 mes. */
@@ -55,12 +52,12 @@ export function setPromosEnabled(on: boolean): void {
 /** Marca como terminadas las promos vencidas o sin stock (idempotente). */
 function sweep(now = Date.now()): Row[] {
   const rows = db.prepare(`SELECT * FROM promos`).all() as Row[];
-  const stock = stockMap();
   const end = db.prepare(`UPDATE promos SET ended_at = ? WHERE platform = ? AND ended_at IS NULL`);
   for (const r of rows) {
     if (r.ended_at) continue;
     const timeUp = r.mode !== "stock" && r.ends_at && Date.parse(r.ends_at) <= now;
-    const empty  = r.mode === "stock" && outOfStock(r.platform, stock);
+    // «Hasta agotar ESTE stock»: termina al venderse las unidades que había al activarla (aunque luego se cargue más).
+    const empty  = r.mode === "stock" && r.stock_sold >= r.stock_total;
     if (timeUp || empty) { end.run(new Date(now).toISOString(), r.platform); r.ended_at = new Date(now).toISOString(); }
   }
   return rows;
@@ -73,6 +70,7 @@ function viewOf(r: Row, now: number): PromoView {
     platform: r.platform, title: prod?.title || r.platform, basePrice: monthlyBasePrice(r.platform) ?? 0,
     promoPrice: r.promo_price, mode: r.mode, endsAt: r.ends_at, enabled: !!r.enabled, status,
     remainingMs: status === "activa" && r.ends_at ? Math.max(0, Date.parse(r.ends_at) - now) : null,
+    stockTotal: r.stock_total, stockSold: Math.min(r.stock_sold, r.stock_total),
   };
 }
 
@@ -103,7 +101,7 @@ export function activePromoMap(): Map<string, PromoView> {
       const prod = listCatalogProducts().find(p => key(p.platform) === key(l.platform));
       m.set(key(l.platform), {
         platform: l.platform, title: prod?.title || l.platform, basePrice: base, promoPrice: l.promoPrice,
-        mode: "directo", endsAt: null, enabled: true, status: "activa", remainingMs: null,
+        mode: "directo", endsAt: null, enabled: true, status: "activa", remainingMs: null, stockTotal: 0, stockSold: 0,
       });
     }
   }
@@ -157,19 +155,24 @@ export function savePromo(input: { platform: string; promoPrice: unknown; mode: 
   if (price >= base) return { ok: false, message: `El precio de promo debe ser menor al normal (S/ ${base.toFixed(2)}).` };
   const mode = String(input.mode) as PromoMode;
   let endsAt: string | null = null;
+  let stockTotal = 0;
   if (mode === "until") {
     endsAt = limaLocalToISO(String(input.until ?? ""));
     if (!endsAt || Date.parse(endsAt) <= Date.now() + 60_000) return { ok: false, message: "Elige una fecha y hora futura (hora de Lima)." };
   } else if (mode === "today") {
     endsAt = endOfTodayLima();
-  } else if (mode !== "stock") {
+  } else if (mode === "stock") {
+    if (manual(prod.platform)) return { ok: false, message: "Este producto no maneja stock: elige otra duración." };
+    stockTotal = stockMap().get(key(prod.platform)) ?? 0;
+    if (stockTotal <= 0) return { ok: false, message: "Ahora no hay stock vendible de este producto." };
+  } else {
     return { ok: false, message: "Duración no válida." };
   }
   db.prepare(`
-    INSERT INTO promos (platform, promo_price, mode, ends_at, enabled, ended_at) VALUES (?, ?, ?, ?, 1, NULL)
+    INSERT INTO promos (platform, promo_price, mode, ends_at, enabled, ended_at, stock_total, stock_sold) VALUES (?, ?, ?, ?, 1, NULL, ?, 0)
     ON CONFLICT(platform) DO UPDATE SET promo_price = excluded.promo_price, mode = excluded.mode,
-      ends_at = excluded.ends_at, enabled = 1, ended_at = NULL, created_at = datetime('now')
-  `).run(prod.platform, price, mode, endsAt);
+      ends_at = excluded.ends_at, enabled = 1, ended_at = NULL, stock_total = excluded.stock_total, stock_sold = 0, created_at = datetime('now')
+  `).run(prod.platform, price, mode, endsAt, stockTotal);
   return { ok: true };
 }
 
@@ -181,4 +184,10 @@ export function endPromoNow(platform: string): boolean {
 }
 export function deletePromo(platform: string): void {
   db.prepare(`DELETE FROM promos WHERE platform = ? COLLATE NOCASE`).run(platform);
+}
+
+/** Una venta de la tienda (cualquier plan o combo) gasta una unidad del stock de las promos «hasta agotar este stock». */
+export function recordStoreSale(items: { platform: string; qty?: number }[]): void {
+  const up = db.prepare(`UPDATE promos SET stock_sold = stock_sold + ? WHERE platform = ? COLLATE NOCASE AND mode = 'stock' AND ended_at IS NULL`);
+  for (const it of items) up.run(Math.max(1, Math.floor(it.qty ?? 1)), it.platform);
 }
