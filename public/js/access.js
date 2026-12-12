@@ -216,6 +216,7 @@
 
   async function load() {
     loadProviderCatalog(); // se necesita para el botón 🔑 de soporte — no bloquea el render
+    loadCatalog(); // para marcar las cuentas completas (plataforma con perfiles, cuenta sin perfiles)
     document.getElementById("access-client-summary").hidden = true;
     document.getElementById("access-search-results").hidden = true;
     document.getElementById("access-platform-detail").hidden = true;
@@ -558,6 +559,13 @@
 
   // «👤 Cuenta completa» solo en cuentas con perfiles y todos libres
   // (ni clientes ni stock de mayorista).
+  /** Cuenta completa: la plataforma se vende por perfiles, pero esta cuenta va entera a un cliente. */
+  function isFullAccountCard(account) {
+    if (account.hasProfiles) return false;
+    const p = platformCatalog.find(x => String(x.platform).toUpperCase() === String(account.platform).toUpperCase());
+    return !!(p && p.hasProfiles);
+  }
+
   function canGiveFullAccount(account) {
     return account.hasProfiles && account.profiles.length > 0 &&
       account.profiles.every(p => !p.clientPhone && p.wholesalerId == null);
@@ -620,12 +628,13 @@
       : (occupiedCount > 0 ? "🔒 Ocupada" : "🟢 Libre");
 
     return `
-      <details class="access-account" data-account-id="${account.id}" data-platform="${escapeHtml(account.platform)}"${open ? " open" : ""}>
+      <details class="access-account${isFullAccountCard(account) ? " is-full-account" : ""}" data-account-id="${account.id}" data-platform="${escapeHtml(account.platform)}"${open ? " open" : ""}>
         <summary class="access-account-summary">
           <span class="access-account-summary-email">📧 ${escapeHtml(account.email)}<button type="button" class="icon-btn-sm access-copy-email" data-email="${escapeHtml(account.email)}" title="Copiar correo">📋</button></span>
           <span class="access-account-meta">
             ${account.provider ? `<span>🏷 ${escapeHtml(account.provider)}</span>` : ""}
             <span class="badge access-badge-${STATUS_CLASS[account.status]}">${STATUS_LABEL[account.status]}</span>
+            ${isFullAccountCard(account) ? `<span class="badge access-badge-full" title="Cuenta entera para un solo cliente">👤 Cuenta completa</span>` : ""}
             ${account.renewalPendingAt ? `<span class="badge access-badge-pending" title="Renovar: pendiente de pago">⏳ Pendiente de pago</span>` : ""}
             <span>${account.brain ? "Proveedor: " : ""}${fmtDateLong(account.expiresAt)} · ${daysLabel(account.status, account.daysLeft)}</span>
             <span class="access-occupancy">${occupancyLabel}</span>
