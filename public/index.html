@@ -1008,6 +1008,7 @@
 
           <div class="panel-header standalone">
             <h2>Catálogo</h2>
+            <button id="promos-open-btn" class="btn-secondary" type="button">🏷️ Promociones</button>
             <button id="catalog-new-btn" class="btn-primary" data-mp-primary>+ Agregar producto</button>
           </div>
 
@@ -1553,6 +1554,43 @@
   </div>
 
   <!-- ───────────── MODAL: producto de catálogo ───────────── -->
+  <div id="promos-modal" class="modal-backdrop" hidden>
+    <div class="modal-card promos-card">
+      <div class="modal-head">
+        <h3>🏷️ Promociones</h3>
+        <button type="button" class="modal-x" data-close-modal="promos-modal">✕</button>
+      </div>
+      <p class="panel-hint">El precio de promo vale <b>solo en la tienda (liordark.com)</b> y <b>solo para el plan de 1 mes</b> (suelto o dentro de un combo armado). No cambia 3/6/12 meses, renovaciones, mayoristas ni WhatsApp.</p>
+      <label class="promos-master"><input id="promos-master" type="checkbox" /> <b>Promociones activadas</b> <span class="text-muted">(apaga o enciende todas a la vez)</span></label>
+
+      <h4>Nueva promo / cambiar una</h4>
+      <div class="promos-form">
+        <label>Producto
+          <select id="promos-platform"></select>
+        </label>
+        <label>Precio de promo (S/) <span id="promos-base" class="text-muted"></span>
+          <input id="promos-price" type="number" step="0.01" min="0.01" />
+        </label>
+        <label>Duración
+          <select id="promos-mode">
+            <option value="until">Hasta una fecha y hora</option>
+            <option value="today">Todo el día de hoy (hasta 23:59)</option>
+            <option value="stock">Hasta agotar ESTE stock (se guarda cuánto hay ahora)</option>
+          </select>
+        </label>
+        <label id="promos-until-wrap">Termina (hora de Lima)
+          <input id="promos-until" type="datetime-local" />
+        </label>
+        <p id="promos-error" class="form-error" hidden></p>
+        <button id="promos-save" type="button" class="btn-primary">Activar promo</button>
+      </div>
+
+      <h4>Promos</h4>
+      <ul id="promos-list" class="catalog-list"></ul>
+      <p id="promos-empty" class="feed-empty" hidden>Todavía no hay promos.</p>
+    </div>
+  </div>
+
   <div id="catalog-modal" class="modal-backdrop" hidden>
     <form id="catalog-form" class="modal-card">
       <div class="modal-head">

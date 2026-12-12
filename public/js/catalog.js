@@ -569,6 +569,113 @@
     renderComboList();
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // PROMOCIONES (solo tienda, solo plan de 1 mes)
+  // ─────────────────────────────────────────────────────────────
+  let promoTimer = null;
+  let promoData = { enabled: true, promos: [] };
+  const escP = (t) => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function fmtLeft(ms) {
+    if (ms <= 0) return "terminando…";
+    const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + " d " + h + " h";
+    if (h > 0) return h + " h " + m + " min";
+    return m + " min " + (s % 60) + " s";
+  }
+  function promoWhen(p) {
+    if (p.status === "terminada") return "Terminada";
+    if (p.status === "pausada") return "En pausa";
+    if (p.mode === "stock") return "Hasta agotar este stock · quedan " + (p.stockTotal - p.stockSold) + " de " + p.stockTotal;
+    return "Quedan " + fmtLeft(Date.parse(p.endsAt) - Date.now());
+  }
+
+  function renderPromos() {
+    document.getElementById("promos-master").checked = !!promoData.enabled;
+    const ul = document.getElementById("promos-list");
+    document.getElementById("promos-empty").hidden = promoData.promos.length > 0;
+    ul.innerHTML = promoData.promos.map(p => `
+      <li class="catalog-item" data-platform="${escP(p.platform)}">
+        <div class="catalog-item-body">
+          <strong>${escP(p.title)}</strong>
+          <div class="text-muted">S/ ${Number(p.basePrice).toFixed(2)} → <b>S/ ${Number(p.promoPrice).toFixed(2)}</b> · <span class="promo-when" data-p="${escP(p.platform)}">${promoWhen(p)}</span></div>
+        </div>
+        <div class="catalog-item-actions">
+          ${p.status === "terminada" ? "" : `<button type="button" class="icon-btn-sm promo-toggle" title="${p.enabled ? "Pausar" : "Reanudar"}">${p.enabled ? "🟢" : "⚫"}</button>
+          <button type="button" class="btn-secondary promo-end">Terminar ahora</button>`}
+          <button type="button" class="icon-btn-sm promo-del" title="Quitar de la lista">🗑️</button>
+        </div>
+      </li>`).join("");
+  }
+
+  async function loadPromos() {
+    promoData = await api("/promos");
+    renderPromos();
+  }
+
+  function fillPromoForm() {
+    const sel = document.getElementById("promos-platform");
+    const keep = sel.value;
+    sel.innerHTML = cachedProducts.filter(p => p.active).map(p => `<option value="${escP(p.platform)}">${escP(p.title || p.platform)}</option>`).join("");
+    if (keep) sel.value = keep;
+    syncPromoBase();
+  }
+  function syncPromoBase() {
+    const p = cachedProducts.find(x => x.platform === document.getElementById("promos-platform").value);
+    document.getElementById("promos-base").textContent = p ? "(normal 1 mes: S/ " + p.price + ")" : "";
+  }
+
+  function initPromos() {
+    const modal = document.getElementById("promos-modal");
+    document.getElementById("promos-open-btn").addEventListener("click", async () => {
+      modal.hidden = false;
+      fillPromoForm();
+      document.getElementById("promos-error").hidden = true;
+      try { await loadPromos(); } catch (e) { /* se reintenta al abrir */ }
+      clearInterval(promoTimer);
+      promoTimer = setInterval(() => {
+        if (modal.hidden) { clearInterval(promoTimer); return; }
+        promoData.promos.forEach(p => {
+          const el = modal.querySelector('.promo-when[data-p="' + CSS.escape(p.platform) + '"]');
+          if (el) el.textContent = promoWhen(p);
+        });
+      }, 1000);
+    });
+    document.getElementById("promos-platform").addEventListener("change", syncPromoBase);
+    document.getElementById("promos-mode").addEventListener("change", e => {
+      document.getElementById("promos-until-wrap").hidden = e.target.value !== "until";
+    });
+    document.getElementById("promos-master").addEventListener("change", async e => {
+      try { await api("/promos/enabled", { method: "PUT", body: JSON.stringify({ enabled: e.target.checked }) }); } catch (err) { e.target.checked = !e.target.checked; }
+    });
+    document.getElementById("promos-save").addEventListener("click", async () => {
+      const err = document.getElementById("promos-error");
+      err.hidden = true;
+      try {
+        await api("/promos", { method: "POST", body: JSON.stringify({
+          platform: document.getElementById("promos-platform").value,
+          promoPrice: document.getElementById("promos-price").value,
+          mode: document.getElementById("promos-mode").value,
+          until: document.getElementById("promos-until").value,
+        }) });
+        await loadPromos();
+      } catch (e) { err.textContent = e.message || "No se pudo guardar la promo."; err.hidden = false; }
+    });
+    document.getElementById("promos-list").addEventListener("click", async e => {
+      const li = e.target.closest("li[data-platform]");
+      if (!li) return;
+      const plat = encodeURIComponent(li.dataset.platform);
+      const cur = promoData.promos.find(p => p.platform === li.dataset.platform);
+      try {
+        if (e.target.closest(".promo-toggle")) await api("/promos/" + plat + "/enabled", { method: "PATCH", body: JSON.stringify({ enabled: !cur.enabled }) });
+        else if (e.target.closest(".promo-end")) { if (!confirm("¿Terminar esta promo ahora? Vuelve al precio normal.")) return; await api("/promos/" + plat + "/end", { method: "POST", body: "{}" }); }
+        else if (e.target.closest(".promo-del")) await api("/promos/" + plat, { method: "DELETE" });
+        else return;
+        await loadPromos();
+      } catch (err) { alert(err.message || "No se pudo."); }
+    });
+  }
+
   let initialized = false;
   function init() {
     if (initialized) return;
@@ -578,6 +685,7 @@
     initProductListActions();
     initComboModal();
     initComboListActions();
+    initPromos();
   }
 
   window.LiordarkCatalog = { init, load: loadAll };
