@@ -1109,6 +1109,7 @@
     const overrides = (manualOverrides || []).map(o => ({
       id: -o.id, isOverride: true, profileName: o.profileName, clientPhone: o.clientPhone,
       renewalStatus: "", platform: o.platform, expiresAt: o.expiresAt, email: o.email, password: o.password,
+      codes: o.codes || null,
     }));
     cachedClients = [...(clients || []), ...overrides];
     return cachedClients;
@@ -1177,6 +1178,7 @@
         <article class="client-card" data-profile-id="${c.id}">
           ${head("")}
           <div class="client-card-actions">
+            ${c.codes && c.codes.enabled ? `<button class="btn-mango btn-sm" data-act="codes" data-profile-id="${c.id}" type="button" title="Ver el código que llega al correo de esta cuenta" aria-label="Códigos">${icon("key")}<span class="codes-left">${c.codes.open ? "Abierta" : `${c.codes.remaining}/${c.codes.limit}`}</span></button>` : ""}
             <button class="btn-ghost btn-sm" data-act="send" data-profile-id="${c.id}" type="button">${icon("send")}Enviar cuenta</button>
           </div>
         </article>`;
@@ -1367,7 +1369,7 @@
   function renderCodigos() {
     const listEl = document.getElementById("codigos-list");
     const emptyEl = document.getElementById("codigos-empty");
-    const withCodes = cachedClients.filter(c => !c.isOverride && c.codes && c.codes.enabled);
+    const withCodes = cachedClients.filter(c => c.codes && c.codes.enabled);
     const countEl = document.getElementById("codigos-count");
     countEl.textContent = String(withCodes.length);
     countEl.hidden = withCodes.length === 0;

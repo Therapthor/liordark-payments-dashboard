@@ -1,3 +1,4 @@
+import { db } from "../db/db";
 import { saveActivationPrev, markActivationPending } from "../db/access.repository";
 import { OZARK_ID } from "../services/ozark.service";
 import crypto from "crypto";
@@ -609,7 +610,16 @@ router.get("/clients", (req, res) => {
   }));
   res.json({
     clients,
-    manualOverrides: listManualOverridesForWholesaler(wholesalerId),
+    // Reemplazos de «Garantía de soporte»: si la cuenta del reemplazo está en
+    // Accesos (mismo correo y plataforma), también tienen botón de códigos.
+    manualOverrides: listManualOverridesForWholesaler(wholesalerId).map(o => {
+      const acc = overrideAccount(o);
+      return {
+        ...o,
+        codes: acc ? publicCodesInfo(codesInfoFor(-o.id, { id: acc.id, hasProfiles: acc.hasProfiles, expiresAt: o.expiresAt ?? acc.expiresAt }))
+          : { enabled: false, limit: 0, used: 0, remaining: 0, open: false },
+      };
+    }),
   });
 });
 
@@ -618,6 +628,25 @@ router.get("/clients", (req, res) => {
 // bandeja de códigos…).
 function publicAccount(a: ReturnType<typeof getAccountById>) {
   return a ? { id: a.id, platform: a.platform, expiresAt: a.expiresAt } : null;
+}
+
+/** Cuenta real de Accesos detrás de un reemplazo manual (mismo correo y plataforma). */
+function overrideAccount(o: { email: string; platform: string }) {
+  const r = db.prepare(`SELECT id FROM access_accounts WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND UPPER(TRIM(platform)) = UPPER(TRIM(?)) ORDER BY id DESC LIMIT 1`)
+    .get(o.email, o.platform) as { id: number } | undefined;
+  return r ? getAccountById(r.id) : null;
+}
+
+/** Perfil propio o, con id negativo, reemplazo manual propio → cuenta para códigos. */
+function ownCodesTarget(wholesalerId: number, profileId: number) {
+  if (profileId < 0) {
+    const o = listManualOverridesForWholesaler(wholesalerId).find(x => x.id === -profileId);
+    const acc = o ? overrideAccount(o) : null;
+    if (!o || !acc) return null;
+    return { profileId, profileName: o.profileName || "", account: { ...acc, expiresAt: o.expiresAt ?? acc.expiresAt } };
+  }
+  const found = ownProfileAndAccount(wholesalerId, profileId);
+  return found ? { profileId: found.profile.id, profileName: found.profile.profileName || "", account: found.account } : null;
 }
 
 function ownProfileAndAccount(wholesalerId: number, profileId: number) {
@@ -741,9 +770,10 @@ router.post("/clients/:profileId/renew", (req, res) => {
 // leerla en /api/code-link/<token>/check, igual que la página del cliente.
 router.post("/clients/:profileId/codes/open", (req, res) => {
   const wholesalerId = wid(req);
-  const found = ownProfileAndAccount(wholesalerId, Number(req.params.profileId));
+  const found = ownCodesTarget(wholesalerId, Number(req.params.profileId));
   if (!found) return res.status(404).json({ message: "Perfil no encontrado." });
-  const { profile, account } = found;
+  const { account } = found;
+  const profile = { id: found.profileId, profileName: found.profileName };
 
   const info = codesInfoFor(profile.id, account);
   if (!info.enabled) return res.status(409).json({ message: "Esta cuenta no tiene códigos disponibles." });
