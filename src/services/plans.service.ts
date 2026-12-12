@@ -50,6 +50,8 @@ const DISNEY_PLUS_PLANS: PlanOption[] = [plan(1, 10, null), plan(3, 25, false), 
 // Spotify (2 USDT la cuenta individual, se paga mes a mes): margen chico,
 // descuentos chicos (−8/−12/−17 %).
 const SPOTIFY_PLANS:     PlanOption[] = [plan(1, 12, null), plan(3, 33, false), plan(6, 63, false), plan(12, 120, false)];
+// Adobe (1 dispositivo, cuenta individual): −13 / −20 / −30 % por mes.
+const ADOBE_PLANS:       PlanOption[] = [plan(1, 25, null), plan(3, 65, false), plan(6, 120, false), plan(12, 210, false)];
 
 export function plansFor(platform: string | null | undefined): PlanOption[] | null {
   const p = String(platform ?? "");
@@ -65,6 +67,7 @@ export function plansFor(platform: string | null | undefined): PlanOption[] | nu
   if (/disney/i.test(p) && /espn|premi/i.test(p)) return DISNEY_ESPN_PLANS;
   if (/disney/i.test(p))      return DISNEY_PLUS_PLANS;
   if (/spotify/i.test(p))     return SPOTIFY_PLANS;
+  if (/adobe/i.test(p))       return ADOBE_PLANS;
   return null;
 }
 

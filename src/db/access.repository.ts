@@ -830,6 +830,17 @@ export const sellProfile = db.transaction((platform: string, clientPhone: string
     UPDATE access_profiles SET client_phone = ?, order_ref = ?, updated_at = datetime('now') WHERE id = ?
   `).run(digits, orderRef, row.profileId);
   afterBrainSale(row, opts);
+  // Cuenta individual fuera del cerebro (p. ej. Adobe) comprada por varios
+  // meses: la cuenta es solo de este cliente → vence a los días del plan.
+  if (!isBrainPlatform(row.platform) && opts?.days && opts.days > 31) {
+    const acc = db.prepare(`SELECT has_profiles FROM access_accounts WHERE id = ?`).get(row.accountId) as { has_profiles: number } | undefined;
+    if (acc && !acc.has_profiles) {
+      const exp = addDaysISOLocal(limaTodayISOLocal(), opts.days);
+      db.prepare(`UPDATE access_accounts SET expires_at = ?, plan_months = ?, updated_at = datetime('now') WHERE id = ?`)
+        .run(exp, opts.months ?? Math.round(opts.days / 30), row.accountId);
+      row.expiresAt = exp;
+    }
+  }
 
   createCustomerNotification(digits, "new_account", row.platform, row.email);
 
