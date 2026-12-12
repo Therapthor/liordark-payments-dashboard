@@ -108,19 +108,19 @@ export function rejectedAddressLog(days: number): Map<string, { lastAt: string; 
 export type EmailKind =
   | "purchase" | "welcome" | "pin_reset" | "reminder_3d" | "reminder_1d"
   | "account_replaced" | "password_changed" | "pin_changed" | "support_update" | "support_resolved"
-  | "renewed" | "manguito" | "masivo" | "access_code" | "support_chat" | "other";
+  | "renewed" | "manguito" | "masivo" | "promo" | "access_code" | "support_chat" | "other";
 
 export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
   purchase: "Compra (datos de acceso)", welcome: "Bienvenida", pin_reset: "Restablecer PIN",
   reminder_3d: "Vencimiento · 3 días", reminder_1d: "Vencimiento · 1 día",
   account_replaced: "Cuenta nueva / cambio", password_changed: "Contraseña nueva", pin_changed: "PIN nuevo",
   support_update: "Soporte · avance", support_resolved: "Soporte · resuelto",
-  renewed: "Renovación activa", manguito: "Manguito Pro", masivo: "Aviso masivo",
+  renewed: "Renovación activa", manguito: "Manguito Pro", masivo: "Aviso masivo", promo: "Promociones",
   access_code: "Código de acceso", support_chat: "Soporte · respuesta en el chat", other: "Otros",
 };
 
 /** `ref`: ticket de la tienda al que pertenece el correo (solo se guarda su huella). */
-export type SendEmailOptions = { kind?: EmailKind; text?: string; ref?: string | undefined };
+export type SendEmailOptions = { kind?: EmailKind; text?: string; ref?: string | undefined; headers?: Record<string, string> };
 
 function logResult(kind: EmailKind, ok: boolean, reason = "", to = "", resendId = "", ref = ""): void {
   // La huella (HMAC, no reversible) permite reconocer al cliente sin guardar su dirección.
@@ -186,9 +186,9 @@ export function emailsSentToday(kind?: EmailKind): number {
   return Number((r as { n: number } | undefined)?.n ?? 0);
 }
 
-async function attemptSend(to: string, subject: string, html: string, text: string): Promise<{ ok: boolean; transient: boolean; reason: string; id: string }> {
+async function attemptSend(to: string, subject: string, html: string, text: string, headers?: Record<string, string>): Promise<{ ok: boolean; transient: boolean; reason: string; id: string }> {
   try {
-    const { data, error } = await resend!.emails.send({ from: env.RESEND_FROM_EMAIL, to, subject, html, text });
+    const { data, error } = await resend!.emails.send({ from: env.RESEND_FROM_EMAIL, to, subject, html, text, ...(headers ? { headers } : {}) });
     if (error) {
       // Solo el nombre del error de Resend (ej. daily_quota_exceeded): nunca direcciones ni textos.
       const name = String((error as any)?.name || (error as any)?.statusCode || "error").replace(/[^a-z0-9_]/gi, "").slice(0, 40);
@@ -207,7 +207,7 @@ async function attemptSend(to: string, subject: string, html: string, text: stri
 const HIGH_PRIORITY: ReadonlySet<EmailKind> = new Set<EmailKind>(["access_code", "pin_reset", "purchase", "welcome"]);
 
 type Job = {
-  to: string; subject: string; html: string; text: string; kind: EmailKind; ref: string;
+  to: string; subject: string; html: string; text: string; kind: EmailKind; ref: string; headers?: Record<string, string> | undefined;
   high: boolean; seq: number; attempt: number; notBefore: number; resolve: (ok: boolean) => void;
 };
 const queue: Job[] = [];
@@ -240,7 +240,7 @@ async function pump(): Promise<void> {
       }
       queue.splice(queue.indexOf(job), 1);
       lastSentAt = Date.now();
-      const r = await attemptSend(job.to, job.subject, job.html, job.text);
+      const r = await attemptSend(job.to, job.subject, job.html, job.text, job.headers);
       if (r.ok) { logResult(job.kind, true, "", job.to, r.id, job.ref); job.resolve(true); continue; }
       if (r.transient && job.attempt < 2) {
         // Reintento a los 2 s y luego a los 5 s, sin frenar a los demás.
@@ -263,12 +263,12 @@ async function pump(): Promise<void> {
 /** Para pruebas: cuántos correos esperan turno. */
 export const emailQueueLength = (): number => queue.length;
 
-function deliver(to: string, subject: string, html: string, kind: EmailKind, text: string, ref: string): Promise<boolean> {
+function deliver(to: string, subject: string, html: string, kind: EmailKind, text: string, ref: string, headers?: Record<string, string>): Promise<boolean> {
   if (!resend) {
     const outbox = env.NODE_ENV !== "production" ? process.env.EMAIL_OUTBOX_FILE : "";
     if (outbox) {
       try {
-        fs.appendFileSync(outbox, JSON.stringify({ to, subject, html, text, kind }) + "\n");
+        fs.appendFileSync(outbox, JSON.stringify({ to, subject, html, text, kind, headers }) + "\n");
         logResult(kind, true, "", to, "local_" + crypto.randomBytes(6).toString("hex"), ref);
         return Promise.resolve(true);
       } catch { /* se avisa abajo */ }
@@ -279,7 +279,7 @@ function deliver(to: string, subject: string, html: string, kind: EmailKind, tex
     return Promise.resolve(false);
   }
   return new Promise<boolean>(resolve => {
-    queue.push({ to, subject, html, text, kind, ref, high: HIGH_PRIORITY.has(kind), seq: ++seqCounter, attempt: 0, notBefore: 0, resolve });
+    queue.push({ to, subject, html, text, kind, ref, headers, high: HIGH_PRIORITY.has(kind), seq: ++seqCounter, attempt: 0, notBefore: 0, resolve });
     void pump();
   });
 }
@@ -289,5 +289,5 @@ export function sendEmail(to: string, subject: string, html: string, opts: SendE
   const kind = opts.kind || guessKind(subject);
   let text = opts.text;
   if (!text) { try { text = htmlToText(html); } catch { text = ""; } }
-  return deliver(to, subject, html, kind, text || subject, opts.ref || "").catch(() => false);
+  return deliver(to, subject, html, kind, text || subject, opts.ref || "", opts.headers).catch(() => false);
 }

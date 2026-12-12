@@ -637,6 +637,27 @@ db.exec(`
     platform    TEXT PRIMARY KEY,
     promo_price REAL NOT NULL
   );
+  -- Aviso de promos por correo: bajas por cliente y envíos (uno por campaña; no se duplica el correo a un cliente).
+  CREATE TABLE IF NOT EXISTS promo_unsub (
+    customer_id INTEGER PRIMARY KEY,
+    at          TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS promo_mail_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_key TEXT NOT NULL,
+    started_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    total       INTEGER NOT NULL DEFAULT 0,
+    sent        INTEGER NOT NULL DEFAULT 0,
+    failed      INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'running'
+  );
+  CREATE TABLE IF NOT EXISTS promo_mail_recips (
+    run_id      INTEGER NOT NULL,
+    customer_id INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending',
+    PRIMARY KEY (run_id, customer_id)
+  );
   CREATE TABLE IF NOT EXISTS promos_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

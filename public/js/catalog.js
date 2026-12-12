@@ -628,6 +628,46 @@
     document.getElementById("promos-base").textContent = p ? "(normal 1 mes: S/ " + p.price + ")" : "";
   }
 
+  // ── Aviso por correo (en segundo plano; aquí solo se ve el avance) ──
+  let mailPoll = null;
+  function fmtDate(iso) {
+    const d = new Date(String(iso).includes("T") ? iso : String(iso).replace(" ", "T") + "Z");
+    return d.toLocaleString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  }
+  function paintMailStatus(st) {
+    const el = document.getElementById("promos-mail-status");
+    const r = st.run;
+    if (!r) { el.hidden = true; return; }
+    el.hidden = false;
+    el.textContent = r.status === "running"
+      ? "Enviando… enviados " + r.sent + " de " + r.total + (r.failed ? " (" + r.failed + " con error)" : "")
+      : "Aviso enviado el " + fmtDate(r.startedAt) + ": " + r.sent + " de " + r.total + (r.failed ? " (" + r.failed + " con error)" : "") + ".";
+    return r.status;
+  }
+  async function refreshMail() {
+    try {
+      const st = await api("/promos/mail");
+      const s = paintMailStatus(st);
+      clearTimeout(mailPoll);
+      if (s === "running") mailPoll = setTimeout(refreshMail, 3000);
+      return st;
+    } catch (e) { return null; }
+  }
+  async function sendMail() {
+    const st = await refreshMail();
+    if (!st) { alert("No se pudo consultar."); return; }
+    if (!st.hasPromos) { alert("No hay promos activas para avisar."); return; }
+    if (st.run && st.run.status === "running") { alert("Ya se está enviando."); return; }
+    let resend = false;
+    if (st.run) {
+      if (!confirm("Aviso enviado el " + fmtDate(st.run.startedAt) + " (" + st.run.sent + " de " + st.run.total + ").\n\n¿Enviarlo de nuevo a " + st.recipients + " clientes?")) return;
+      resend = true;
+    } else if (!confirm("Se enviará el correo de promos a " + st.recipients + " clientes (con correo verificado y sin baja). Sale de a poco, 1 cada 2 segundos.\n\n¿Enviar?")) return;
+    try { await api("/promos/mail/start", { method: "POST", body: JSON.stringify({ resend }) }); }
+    catch (e) { alert(e.message || "No se pudo enviar."); return; }
+    refreshMail();
+  }
+
   function initPromos() {
     const modal = document.getElementById("promos-modal");
     document.getElementById("promos-open-btn").addEventListener("click", async () => {
@@ -635,6 +675,7 @@
       fillPromoForm();
       document.getElementById("promos-error").hidden = true;
       try { await loadPromos(); } catch (e) { /* se reintenta al abrir */ }
+      refreshMail();
       clearInterval(promoTimer);
       promoTimer = setInterval(() => {
         if (modal.hidden) { clearInterval(promoTimer); return; }
@@ -645,6 +686,7 @@
       }, 1000);
     });
     document.getElementById("promos-platform").addEventListener("change", syncPromoBase);
+    document.getElementById("promos-mail-btn").addEventListener("click", sendMail);
     const campErr = document.getElementById("promos-campaign-error");
     const campCall = async (path, method, body) => {
       campErr.hidden = true;

@@ -21,6 +21,7 @@ import {
 import {
   listPromoViews, promosEnabled, campaignEndsAt, setCampaign, endCampaignNow, setPromosEnabled, savePromo, setPromoEnabled, endPromoNow, deletePromo,
 } from "../services/promos.service";
+import { promoMailStatus, startPromoMail } from "../services/promo-mail.service";
 import multer from "multer";
 import { generateCatalogPdf } from "../services/catalog-pdf.service";
 import { saveProductImageSet, migrateExternalProductImages, isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "../services/product-media.service";
@@ -234,6 +235,12 @@ router.put("/promos/campaign", (req, res) => {
 router.post("/promos/campaign/end", (_req, res) => {
   endCampaignNow();
   res.json({ campaignEndsAt: campaignEndsAt(), promos: listPromoViews() });
+});
+router.get("/promos/mail", (_req, res) => { res.json(promoMailStatus()); });
+router.post("/promos/mail/start", (req, res) => {
+  const r = startPromoMail(!!req.body?.resend);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, ...(r.alreadySent ? { alreadySent: r.alreadySent } : {}) }); return; }
+  res.json({ ok: true, total: r.total });
 });
 router.patch("/promos/:platform/enabled", (req, res) => {
   if (!setPromoEnabled(req.params.platform, !!req.body?.enabled)) { res.status(404).json({ message: "Promo no encontrada o ya terminada." }); return; }

@@ -15,6 +15,7 @@ import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listCombos } from "../db/combo.repository";
+import { promoTimerGif, promoEndedGif } from "../services/promo-timer-gif.service";
 import { activePromoMap, recordStoreSale } from "../services/promos.service";
 import { listPaymentMethods } from "../db/payment-method.repository";
 import {
@@ -602,6 +603,20 @@ router.get("/catalog", (_req, res) => {
   }));
 
   res.json({ products, combos, now: Date.now() });
+});
+
+// GET /api/store/promo-timer.gif?c=<fin de la campaña en segundos> — reloj del correo de promos (público, sin datos de nadie).
+router.get("/promo-timer.gif", (req, res) => {
+  const endMs = Number(req.query.c) * 1000;
+  const now = Date.now();
+  res.setHeader("Content-Type", "image/gif");
+  if (!Number.isFinite(endMs) || endMs <= now || endMs > now + 90 * 86400_000) {
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.end(promoEndedGif());
+    return;
+  }
+  res.setHeader("Cache-Control", "public, max-age=1");
+  res.end(promoTimerGif(endMs, now));
 });
 
 // GET /api/store/payment-methods — QR de Yape, etc. PÚBLICO a propósito,
