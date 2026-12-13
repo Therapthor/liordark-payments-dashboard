@@ -1,3 +1,4 @@
+import { pendingAlertCounts } from "../db/stock-alerts.repository";
 import { Router } from "express";
 import {
   listCatalogProducts,
@@ -97,7 +98,8 @@ router.post("/image", (req, res) => {
 });
 
 router.get("/products", (_req, res) => {
-  res.json({ products: listCatalogProducts() });
+  const waiting = pendingAlertCounts();
+  res.json({ products: listCatalogProducts().map(p => ({ ...p, stockAlerts: waiting[p.platform.trim().toUpperCase()] ?? 0 })) });
 });
 
 router.post("/products", (req, res) => {

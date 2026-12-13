@@ -507,3 +507,15 @@ CREATE TABLE IF NOT EXISTS wholesaler_notifications (
   created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_wholesaler_notifications_wid ON wholesaler_notifications(wholesaler_id);
+
+-- «Avísame cuando haya stock»: una suscripción por cliente y plataforma.
+-- notified_at NULL = sigue esperando; con fecha = ya se le avisó (un solo aviso).
+CREATE TABLE IF NOT EXISTS stock_alerts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL,
+  platform    TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  notified_at TEXT,
+  UNIQUE (customer_id, platform)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_alerts_pending ON stock_alerts(platform, notified_at);

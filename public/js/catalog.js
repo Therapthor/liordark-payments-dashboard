@@ -177,6 +177,7 @@
           ${p.hasProfiles ? (p.profilesPerAccount !== 5 ? `<span class="catalog-tag">${p.profilesPerAccount} perfiles</span>` : "") : '<span class="catalog-tag">Sin perfiles</span>'}
           ${p.exclusive ? '<span class="catalog-tag">⭐ Exclusivo</span>' : ""}
           ${p.active ? "" : '<span class="catalog-tag catalog-tag-off">Apagado</span>'}
+          ${p.stockAlerts > 0 ? `<span class="catalog-tag" title="Clientes esperando aviso de stock">🔔 ${Number(p.stockAlerts)} esperan stock</span>` : ""}
           ${externalImageTag(p.imageUrl)}
         </div>
         <div class="catalog-desc">${escapeHtml(p.description) || "<em>Sin descripción todavía</em>"}</div>

@@ -108,7 +108,7 @@ export function rejectedAddressLog(days: number): Map<string, { lastAt: string; 
 export type EmailKind =
   | "purchase" | "welcome" | "pin_reset" | "reminder_3d" | "reminder_1d"
   | "account_replaced" | "password_changed" | "pin_changed" | "support_update" | "support_resolved"
-  | "renewed" | "manguito" | "masivo" | "promo" | "access_code" | "support_chat" | "other";
+  | "renewed" | "manguito" | "masivo" | "promo" | "access_code" | "support_chat" | "stock_alert" | "other";
 
 export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
   purchase: "Compra (datos de acceso)", welcome: "Bienvenida", pin_reset: "Restablecer PIN",
@@ -116,7 +116,7 @@ export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
   account_replaced: "Cuenta nueva / cambio", password_changed: "Contraseña nueva", pin_changed: "PIN nuevo",
   support_update: "Soporte · avance", support_resolved: "Soporte · resuelto",
   renewed: "Renovación activa", manguito: "Manguito Pro", masivo: "Aviso masivo", promo: "Promociones",
-  access_code: "Código de acceso", support_chat: "Soporte · respuesta en el chat", other: "Otros",
+  access_code: "Código de acceso", support_chat: "Soporte · respuesta en el chat", stock_alert: "Aviso de stock", other: "Otros",
 };
 
 /** `ref`: ticket de la tienda al que pertenece el correo (solo se guarda su huella). */

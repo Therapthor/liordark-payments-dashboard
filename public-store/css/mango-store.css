@@ -1470,3 +1470,17 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .credit-breakdown b { font-family: var(--font-display); }
 .credit-breakdown-used { color: #a86a00; }
 .credit-breakdown-tot { border-top: 1px dashed var(--border); padding-top: 8px; font-size: 15.5px; }
+
+/* «Avísame cuando haya stock»: campanita en productos agotados */
+.stock-alert-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 42px; padding: 6px 10px; border-radius: 14px;
+  border: 1.5px solid var(--mango-deep); background: var(--mango-light, #FFF1C7); color: var(--chip-ink);
+  font-family: var(--font-display); font-weight: 800; font-size: 13px; line-height: 1.15; text-align: center; cursor: pointer;
+  transition: transform .12s ease, background .15s ease;
+}
+.stock-alert-btn:hover { background: var(--mango); }
+.stock-alert-btn:active { transform: scale(.97); }
+.stock-alert-btn.is-on { background: var(--leaf-soft, #E3F3E9); border-color: var(--leaf); color: var(--leaf-ink); }
+.stock-alert-detail { margin: 4px 0 10px; min-height: 46px; font-size: 14.5px; }
+.stock-alert-detail[hidden] { display: none; }

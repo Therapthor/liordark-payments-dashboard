@@ -92,6 +92,7 @@ import { seedBotFlowConfigIfEmpty } from "./db/bot-flow.repository";
 import { getPlatformCatalog } from "./services/catalog.service";
 import { archiveExpiredAccounts } from "./db/access-history.repository";
 import { limaTodayISO, runRenewalCutover } from "./services/access.service";
+import { startStockAlertJob } from "./services/stock-alert.service";
 import { runExpiryReminderEmails } from "./jobs/expiry-reminder-email.job";
 import { runExpireChatMedia } from "./jobs/expiry-chat-media.job";
 import { runSupportBotSweep } from "./services/support-bot.service";
@@ -531,6 +532,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
 
   runGenerateExpiryNotifications();
   setInterval(runGenerateExpiryNotifications, EXPIRY_NOTIFY_INTERVAL_MS);
+  startStockAlertJob();
 
   scheduleEmailRemindersDaily();
   scheduleSmsAutoDaily();

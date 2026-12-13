@@ -14,6 +14,7 @@ import { requireCustomerSession, type RequestWithCustomer } from "../services/cu
 import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
+import { listActiveStockAlerts, addStockAlert, removeStockAlert, MAX_ACTIVE_STOCK_ALERTS } from "../db/stock-alerts.repository";
 import { listCombos } from "../db/combo.repository";
 import { promoTimerGif, promoEndedGif } from "../services/promo-timer-gif.service";
 import { activePromoMap, recordStoreSale } from "../services/promos.service";
@@ -63,7 +64,7 @@ import { listPublishedReviews, publishedReviewsSummary, getCustomerReview, saveC
 // Mismo criterio de disponibilidad que ya usa el bot de WhatsApp
 // (GET /api/stock/catalog y /combos) — sellableCount ya excluye
 // perfiles libres pero a punto de vencer, no se vuelve a inventar acá.
-function availabilityByPlatform(): Map<string, number> {
+export function availabilityByPlatform(): Map<string, number> {
   const map = new Map<string, number>();
   for (const s of listPlatforms()) map.set(s.platform.trim().toUpperCase(), s.sellableCount);
   return map;
@@ -91,7 +92,7 @@ function isNonRenewablePlatform(platform: string): boolean {
 
 // 999 en vez de Infinity: esto viaja como JSON y JSON.stringify(Infinity)
 // serializa a null, lo que volvería a mostrarlo como "sin stock".
-function availableFor(platform: string, stock: Map<string, number>): number {
+export function availableFor(platform: string, stock: Map<string, number>): number {
   if (isManualActivationPlatform(platform)) return 999;
   return stock.get(platform.trim().toUpperCase()) ?? 0;
 }
@@ -940,6 +941,34 @@ router.get("/notifications", (req, res) => {
     notifications: listCustomerNotifications(customer.phone),
     unreadCount:   countUnreadCustomerNotifications(customer.phone),
   });
+});
+
+// «Avísame cuando haya stock» — solo para productos del catálogo; máx 20 activos por cliente.
+router.get("/stock-alerts", (req, res) => {
+  const customer = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
+  res.json({ platforms: listActiveStockAlerts(customer.id), hasEmail: !!customer.emailVerified });
+});
+
+router.post("/stock-alerts", (req, res) => {
+  const customer = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
+  if (!customer.emailVerified) return res.status(409).json({ message: "Confirma tu correo para recibir el aviso.", needEmail: true });
+  const platform = String(req.body?.platform ?? "").trim().toUpperCase();
+  const product = listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform);
+  if (!product) return res.status(404).json({ message: "Ese producto no existe." });
+  if (availableFor(product.platform, availabilityByPlatform()) > 0) return res.status(409).json({ message: "¡Ya hay stock! Puedes comprarlo ahora.", inStock: true });
+  if (addStockAlert(customer.id, product.platform) === "limit") {
+    return res.status(409).json({ message: `Ya tienes ${MAX_ACTIVE_STOCK_ALERTS} avisos activos. Quita alguno para agregar otro.` });
+  }
+  res.json({ ok: true, platforms: listActiveStockAlerts(customer.id) });
+});
+
+router.delete("/stock-alerts/:platform", (req, res) => {
+  const customer = findCustomerById((req as unknown as RequestWithCustomer).customerId);
+  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
+  removeStockAlert(customer.id, String(req.params.platform ?? ""));
+  res.json({ ok: true, platforms: listActiveStockAlerts(customer.id) });
 });
 
 // POST /api/store/notifications/read — marca todas las notificaciones

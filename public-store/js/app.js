@@ -617,6 +617,7 @@
 
   async function onAuthenticated() {
     isAuthenticated = true;
+    loadStockAlerts();
     closeAuthModal();
     setNavMode(true);
     try {
@@ -713,6 +714,7 @@
   // invitado (ver setNavMode). Se usa al arrancar sin sesión y al cerrarla.
   async function enterGuestMode() {
     isAuthenticated = false;
+    stockAlertSet = new Set();
     currentPhone = "";
     customerHasEmail = false;
     soloEmail = false; soloNoAccounts = false;
@@ -1186,6 +1188,64 @@
       </section>`;
   }
 
+  // «Avísame cuando haya stock»: botón con campanita en productos agotados.
+  // El estado (qué plataformas espera el cliente) viene de /stock-alerts.
+  let stockAlertSet = new Set();
+  const saKey = (platform) => String(platform || "").trim().toUpperCase();
+  function stockAlertBtnHtml(platform, cls) {
+    const on = stockAlertSet.has(saKey(platform));
+    return `<button type="button" class="${cls}${on ? " is-on" : ""}" data-stock-alert="${escapeHtml(platform)}" aria-pressed="${on}">${on ? "🔔 Te avisaremos" : "🔔 Avísame cuando haya stock"}</button>`;
+  }
+  function repaintStockAlertBtns() {
+    document.querySelectorAll("[data-stock-alert]").forEach(b => {
+      const on = stockAlertSet.has(saKey(b.dataset.stockAlert));
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-pressed", String(on));
+      b.textContent = on ? "🔔 Te avisaremos" : "🔔 Avísame cuando haya stock";
+    });
+  }
+  async function loadStockAlerts() {
+    try {
+      const r = await api("/stock-alerts");
+      stockAlertSet = new Set((r.platforms || []).map(saKey));
+    } catch { /* sin red: queda como estaba */ }
+    repaintStockAlertBtns();
+  }
+  let stockAlertBusy = false;
+  /** want: true/false = dejarlo así; undefined = alternar. */
+  async function toggleStockAlert(platform, want) {
+    if (!isAuthenticated) {
+      requireAuth(async () => { await loadStockAlerts(); toggleStockAlert(platform, true); }, { label: "Avísame cuando haya stock", price: "" });
+      return;
+    }
+    if (stockAlertBusy) return;
+    const on = want === undefined ? !stockAlertSet.has(saKey(platform)) : want;
+    if (on === stockAlertSet.has(saKey(platform))) { repaintStockAlertBtns(); return; }
+    if (!on) {
+      stockAlertBusy = true;
+      try {
+        const r = await api("/stock-alerts/" + encodeURIComponent(platform), { method: "DELETE" });
+        stockAlertSet = new Set((r.platforms || []).map(saKey));
+      } catch (err) { showEmailToast(err.message); }
+      stockAlertBusy = false;
+      repaintStockAlertBtns();
+      return;
+    }
+    withEmail(async () => {
+      stockAlertBusy = true;
+      try {
+        const r = await api("/stock-alerts", { method: "POST", body: { platform } });
+        stockAlertSet = new Set((r.platforms || []).map(saKey));
+        showEmailToast("Listo, te avisaremos por correo y por la campanita cuando haya stock.");
+      } catch (err) {
+        showEmailToast(err.message);
+        if (err.data && err.data.inStock) { try { await loadCatalog(); if (openDetailRepaint) openDetailRepaint(); } catch { /* ok */ } }
+      }
+      stockAlertBusy = false;
+      repaintStockAlertBtns();
+    }, "stockalert");
+  }
+
   function productCardHtml(p, kind, opts) {
     const annual     = isAnnual(p);
     const exclusive  = !!(opts && opts.exclusive);
@@ -1225,7 +1285,9 @@
               : pr
                 ? `<span class="product-price-big product-price-promo"><s class="promo-old">S/ ${escapeHtml(p.price)}</s><span><small>S/</small>${escapeHtml(pr.price)}</span></span>`
                 : `<span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>`}
-            <span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>
+            ${outOfStock && kind === "platform"
+              ? stockAlertBtnHtml(p.platform, "stock-alert-btn")
+              : `<span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>`}
           </div>
         </div>
       </div>`;
@@ -1319,7 +1381,10 @@
   }
 
   function initCatalogClicks() {
+    document.getElementById("detail-stock-alert").addEventListener("click", (e) => toggleStockAlert(e.currentTarget.dataset.stockAlert));
     document.getElementById("catalog-sections").addEventListener("click", (e) => {
+      const alertBtn = e.target.closest("[data-stock-alert]");
+      if (alertBtn) { e.stopPropagation(); toggleStockAlert(alertBtn.dataset.stockAlert); return; }
       const comboBtn = e.target.closest("#build-combo-btn");
       const card = e.target.closest("[data-detail-platform], [data-detail-combo]");
       if (!comboBtn && !card) return;
@@ -1332,6 +1397,7 @@
     });
     document.getElementById("catalog-sections").addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
+      if (e.target.closest("[data-stock-alert]")) return; // el botón ya reacciona solo
       const card = e.target.closest("[data-detail-platform], [data-detail-combo]");
       if (!card) return;
       e.preventDefault();
@@ -1819,6 +1885,9 @@
       buyBtn.disabled = out;
       buyBtn.textContent = out ? "Subiendo stock" : "Comprar";
       buyBtn.classList.toggle("is-soon", out);
+      const saBtn = document.getElementById("detail-stock-alert");
+      saBtn.hidden = !(out && kind === "platform");
+      if (!saBtn.hidden) { saBtn.dataset.stockAlert = id; repaintStockAlertBtns(); }
     };
     paintStock();
     openDetailRepaint = paintStock;
@@ -1930,6 +1999,7 @@
     required: { icon: "✉️", title: "Antes de pagar: confirma tu correo", text: "Te enviamos un código de 4 dígitos. Ahí te llegan tus datos de acceso, los cambios de tu cuenta y los recordatorios." },
     fix:      { icon: "✉️", title: "Revisa tu correo", text: "Tu correo estaba mal escrito. Escríbelo de nuevo para recibir tus avisos." },
     legacy:   { icon: "✉️", title: "Confirma tu correo", text: "Desde ahora entras con tu correo y un código de 4 dígitos, no con celular y PIN. Confirma tu correo para seguir; tu celular sigue uniendo tus cuentas." },
+    stockalert: { icon: "🔔", title: "¿A dónde te avisamos?", text: "Escribe tu correo y confirma el código de 4 dígitos que te enviamos. Ahí te avisaremos apenas haya stock." },
     change:   { icon: "✉️", title: "Cambiar correo", text: "Escribe tu correo nuevo y te enviamos un código. Tu correo cambia cuando lo confirmes." },
   };
   let afterEmailSaved = null;
@@ -1939,7 +2009,7 @@
   let emailTarget = "";
 
   /** Corre la compra solo si el cliente ya tiene correo verificado; si no, lo pide primero. */
-  async function withEmail(action) {
+  async function withEmail(action, mode) {
     if (!customerHasEmail) {
       try {
         const { verified } = await api("/account/email");
@@ -1948,7 +2018,7 @@
     }
     if (customerHasEmail) return action();
     afterEmailSaved = action;
-    openEmailReminderModal("required");
+    openEmailReminderModal(mode || "required");
   }
 
   async function openEmailReminderModal(mode) {
