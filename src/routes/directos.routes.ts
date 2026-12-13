@@ -2,7 +2,7 @@ import { liveMailStatus, startLiveMail, livePreviewHtml, sendLiveTest } from "..
 import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
-import { customerIdFromRequest, requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { customerIdFromRequest, sameDeviceCustomerId, requireCustomerSession, requireCustomerSameDevice, type RequestWithCustomer } from "../services/customer-auth.service";
 import { findCustomerById } from "../db/customer.repository";
 import { clientIp } from "../services/security.service";
 import { liveActive, monthlyBasePrice } from "../services/promos.service";
@@ -154,7 +154,7 @@ function requirePass(req: Request, res: Response, next: () => void): void {
   res.status(402).json({ needsPass: true, price: livePassPrice(), title: c.title, description: c.description, bannerUrl: c.bannerUrl });
 }
 
-liveRouter.post("/token", requireCustomerSession, requirePass, (req, res) => {
+liveRouter.post("/token", requireCustomerSameDevice, requirePass, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
   const cid = (req as RequestWithCustomer).customerId;
@@ -170,7 +170,7 @@ function infoPayload() {
   const c = getLiveConfig();
   return { title: c.title, description: c.description, products: liveProductsView(), reactions: REACTIONS };
 }
-liveRouter.get("/info", requireCustomerSession, (req, res, next) => {
+liveRouter.get("/info", requireCustomerSameDevice, (req, res, next) => {
   // Con el directo activo y sin pase: pantalla de pago (402). El orden importa: apagado manda 409.
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
@@ -181,13 +181,13 @@ async function statePayload(since: number) {
   const m = await mediaStatus();
   return { onAir: m.onAir, viewers: m.viewers, ...reactionsSince(since) };
 }
-liveRouter.get("/state", requireCustomerSession, requirePass, async (req, res) => {
+liveRouter.get("/state", requireCustomerSameDevice, requirePass, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
   res.json(await statePayload(Math.max(0, parseInt(String(req.query.since ?? "0"), 10) || 0)));
 });
 
-liveRouter.post("/react", requireCustomerSession, requirePass, (req, res) => {
+liveRouter.post("/react", requireCustomerSameDevice, requirePass, (req, res) => {
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
   const r = addReaction((req as RequestWithCustomer).customerId, String(req.body?.emoji ?? ""));
   if (r === "limit") { res.status(429).json({ message: "Más despacio." }); return; }
@@ -248,7 +248,7 @@ liveRouter.get("/guest/state", requireGuest, async (req, res) => {
 liveRouter.post("/release", (req, res) => {
   const v = verifyViewerToken(String(req.body?.token ?? ""), 0);
   if (v && v.kind === "g") releaseSlot("g:" + v.customerId);
-  else { const cid = customerIdFromRequest(req); if (cid) releaseSlot("u:" + cid); }
+  else { const cid = sameDeviceCustomerId(req); if (cid) releaseSlot("u:" + cid); }
   res.status(204).end();
 });
 

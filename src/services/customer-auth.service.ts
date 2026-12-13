@@ -87,6 +87,26 @@ export function customerIdFromRequest(req: Request): number | null {
   return t.id;
 }
 
+/** Solo para mirar el directo: misma sesión firmada y MISMO dispositivo, aunque haya
+ *  cambiado de red (Wi-Fi ↔ datos). Nada de compras ni datos de cuenta con esto. */
+export function sameDeviceCustomerId(req: Request): number | null {
+  const t = parseToken(req.cookies?.[CUSTOMER_SESSION_COOKIE]);
+  if (!t) return null;
+  if (t.dev === null) return t.id;
+  const dev = String(req.cookies?.[CUSTOMER_DEVICE_COOKIE] ?? "");
+  if (!DEVICE_ID_RE.test(dev) || !safeEq(deviceHash(dev), t.dev)) return null;
+  return t.id;
+}
+
+export function requireCustomerSameDevice(req: Request, res: Response, next: NextFunction): void {
+  const customerId = sameDeviceCustomerId(req);
+  const customer = customerId ? findCustomerById(customerId) : null;
+  if (!customerId || !customer) { res.status(401).json({ message: "Necesitás iniciar sesión." }); return; }
+  if (isCustomerSuspended(customer) || isPhoneBlocked(customer.phone)) { res.status(403).json({ message: "Tu cuenta no puede ver el directo ahora." }); return; }
+  (req as RequestWithCustomer).customerId = customerId;
+  next();
+}
+
 /** Sesión con firma válida pero de OTRO dispositivo/red: sirve para «Confirma que eres tú». */
 export function staleSessionCustomerId(req: Request): number | null {
   const t = parseToken(req.cookies?.[CUSTOMER_SESSION_COOKIE]);
