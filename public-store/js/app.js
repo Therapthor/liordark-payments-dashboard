@@ -3055,6 +3055,11 @@
       loadTikTokPixel(tiktokPixelId);
     } catch { /* sin red: la tienda sigue igual */ }
   }
+  function adRandomId() {
+    try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch {}
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
   function adTrack(event, params, eventId) {
     try {
       if (!window.ttq || typeof window.ttq.track !== "function") return;
@@ -3107,7 +3112,7 @@
   }
 
   function adBeginCheckout(id, name, amount, orderName) {
-    adCheckout = { params: adContent(id, name, amount), eventId: orderName ? "pay-" + orderName : undefined };
+    adCheckout = { params: adContent(id, name, amount), eventId: orderName ? "pay-" + adRandomId() : undefined }; // sin datos del cliente (el nombre del pedido lleva su celular)
     adTrack("InitiateCheckout", adCheckout.params);
   }
   function adPurchaseDone() {
