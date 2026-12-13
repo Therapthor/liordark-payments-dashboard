@@ -49,7 +49,7 @@ export const LIVE_PASS_LABEL = "Ingreso prioritario para directo";
 const K_PASS_PRICE = "live_pass_price";
 export function livePassPrice(): number {
   const n = Number(getAdminSetting(K_PASS_PRICE));
-  return n > 0 && n <= 500 ? Math.round(n * 100) / 100 : 1;
+  return n > 0 && n <= 500 ? Math.round(n * 100) / 100 : 3;
 }
 export function hasLivePass(customerId: number): boolean {
   if (!(customerId > 0)) return false;
