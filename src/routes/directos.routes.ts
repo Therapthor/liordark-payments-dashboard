@@ -2,14 +2,14 @@ import { liveMailStatus, startLiveMail, livePreviewHtml, sendLiveTest } from "..
 import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
-import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { customerIdFromRequest, requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
 import { findCustomerById } from "../db/customer.repository";
 import { clientIp } from "../services/security.service";
 import { liveActive, monthlyBasePrice } from "../services/promos.service";
 import { listCatalogProducts } from "../db/catalog.repository";
 import {
   getLiveConfig, saveLiveConfig, setLiveMode, createLink, linkState, revokeAllLinks, openLink, issueGuestToken, openBlocked, recordOpenFail, type LiveMode, streamKey, regenerateKey, keyMatches, publishBlocked, recordPublishFail,
-  issueViewerToken, verifyViewerToken, mediaStatus, addReaction, reactionsSince, liveProductsView, REACTIONS,
+  issueViewerToken, verifyViewerToken, claimSlot, releaseSlot, slotsFull, viewersNow, maxViewers, setMaxViewers, mediaStatus, addReaction, reactionsSince, liveProductsView, REACTIONS,
   decideAuth, authSecretOk, liveMode, isLoopback, LIVE_PATH,
   hasLivePass, livePassPrice, startLivePass, livePassOrderStatus,
 } from "../services/directos.service";
@@ -157,7 +157,12 @@ function requirePass(req: Request, res: Response, next: () => void): void {
 liveRouter.post("/token", requireCustomerSession, requirePass, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
-  const { token, expiresAt } = issueViewerToken("u", (req as RequestWithCustomer).customerId);
+  const cid = (req as RequestWithCustomer).customerId;
+  // Quien ya está mirando (trae su token anterior) renueva siempre; solo uno NUEVO puede toparse con el tope.
+  const old = bearer(req); const prev = old ? verifyViewerToken(old, 0) : null;
+  const inside = !!prev && prev.kind === "u" && prev.customerId === cid;
+  if (!claimSlot("u:" + cid, inside)) { res.status(429).json({ full: true, max: maxViewers(), message: "Directo lleno" }); return; }
+  const { token, expiresAt } = issueViewerToken("u", cid);
   res.json({ token, expiresAt });
 });
 
@@ -212,8 +217,10 @@ liveRouter.post("/guest/open", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const ip = clientIp(req);
   if (openBlocked(ip)) { res.status(429).json({ message: "Demasiados intentos." }); return; }
+  if (slotsFull()) { res.status(429).json({ full: true, max: maxViewers(), message: "Directo lleno" }); return; }   // el link no se gasta
   const id = openLink(String(req.body?.link ?? ""));
   const t = id ? issueGuestToken(id) : null;
+  if (id && t) claimSlot("g:" + id, true);
   if (!t) { recordOpenFail(ip); res.status(410).json({ message: "Link vencido" }); return; }
   res.json(t);
 });
@@ -228,12 +235,21 @@ liveRouter.post("/guest/token", requireGuest, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const t = issueGuestToken((req as any).linkId);
   if (!t) { res.status(401).json({ message: "Link vencido" }); return; }
+  claimSlot("g:" + (req as any).linkId, true);   // ya está dentro: siempre renueva
   res.json(t);
 });
 liveRouter.get("/guest/info", requireGuest, (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(infoPayload()); });
 liveRouter.get("/guest/state", requireGuest, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json(await statePayload(Math.max(0, parseInt(String(req.query.since ?? "0"), 10) || 0)));
+});
+
+// Al cerrar la pestaña (sendBeacon) se libera su lugar al instante; si no llega, se libera a los 4 min.
+liveRouter.post("/release", (req, res) => {
+  const v = verifyViewerToken(String(req.body?.token ?? ""), 0);
+  if (v && v.kind === "g") releaseSlot("g:" + v.customerId);
+  else { const cid = customerIdFromRequest(req); if (cid) releaseSlot("u:" + cid); }
+  res.status(204).end();
 });
 
 // ── Admin (panel) ──
@@ -293,6 +309,10 @@ liveRouter.post("/admin/links/revoke", requireAuth, (_req, res) => {
   revokeAllLinks();
   res.json({ ok: true });
 });
+liveRouter.post("/admin/max", requireAuth, (req, res) => {
+  if (!setMaxViewers(Number(req.body?.max))) { res.status(400).json({ message: "Pon un número entre 1 y 1000." }); return; }
+  res.json({ ok: true, max: maxViewers() });
+});
 liveRouter.post("/admin/regenerate-key", requireAuth, (_req, res) => {
   regenerateKey();
   res.json(adminView());
@@ -300,7 +320,7 @@ liveRouter.post("/admin/regenerate-key", requireAuth, (_req, res) => {
 liveRouter.get("/admin/status", requireAuth, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const m = await mediaStatus();
-  res.json({ onAir: m.onAir, viewers: m.viewers });
+  res.json({ onAir: m.onAir, viewers: m.viewers, slots: viewersNow(), max: maxViewers() });
 });
 // Vista previa: el admin entra aunque el directo esté apagado.
 liveRouter.post("/admin/token", requireAuth, (_req, res) => {

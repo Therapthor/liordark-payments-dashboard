@@ -44,3 +44,7 @@
 .dr-link-state { margin: 8px 0 0; font-weight: 800; }
 .dr-link-state.warn { color: #9B1C25; }
 .dr-link-state.ok { color: var(--mp-green, #1F6B44); }
+
+.dr-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 8px 0; font-weight: 800; }
+.dr-cap label { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+.dr-cap small { flex-basis: 100%; font-weight: 600; }

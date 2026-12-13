@@ -146,6 +146,7 @@ export function getLiveConfig() {
     items: liveItems(),
     passPrice: livePassPrice(),
     passCount: livePassCount(),
+    maxViewers: maxViewers(),
   };
 }
 
@@ -426,3 +427,30 @@ export function liveProductsView() {
     return { platform: p.platform, title: p.title, imageUrl: p.imageUrl, price: base, livePrice: live };
   }).filter(Boolean);
 }
+
+
+// ── Tope de espectadores a la vez ──
+// Registro en memoria: clave («u:cliente» o «g:link») → última renovación. Activo si renovó hace < 4 min.
+// Quien ya está dentro siempre renueva; solo un NUEVO puede toparse con «Directo lleno». El admin no cuenta.
+const SLOT_MS = 4 * 60_000;
+const slots = new Map<string, number>();
+function sweepSlots(now: number): void { for (const [k, t] of slots) if (now - t >= SLOT_MS) slots.delete(k); }
+export function maxViewers(): number {
+  const n = parseInt(getAdminSetting("live_max_viewers") ?? "", 10);
+  return n >= 1 && n <= 1000 ? n : 25;
+}
+export function setMaxViewers(n: number): boolean {
+  if (!Number.isInteger(n) || n < 1 || n > 1000) return false;
+  setAdminSetting("live_max_viewers", String(n));
+  return true;
+}
+export function viewersNow(): number { sweepSlots(Date.now()); return slots.size; }
+export function slotsFull(): boolean { return viewersNow() >= maxViewers(); }
+/** true = tiene lugar (ya lo tenía, entra uno libre, o `inside` = ya estaba mirando). */
+export function claimSlot(key: string, inside = false): boolean {
+  const now = Date.now(); sweepSlots(now);
+  if (!slots.has(key) && !inside && slots.size >= maxViewers()) return false;
+  slots.set(key, now);
+  return true;
+}
+export function releaseSlot(key: string): void { slots.delete(key); }

@@ -16,7 +16,8 @@
 
   async function call(method, url, body) {
     const h = body ? { "Content-Type": "application/json" } : {};
-    if (GUEST && token) h.Authorization = "Bearer " + token;
+    // Con su token anterior (renovación) el servidor sabe que ya estaba dentro y nunca lo corta por el tope.
+    if (token && (GUEST || url.slice(-6) === "/token")) h.Authorization = "Bearer " + token;
     const r = await fetch(url, { method, credentials: "same-origin", headers: h, body: body ? JSON.stringify(body) : undefined });
     const data = await r.json().catch(() => ({}));
     return { status: r.status, ok: r.ok, data };
@@ -111,8 +112,12 @@
     }, 2500);
   }
 
+  let fullMax = 0;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function showFull(max, on) { $("dr-capfull-n").textContent = String(max || ""); $("dr-capfull").hidden = !on; if (on) { $("dr-stage-wrap").hidden = true; $("dr-gate").hidden = true; } }
   async function newToken() {
     const r = await call("POST", A + "/token");
+    fullMax = (r.status === 429 && r.data && r.data.full) ? (r.data.max || 1) : 0;
     if (!r.ok) return false;
     token = r.data.token; tokenAt = Date.now();
     if (GUEST) { try { sessionStorage.setItem("dr_guest", JSON.stringify({ link: GM[1], token })); } catch (e) { /* sin almacenamiento */ } }
@@ -328,6 +333,7 @@
       return false;
     }
     const r = await call("POST", API + "/guest/open", { link: GM[1] });
+    if (r.status === 429 && r.data && r.data.full) return { full: r.data.max || 1 };
     if (!r.ok) return false;
     token = r.data.token; tokenAt = Date.now();
     try { sessionStorage.setItem("dr_guest", JSON.stringify({ link: GM[1], token })); } catch (e) { /* nada */ }
@@ -335,13 +341,26 @@
   }
 
   async function init() {
-    if (GUEST && !(await openGuest())) { say("Link vencido"); return; }
+    if (GUEST) {
+      let g = await openGuest();
+      while (g && g.full) { showFull(g.full, true); await sleep(20000); g = await openGuest(); }   // «Directo lleno»: reintenta solo; el link no se gasta
+      if (!g) { say("Link vencido"); return; }
+      showFull(0, false);
+    }
     const r = await call("GET", A + "/info");
     if (GUEST && !r.ok) { say(r.status === 401 || r.status === 409 ? "Link vencido" : "No se pudo cargar el directo."); return; }
     if (r.status === 401) { gate(); return; }
     if (r.status === 402 && r.data && r.data.needsPass) { passScreen(r.data); return; }
     if (r.status === 409) { say("El directo no está activo en este momento."); return; }
     if (!r.ok) { say("No se pudo cargar el directo. Intenta de nuevo."); return; }
+    // Cupo: un cliente NUEVO puede toparse con «Directo lleno» (ya pagó: su pase se mantiene).
+    if (!PREVIEW && !GUEST) {
+      while (!(await newToken())) {
+        if (!fullMax) { say("No se pudo entrar al directo. Intenta de nuevo en un momento."); return; }
+        showFull(fullMax, true); await sleep(20000);
+      }
+      showFull(0, false);
+    }
     const d = r.data;
     document.title = d.title + " · Manguitope";
     $("dr-title").textContent = d.title;
@@ -378,6 +397,11 @@
     await poll();
     pollTimer = setInterval(poll, 2000);
   }
+  // Al cerrar la pestaña se libera el lugar al instante (si no llega, se libera solo a los 4 min).
+  window.addEventListener("pagehide", () => {
+    if (PREVIEW) return;
+    try { navigator.sendBeacon(API + "/release", new Blob([JSON.stringify({ token: GUEST ? token : "" })], { type: "application/json" })); } catch (e) { /* nada */ }
+  });
   window.addEventListener("pagehide", () => { if (whepUrl && token) { try { fetch(whepUrl, { method: "DELETE", headers: { Authorization: "Bearer " + token }, keepalive: true }); } catch (e) { /* nada */ } } });
   init().catch(() => say("No se pudo cargar el directo. Intenta de nuevo."));
 })();

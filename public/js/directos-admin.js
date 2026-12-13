@@ -123,6 +123,7 @@
   function render(d) {
     cfg = d; items = d.items.map(i => ({ platform: i.platform, price: i.price }));
     $("dr-title").value = d.title; $("dr-desc").value = d.description;
+    $("dr-max").value = String(d.maxViewers || 25);
     $("dr-pass-price").value = d.passPrice; $("dr-pass-count").textContent = String(d.passCount || 0);
     paintActive(); paintBanner(); paintItems(); paintSelect(); paintKey(); refreshMail();
   }
@@ -134,6 +135,7 @@
       const e = $("dr-state");
       e.textContent = "Recibiendo señal de OBS: " + (s.onAir ? "sí" : "no") + " · Espectadores: " + s.viewers;
       e.classList.toggle("on", !!s.onAir);
+      $("dr-slots").textContent = "Viendo ahora: " + s.slots + " / " + s.max;
     } catch { /* se reintenta */ }
   }
 
@@ -190,6 +192,9 @@
       try { await call("POST", "/mail/test", { to }); t.textContent = "Prueba enviada. Revisa tu bandeja (y spam)."; }
       catch (err) { t.textContent = err.message; }
       b.disabled = false;
+    });
+    $("dr-max-save").addEventListener("click", async () => {
+      try { await call("POST", "/max", { max: parseInt($("dr-max").value, 10) }); msg("Tope guardado.", true); refreshStatus(); } catch (err) { msg(err.message); }
     });
     $("dr-link-new").addEventListener("click", async () => {
       msg("");
