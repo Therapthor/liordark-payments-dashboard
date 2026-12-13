@@ -1471,16 +1471,25 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 .credit-breakdown-used { color: #a86a00; }
 .credit-breakdown-tot { border-top: 1px dashed var(--border); padding-top: 8px; font-size: 15.5px; }
 
-/* «Avísame cuando haya stock»: campanita en productos agotados */
-.stock-alert-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  width: 100%; min-height: 42px; padding: 6px 10px; border-radius: 14px;
-  border: 1.5px solid var(--mango-deep); background: var(--mango-light, #FFF1C7); color: var(--chip-ink);
-  font-family: var(--font-display); font-weight: 800; font-size: 13px; line-height: 1.15; text-align: center; cursor: pointer;
+/* «Avísame cuando haya stock»: campana en la esquina de la imagen agotada */
+.detail-img-wrap { position: relative; }
+.sa-bell {
+  position: absolute; top: 8px; right: 8px; z-index: 3;
+  width: 34px; height: 34px; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.82); color: var(--ink, #2B1B0E);
+  border: 1.5px solid transparent; cursor: pointer;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 1px 4px rgba(0,0,0,.18);
   transition: transform .12s ease, background .15s ease;
 }
-.stock-alert-btn:hover { background: var(--mango); }
-.stock-alert-btn:active { transform: scale(.97); }
-.stock-alert-btn.is-on { background: var(--leaf-soft, #E3F3E9); border-color: var(--leaf); color: var(--leaf-ink); }
-.stock-alert-detail { margin: 4px 0 10px; min-height: 46px; font-size: 14.5px; }
-.stock-alert-detail[hidden] { display: none; }
+.sa-bell:active { transform: scale(.92); }
+.sa-bell svg { transform-origin: 50% 10%; }
+.sa-bell.is-on { background: #FFC93C; border-color: var(--ink, #2B1B0E); }
+.sa-bell.is-on svg { fill: #FFC93C; }
+.sa-bell.is-ringing svg { animation: sa-ring .8s ease; }
+@keyframes sa-ring {
+  0%,100% { transform: rotate(0); } 15% { transform: rotate(22deg); } 30% { transform: rotate(-18deg); }
+  45% { transform: rotate(14deg); } 60% { transform: rotate(-10deg); } 75% { transform: rotate(5deg); }
+}
+@media (prefers-reduced-motion: reduce) { .sa-bell.is-ringing svg { animation: none; } .sa-bell { transition: none; } }

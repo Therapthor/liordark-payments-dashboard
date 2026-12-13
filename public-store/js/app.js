@@ -1188,21 +1188,48 @@
       </section>`;
   }
 
-  // «Avísame cuando haya stock»: botón con campanita en productos agotados.
-  // El estado (qué plataformas espera el cliente) viene de /stock-alerts.
+  // «Avísame cuando haya stock»: ícono de campana en la esquina de la imagen
+  // del producto agotado. El estado viene de /stock-alerts.
   let stockAlertSet = new Set();
   const saKey = (platform) => String(platform || "").trim().toUpperCase();
-  function stockAlertBtnHtml(platform, cls) {
+  const BELL_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 4.5 1.8 6 2 6.5H4c.2-.5 2-2 2-6.5z"/><path d="M10 19.5a2 2 0 0 0 4 0"/></svg>';
+  function stockAlertBtnHtml(platform) {
     const on = stockAlertSet.has(saKey(platform));
-    return `<button type="button" class="${cls}${on ? " is-on" : ""}" data-stock-alert="${escapeHtml(platform)}" aria-pressed="${on}">${on ? "🔔 Te avisaremos" : "🔔 Avísame cuando haya stock"}</button>`;
+    return `<button type="button" class="sa-bell${on ? " is-on" : ""}" data-stock-alert="${escapeHtml(platform)}" aria-pressed="${on}" aria-label="Avísame cuando haya stock" title="Avísame cuando haya stock">${BELL_SVG}</button>`;
   }
   function repaintStockAlertBtns() {
     document.querySelectorAll("[data-stock-alert]").forEach(b => {
       const on = stockAlertSet.has(saKey(b.dataset.stockAlert));
       b.classList.toggle("is-on", on);
       b.setAttribute("aria-pressed", String(on));
-      b.textContent = on ? "🔔 Te avisaremos" : "🔔 Avísame cuando haya stock";
     });
+  }
+  let saAudio = null;
+  function playBellSound() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      saAudio = saAudio || new AC();
+      if (saAudio.state === "suspended") saAudio.resume().catch(() => {});
+      const t0 = saAudio.currentTime;
+      [[1568, 0], [2093, 0.17]].forEach(([f, d]) => {
+        const o = saAudio.createOscillator(), g = saAudio.createGain();
+        o.type = "sine"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + d);
+        g.gain.exponentialRampToValueAtTime(0.07, t0 + d + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.22);
+        o.connect(g); g.connect(saAudio.destination);
+        o.start(t0 + d); o.stop(t0 + d + 0.24);
+      });
+    } catch { /* sin sonido, sin error */ }
+  }
+  function ringBell(platform) {
+    document.querySelectorAll("[data-stock-alert]").forEach(b => {
+      if (saKey(b.dataset.stockAlert) !== saKey(platform)) return;
+      b.classList.remove("is-ringing"); void b.offsetWidth; b.classList.add("is-ringing");
+      setTimeout(() => b.classList.remove("is-ringing"), 900);
+    });
+    playBellSound();
   }
   async function loadStockAlerts() {
     try {
@@ -1226,6 +1253,7 @@
       try {
         const r = await api("/stock-alerts/" + encodeURIComponent(platform), { method: "DELETE" });
         stockAlertSet = new Set((r.platforms || []).map(saKey));
+        showEmailToast("Aviso desactivado");
       } catch (err) { showEmailToast(err.message); }
       stockAlertBusy = false;
       repaintStockAlertBtns();
@@ -1236,7 +1264,9 @@
       try {
         const r = await api("/stock-alerts", { method: "POST", body: { platform } });
         stockAlertSet = new Set((r.platforms || []).map(saKey));
-        showEmailToast("Listo, te avisaremos por correo y por la campanita cuando haya stock.");
+        repaintStockAlertBtns();
+        ringBell(platform);
+        showEmailToast("Te avisaremos a tu correo cuando haya stock");
       } catch (err) {
         showEmailToast(err.message);
         if (err.data && err.data.inStock) { try { await loadCatalog(); if (openDetailRepaint) openDetailRepaint(); } catch { /* ok */ } }
@@ -1272,6 +1302,7 @@
         <div class="product-img-wrap">
           ${productImgHtml(p, kind)}
           ${overlayBadge}
+          ${outOfStock && kind === "platform" ? stockAlertBtnHtml(p.platform) : ""}
           ${pr ? '<span class="promo-flag promo-flag-card">🔥 Promo</span>' : ""}
         </div>
         <div class="product-body">
@@ -1285,9 +1316,7 @@
               : pr
                 ? `<span class="product-price-big product-price-promo"><s class="promo-old">S/ ${escapeHtml(p.price)}</s><span><small>S/</small>${escapeHtml(pr.price)}</span></span>`
                 : `<span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>`}
-            ${outOfStock && kind === "platform"
-              ? stockAlertBtnHtml(p.platform, "stock-alert-btn")
-              : `<span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>`}
+            <span class="product-cta${outOfStock ? " product-cta-soon" : ""}" aria-hidden="true"${outOfStock ? ' aria-disabled="true"' : ""}>${outOfStock ? "Subiendo stock" : "Comprar"}</span>
           </div>
         </div>
       </div>`;
@@ -1381,7 +1410,10 @@
   }
 
   function initCatalogClicks() {
-    document.getElementById("detail-stock-alert").addEventListener("click", (e) => toggleStockAlert(e.currentTarget.dataset.stockAlert));
+    document.getElementById("detail-img-wrap").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-stock-alert]");
+      if (b) toggleStockAlert(b.dataset.stockAlert);
+    });
     document.getElementById("catalog-sections").addEventListener("click", (e) => {
       const alertBtn = e.target.closest("[data-stock-alert]");
       if (alertBtn) { e.stopPropagation(); toggleStockAlert(alertBtn.dataset.stockAlert); return; }
@@ -1885,9 +1917,10 @@
       buyBtn.disabled = out;
       buyBtn.textContent = out ? "Subiendo stock" : "Comprar";
       buyBtn.classList.toggle("is-soon", out);
-      const saBtn = document.getElementById("detail-stock-alert");
-      saBtn.hidden = !(out && kind === "platform");
-      if (!saBtn.hidden) { saBtn.dataset.stockAlert = id; repaintStockAlertBtns(); }
+      const imgWrap = document.getElementById("detail-img-wrap");
+      const oldBell = imgWrap.querySelector(".sa-bell");
+      if (oldBell) oldBell.remove();
+      if (out && kind === "platform") imgWrap.insertAdjacentHTML("beforeend", stockAlertBtnHtml(id));
     };
     paintStock();
     openDetailRepaint = paintStock;
