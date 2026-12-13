@@ -1,3 +1,4 @@
+import { liveMailStatus, startLiveMail } from "../services/promo-mail.service";
 import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
@@ -250,6 +251,12 @@ liveRouter.put("/admin/config", requireAuth, (req, res) => {
   const r = saveLiveConfig(req.body);
   if (!r.ok) { res.status(400).json({ message: r.message }); return; }
   res.json(adminView());
+});
+liveRouter.get("/admin/mail", requireAuth, (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(liveMailStatus()); });
+liveRouter.post("/admin/mail/start", requireAuth, (req, res) => {
+  const r = startLiveMail(!!req.body?.resend);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, ...(r.alreadySent ? { alreadySent: r.alreadySent } : {}) }); return; }
+  res.json({ ok: true, total: r.total });
 });
 liveRouter.post("/admin/mode", requireAuth, (req, res) => {
   const m = String(req.body?.mode ?? "");

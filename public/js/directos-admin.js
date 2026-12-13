@@ -47,6 +47,37 @@
     test: "🧪 MODO TEST: solo tú y los links de prueba ven el directo. La tienda no muestra nada y los precios de directo no se aplican.",
     all: "🔴 EN VIVO PARA TODOS: la portada muestra el banner y los precios de directo están activos.",
   };
+  // ── Aviso por correo «¡Estamos en vivo!» (se envía en segundo plano; aquí se ve el avance) ──
+  let mailTimer = null;
+  const fmtDate = iso => new Date(String(iso).replace(" ", "T") + "Z").toLocaleString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  async function refreshMail() {
+    clearTimeout(mailTimer);
+    const btn = $("dr-mail-btn"), st = $("dr-mail-status");
+    let m;
+    try { m = await call("GET", "/mail"); } catch { return null; }
+    btn.disabled = m.mode !== "all" || (m.run && m.run.status === "running");
+    const r = m.run;
+    if (r) {
+      st.textContent = r.status === "running"
+        ? "Enviando… enviados " + r.sent + " de " + r.total + (r.failed ? " (" + r.failed + " con error)" : "")
+        : "Aviso enviado el " + fmtDate(r.startedAt) + ": " + r.sent + " de " + r.total + (r.failed ? " (" + r.failed + " con error)" : "") + ".";
+      if (r.status === "running") mailTimer = setTimeout(refreshMail, 3000);
+    } else st.textContent = m.mode === "all" ? "Llegará a " + m.recipients + " clientes con correo verificado y sin baja." : "Disponible solo con «Transmitir para todos».";
+    return m;
+  }
+  async function sendMail() {
+    const m = await refreshMail();
+    if (!m) { msg("No se pudo consultar."); return; }
+    if (m.mode !== "all") { msg("Primero activa «Transmitir para todos»."); return; }
+    if (m.run && m.run.status === "running") return;
+    let resend = false;
+    if (m.run) {
+      if (!confirm("Ya avisaste de este directo el " + fmtDate(m.run.startedAt) + " (" + m.run.sent + " de " + m.run.total + ").\n\n¿Enviarlo de nuevo a " + m.recipients + " clientes?")) return;
+      resend = true;
+    } else if (!confirm("Se enviará «¡Estamos en vivo!» a " + m.recipients + " clientes (correo verificado y sin baja). Sale de a poco, 1 cada 2 segundos.\n\n¿Enviar?")) return;
+    try { await call("POST", "/mail/start", { resend }); msg("", true); } catch (err) { msg(err.message); return; }
+    refreshMail();
+  }
   function paintActive() {
     document.querySelectorAll("#dr-modes .dr-mode").forEach(b => {
       const on = b.dataset.mode === cfg.mode;
@@ -93,7 +124,7 @@
     cfg = d; items = d.items.map(i => ({ platform: i.platform, price: i.price }));
     $("dr-title").value = d.title; $("dr-desc").value = d.description;
     $("dr-pass-price").value = d.passPrice; $("dr-pass-count").textContent = String(d.passCount || 0);
-    paintActive(); paintBanner(); paintItems(); paintSelect(); paintKey();
+    paintActive(); paintBanner(); paintItems(); paintSelect(); paintKey(); refreshMail();
   }
 
   async function refreshStatus() {
@@ -150,6 +181,7 @@
         catch (err) { msg(err.message); }
       });
     });
+    $("dr-mail-btn").addEventListener("click", sendMail);
     $("dr-link-new").addEventListener("click", async () => {
       msg("");
       try {

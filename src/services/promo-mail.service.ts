@@ -5,6 +5,9 @@ import { isPhoneBlocked } from "../db/security.repository";
 import { isSafeEmail } from "../utils/email.util";
 import { sendEmail } from "./email.service";
 import { buildPromoEmail, type PromoEmailItem } from "./promo-email.service";
+import { getAdminSetting } from "../db/security.repository";
+import { buildLiveEmail } from "./live-email.service";
+import { getLiveConfig, liveMode, liveProductsView } from "./directos.service";
 import { campaignEndsAt, listPromoViews, promosEnabled } from "./promos.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -77,9 +80,38 @@ export function promoMailStatus() {
   };
 }
 
-export function startPromoMail(resend: boolean): { ok: true; total: number } | { ok: false; status: number; message: string; alreadySent?: { at: string } } {
+type StartResult = { ok: true; total: number } | { ok: false; status: number; message: string; alreadySent?: { at: string } };
+
+// ── Aviso «¡Estamos en vivo!» (mismas tablas, tandas y baja; una por directo) ──
+const liveKey = () => "live:" + (getAdminSetting("live_since") || "0");
+const isLiveKey = (k: string) => k.startsWith("live:");
+
+export function liveMailStatus() {
+  const r = lastRun(liveKey());
+  return {
+    mode: liveMode(),
+    recipients: eligibleRecipients().length,
+    run: r ? { startedAt: r.started_at, finishedAt: r.finished_at, total: r.total, sent: r.sent, failed: r.failed, status: r.status } : null,
+  };
+}
+export function startLiveMail(resend: boolean): StartResult {
+  if (liveMode() !== "all") return { ok: false, status: 400, message: "Solo se puede avisar con el modo «Transmitir para todos»." };
+  return startRun(liveKey(), resend);
+}
+function liveMailContent(unsubscribeUrl: string) {
+  const c = getLiveConfig();
+  const offers = (liveProductsView() as { title: string; price: number | null; livePrice: number | null }[])
+    .filter(p => p.livePrice != null && p.price != null).map(p => ({ title: p.title, basePrice: p.price as number, livePrice: p.livePrice as number }));
+  return buildLiveEmail({ title: c.title, description: c.description, bannerUrl: c.bannerUrl, offers, passPrice: c.passPrice, unsubscribeUrl });
+}
+
+export function startPromoMail(resend: boolean): StartResult {
   const { items, key } = currentItems();
   if (!items.length) return { ok: false, status: 400, message: "No hay promos activas para avisar." };
+  return startRun(key, resend);
+}
+
+function startRun(key: string, resend: boolean): StartResult {
   if (db.prepare(`SELECT 1 FROM promo_mail_runs WHERE status = 'running'`).get()) return { ok: false, status: 409, message: "Ya hay un aviso enviándose." };
   const prev = lastRun(key);
   if (prev && !resend) return { ok: false, status: 409, message: "Ya se avisó por esta campaña.", alreadySent: { at: prev.started_at } };
@@ -106,13 +138,14 @@ async function loop(): Promise<void> {
       if (!next) { finish(); continue; }
       const setR = (st: string) => db.prepare(`UPDATE promo_mail_recips SET status = ? WHERE run_id = ? AND customer_id = ?`).run(st, run.id, next.id);
       const cust = db.prepare(`SELECT email FROM customers WHERE id = ? AND email != '' AND email_verified_at IS NOT NULL`).get(next.id) as { email: string } | undefined;
-      const cur = currentItems();
+      const live = isLiveKey(run.campaign_key);
+      const cur = live ? { items: [] as PromoEmailItem[], endsAt: null as string | null } : currentItems();
       // Se dio de baja o ya no hay promos: no se envía a este cliente.
       if (!cust || db.prepare(`SELECT 1 FROM promo_unsub WHERE customer_id = ?`).get(next.id)) { setR("skipped"); db.prepare(`UPDATE promo_mail_runs SET total = total - 1 WHERE id = ?`).run(run.id); continue; }
-      if (!cur.items.length) { db.prepare(`UPDATE promo_mail_recips SET status = 'skipped' WHERE run_id = ? AND status = 'pending'`).run(run.id); finish(); continue; }
+      if (live ? liveMode() !== "all" : !cur.items.length) { db.prepare(`UPDATE promo_mail_recips SET status = 'skipped' WHERE run_id = ? AND status = 'pending'`).run(run.id); finish(); continue; }
       setR("sending"); // si el servidor se reinicia aquí, no se reenvía (evita duplicados)
       const url = unsubUrl(next.id);
-      const mail = buildPromoEmail({
+      const mail = live ? liveMailContent(url) : buildPromoEmail({
         items: cur.items, campaignEndsAt: cur.endsAt, unsubscribeUrl: url,
         timerUrl: `${SITE}/api/store/promo-timer.gif?c=${cur.endsAt ? Math.floor(Date.parse(cur.endsAt) / 1000) : 0}`,
       });

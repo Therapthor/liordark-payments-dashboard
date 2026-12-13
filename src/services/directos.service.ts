@@ -131,6 +131,7 @@ export function liveMode(): LiveMode {
 }
 /** live_active = '1' SOLO en «all»: de ahí cuelgan el banner, los tokens de clientes y los precios de directo. */
 export function setLiveMode(m: LiveMode): void {
+  if (m === "all" && liveMode() !== "all") setAdminSetting("live_since", String(Date.now())); // identifica «este directo» (aviso por correo, uno por directo)
   setAdminSetting("live_mode", m);
   setAdminSetting("live_active", m === "all" ? "1" : "0");
 }
