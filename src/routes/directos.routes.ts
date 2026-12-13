@@ -1,4 +1,4 @@
-import { liveMailStatus, startLiveMail } from "../services/promo-mail.service";
+import { liveMailStatus, startLiveMail, livePreviewHtml, sendLiveTest } from "../services/promo-mail.service";
 import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
@@ -257,6 +257,16 @@ liveRouter.post("/admin/mail/start", requireAuth, (req, res) => {
   const r = startLiveMail(!!req.body?.resend);
   if (!r.ok) { res.status(r.status).json({ message: r.message, ...(r.alreadySent ? { alreadySent: r.alreadySent } : {}) }); return; }
   res.json({ ok: true, total: r.total });
+});
+liveRouter.get("/admin/mail/preview", requireAuth, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex");
+  res.type("html").send(livePreviewHtml());
+});
+liveRouter.post("/admin/mail/test", requireAuth, async (req, res) => {
+  const r = await sendLiveTest(req.body?.to);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json({ ok: true });
 });
 liveRouter.post("/admin/mode", requireAuth, (req, res) => {
   const m = String(req.body?.mode ?? "");

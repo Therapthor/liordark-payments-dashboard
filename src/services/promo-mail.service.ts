@@ -98,7 +98,7 @@ export function startLiveMail(resend: boolean): StartResult {
   if (liveMode() !== "all") return { ok: false, status: 400, message: "Solo se puede avisar con el modo «Transmitir para todos»." };
   return startRun(liveKey(), resend);
 }
-function liveMailContent(unsubscribeUrl: string) {
+export function liveMailContent(unsubscribeUrl: string) {
   const c = getLiveConfig();
   const offers = (liveProductsView() as { title: string; price: number | null; livePrice: number | null }[])
     .filter(p => p.livePrice != null && p.price != null).map(p => ({ title: p.title, basePrice: p.price as number, livePrice: p.livePrice as number }));
@@ -169,4 +169,21 @@ export function resumePromoMailOnBoot(): void {
   // Lo que estaba «enviando» al reiniciar no se sabe si salió: no se reintenta (evita duplicar).
   db.prepare(`UPDATE promo_mail_recips SET status = 'failed' WHERE status = 'sending'`).run();
   if (db.prepare(`SELECT 1 FROM promo_mail_runs WHERE status = 'running'`).get()) startWorker();
+}
+
+// ── Vista previa y prueba del correo «en vivo» (no tocan envíos ni marcas) ──
+const SAMPLE_UNSUB = `${SITE}/promos/baja/ejemplo`;
+export const livePreviewHtml = (): string => liveMailContent(SAMPLE_UNSUB).html;
+const testSends: number[] = [];
+export async function sendLiveTest(rawTo: unknown): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const to = String(rawTo ?? "").trim().toLowerCase();
+  if (!isSafeEmail(to)) return { ok: false, status: 400, message: "Escribe un correo válido." };
+  const now = Date.now();
+  while (testSends.length && now - testSends[0]! > 3600_000) testSends.shift();
+  if (testSends.length >= 5) return { ok: false, status: 429, message: "Máximo 5 pruebas por hora. Prueba más tarde." };
+  testSends.push(now);
+  const mail = liveMailContent(SAMPLE_UNSUB);
+  const ok = await sendEmail(to, "[PRUEBA] " + mail.subject, mail.html, { kind: "promo", text: mail.text });
+  if (!ok) return { ok: false, status: 502, message: "No se pudo enviar la prueba." };
+  return { ok: true };
 }

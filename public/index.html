@@ -921,6 +921,12 @@
               <button class="btn-secondary btn-sm" id="dr-mail-btn" type="button">📧 Avisar por correo que estamos en vivo</button>
             </div>
             <p class="panel-hint" id="dr-mail-status">Disponible solo con «Transmitir para todos».</p>
+            <div class="dr-actions">
+              <a class="btn-secondary btn-sm" id="dr-mail-preview" href="/api/live/admin/mail/preview" target="_blank" rel="noopener">👁 Vista previa</a>
+              <input type="email" id="dr-mail-test-to" placeholder="tu@correo.com" maxlength="254" autocomplete="email" spellcheck="false" style="max-width:240px">
+              <button class="btn-secondary btn-sm" id="dr-mail-test" type="button">✉️ Enviarme una prueba</button>
+            </div>
+            <p class="panel-hint" id="dr-mail-test-msg" hidden></p>
             <p class="form-error" id="dr-msg" hidden></p>
           </div>
 

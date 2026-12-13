@@ -182,6 +182,15 @@
       });
     });
     $("dr-mail-btn").addEventListener("click", sendMail);
+    $("dr-mail-test").addEventListener("click", async () => {
+      const t = $("dr-mail-test-msg"), b = $("dr-mail-test"); t.hidden = false;
+      const to = $("dr-mail-test-to").value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { t.textContent = "Escribe un correo válido."; return; }
+      b.disabled = true; t.textContent = "Enviando prueba…";
+      try { await call("POST", "/mail/test", { to }); t.textContent = "Prueba enviada. Revisa tu bandeja (y spam)."; }
+      catch (err) { t.textContent = err.message; }
+      b.disabled = false;
+    });
     $("dr-link-new").addEventListener("click", async () => {
       msg("");
       try {
