@@ -1,3 +1,4 @@
+import { onLivePassPaid, LIVE_PASS_COURSE_ID } from "../services/directos.service";
 import { sameSecret } from "../utils/safe-compare.util";
 import { settleHold } from "../db/customer-credit.repository";
 import { Router } from "express";
@@ -484,6 +485,17 @@ router.post("/course-paid", (req, res) => {
   const amount    = req.body?.amount !== undefined ? String(req.body.amount) : undefined;
   if (!orderName) {
     res.status(400).json({ message: "Falta orderName." });
+    return;
+  }
+
+  // Ingreso prioritario para directo (pase de por vida).
+  const lp = onLivePassPaid(orderName, amount);
+  if (lp || String(req.body?.courseId ?? "") === LIVE_PASS_COURSE_ID) {
+    if (!lp) { res.status(404).json({ message: "Compra del ingreso prioritario no encontrada." }); return; }
+    if (!lp.alreadyPaid) {
+      try { emitDashboardEvent({ type: "order_approved", message: "Ingreso prioritario a directo vendido — S/ " + (amount ?? ""), createdAt: new Date().toISOString() }); } catch { /* no crítico */ }
+    }
+    res.json({ ok: lp.ok, alreadyPaid: lp.alreadyPaid });
     return;
   }
 

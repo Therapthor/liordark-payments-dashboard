@@ -92,6 +92,7 @@
   function render(d) {
     cfg = d; items = d.items.map(i => ({ platform: i.platform, price: i.price }));
     $("dr-title").value = d.title; $("dr-desc").value = d.description;
+    $("dr-pass-price").value = d.passPrice; $("dr-pass-count").textContent = String(d.passCount || 0);
     paintActive(); paintBanner(); paintItems(); paintSelect(); paintKey();
   }
 
@@ -182,7 +183,7 @@
     $("dr-save").addEventListener("click", async () => {
       msg("");
       try {
-        render(await call("PUT", "/config", { title: $("dr-title").value, description: $("dr-desc").value, bannerUrl: cfg.bannerUrl, items }));
+        render(await call("PUT", "/config", { title: $("dr-title").value, description: $("dr-desc").value, bannerUrl: cfg.bannerUrl, items, passPrice: $("dr-pass-price").value }));
         msg("Guardado.", true);
       } catch (err) { msg(err.message); }
     });

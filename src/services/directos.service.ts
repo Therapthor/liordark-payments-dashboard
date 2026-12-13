@@ -6,6 +6,10 @@ import { db } from "../db/db";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { monthlyBasePrice, setLivePromos, liveActive } from "./promos.service";
 import { env } from "../config/env";
+import axios from "axios";
+import { findCustomerById } from "../db/customer.repository";
+import { normalizePeruPhone, isInternalPhone } from "../utils/phone.util";
+import { createCustomerNotification } from "../db/customer-notifications.repository";
 
 // ─────────────────────────────────────────────────────────────
 // DIRECTOS — transmisión en vivo desde OBS (MediaMTX en el mismo servidor).
@@ -23,6 +27,73 @@ export const LIVE_PATH = "live";
 const MTX_API = "127.0.0.1";
 const MTX_API_PORT = 9997;
 export const TOKEN_TTL_MS = 5 * 60_000;
+
+// ── Ingreso prioritario (pase de por vida, pago único) ──
+// Quien paga queda habilitado para todos los directos futuros: la marca es una compra
+// pagada en live_pass_orders ligada a su cuenta. Solo la confirmación del bot (clave
+// interna) la marca; el precio lo calcula siempre el servidor (ajuste live_pass_price).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS live_pass_orders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    order_name  TEXT    NOT NULL UNIQUE,
+    amount      TEXT    NOT NULL DEFAULT '',
+    status      TEXT    NOT NULL DEFAULT 'pending',
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    paid_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_live_pass_customer ON live_pass_orders(customer_id, status);
+`);
+export const LIVE_PASS_COURSE_ID = "directo-pase";
+export const LIVE_PASS_LABEL = "Ingreso prioritario para directo";
+const K_PASS_PRICE = "live_pass_price";
+export function livePassPrice(): number {
+  const n = Number(getAdminSetting(K_PASS_PRICE));
+  return n > 0 && n <= 500 ? Math.round(n * 100) / 100 : 1;
+}
+export function hasLivePass(customerId: number): boolean {
+  if (!(customerId > 0)) return false;
+  return !!db.prepare(`SELECT 1 FROM live_pass_orders WHERE customer_id = ? AND status = 'paid' LIMIT 1`).get(customerId);
+}
+export function livePassCount(): number {
+  return Number((db.prepare(`SELECT COUNT(DISTINCT customer_id) AS n FROM live_pass_orders WHERE status = 'paid'`).get() as { n: number }).n) || 0;
+}
+export async function startLivePass(customer: { id: number; phone: string }):
+  Promise<{ ok: true; orderName: string; amount: string } | { ok: false; status: number; message: string }> {
+  if (hasLivePass(customer.id)) return { ok: false, status: 409, message: "Ya tienes el ingreso prioritario." };
+  if (!liveActive()) return { ok: false, status: 409, message: "El directo no está activo." };
+  const price = livePassPrice();
+  try {
+    const r = await axios.post(
+      env.BOT_BASE_URL + "/api/web-orders",
+      { phone: normalizePeruPhone(customer.phone), ...(isInternalPhone(customer.phone) ? { emailOnly: true } : {}), course: { courseId: LIVE_PASS_COURSE_ID, price, label: LIVE_PASS_LABEL + " (pago único)" } },
+      { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 },
+    );
+    const { orderName, amount } = r.data as { orderName: string; amount: string };
+    if (!orderName) throw new Error("sin pedido");
+    db.prepare(`INSERT OR IGNORE INTO live_pass_orders (customer_id, order_name, amount) VALUES (?, ?, ?)`).run(customer.id, orderName, String(amount ?? price));
+    return { ok: true, orderName, amount: String(amount) };
+  } catch (err: any) {
+    return { ok: false, status: err?.response?.status || 502, message: err?.response?.data?.message || "No se pudo crear el pago. Intenta de nuevo." };
+  }
+}
+export function livePassOrderStatus(customerId: number, orderName: string): { found: boolean; paid: boolean } {
+  const r = db.prepare(`SELECT customer_id, status FROM live_pass_orders WHERE order_name = ?`).get(orderName) as { customer_id: number; status: string } | undefined;
+  if (!r || r.customer_id !== customerId) return { found: false, paid: false };
+  return { found: true, paid: r.status === "paid" };
+}
+/** El bot confirmó el Yape. null si el pedido no es de un ingreso prioritario. */
+export function onLivePassPaid(orderName: string, amount?: string): { ok: boolean; alreadyPaid: boolean } | null {
+  const r = db.prepare(`SELECT id, customer_id, status FROM live_pass_orders WHERE order_name = ?`).get(orderName) as { id: number; customer_id: number; status: string } | undefined;
+  if (!r) return null;
+  if (r.status === "paid") return { ok: true, alreadyPaid: true };
+  db.prepare(`UPDATE live_pass_orders SET status = 'paid', paid_at = datetime('now'), amount = COALESCE(?, amount) WHERE id = ?`).run(amount ?? null, r.id);
+  try {
+    const c = findCustomerById(r.customer_id);
+    if (c?.phone) createCustomerNotification(c.phone, "manguito", "DIRECTO", "", "✅ ¡Pago recibido! Ya tienes el ingreso prioritario: entras a todos los directos de Manguitope 🎥");
+  } catch { /* el aviso no es crítico */ }
+  return { ok: true, alreadyPaid: false };
+}
 
 export type LiveItem = { platform: string; price: number };
 
@@ -72,6 +143,8 @@ export function getLiveConfig() {
     description: getAdminSetting(K_DESC) ?? "",
     bannerUrl: getAdminSetting(K_BANNER) ?? "",
     items: liveItems(),
+    passPrice: livePassPrice(),
+    passCount: livePassCount(),
   };
 }
 
@@ -95,6 +168,11 @@ export function saveLiveConfig(body: any): { ok: true } | { ok: false; message: 
       if (base === null || !(price > 0 && price < base)) return { ok: false, message: `El precio de directo de «${prod.title}» debe ser menor al normal (S/ ${base ?? "?"}).` };
     }
     items.push({ platform, price });
+  }
+  if (body?.passPrice !== undefined) {
+    const pp = Math.round((Number(String(body.passPrice).replace(",", ".")) || 0) * 100) / 100;
+    if (!(pp >= 0.5 && pp <= 500)) return { ok: false, message: "El precio del ingreso prioritario debe estar entre S/ 0.50 y S/ 500." };
+    setAdminSetting(K_PASS_PRICE, String(pp));
   }
   setAdminSetting(K_TITLE, title);
   setAdminSetting(K_DESC, clip(body?.description, 300));

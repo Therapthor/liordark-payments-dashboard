@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
 import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { findCustomerById } from "../db/customer.repository";
 import { clientIp } from "../services/security.service";
 import { liveActive, monthlyBasePrice } from "../services/promos.service";
 import { listCatalogProducts } from "../db/catalog.repository";
@@ -9,6 +10,7 @@ import {
   getLiveConfig, saveLiveConfig, setLiveMode, createLink, linkState, revokeAllLinks, openLink, issueGuestToken, openBlocked, recordOpenFail, type LiveMode, streamKey, regenerateKey, keyMatches, publishBlocked, recordPublishFail,
   issueViewerToken, verifyViewerToken, mediaStatus, addReaction, reactionsSince, liveProductsView, REACTIONS,
   decideAuth, authSecretOk, liveMode, isLoopback, LIVE_PATH,
+  hasLivePass, livePassPrice, startLivePass, livePassOrderStatus,
 } from "../services/directos.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -143,7 +145,15 @@ liveRouter.get("/public", (_req, res) => {
 
 // ── Cliente con sesión ──
 
-liveRouter.post("/token", requireCustomerSession, (req, res) => {
+/** Sin ingreso prioritario no hay video, ni ofertas, ni estado: 402 con lo que la pantalla de pago necesita. */
+function requirePass(req: Request, res: Response, next: () => void): void {
+  if (hasLivePass((req as RequestWithCustomer).customerId)) { next(); return; }
+  res.setHeader("Cache-Control", "no-store");
+  const c = getLiveConfig();
+  res.status(402).json({ needsPass: true, price: livePassPrice(), title: c.title, description: c.description, bannerUrl: c.bannerUrl });
+}
+
+liveRouter.post("/token", requireCustomerSession, requirePass, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
   const { token, expiresAt } = issueViewerToken("u", (req as RequestWithCustomer).customerId);
@@ -154,28 +164,45 @@ function infoPayload() {
   const c = getLiveConfig();
   return { title: c.title, description: c.description, products: liveProductsView(), reactions: REACTIONS };
 }
-liveRouter.get("/info", requireCustomerSession, (_req, res) => {
+liveRouter.get("/info", requireCustomerSession, (req, res, next) => {
+  // Con el directo activo y sin pase: pantalla de pago (402). El orden importa: apagado manda 409.
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
-  res.json(infoPayload());
+  requirePass(req, res, () => res.json(infoPayload()));
 });
 
 async function statePayload(since: number) {
   const m = await mediaStatus();
   return { onAir: m.onAir, viewers: m.viewers, ...reactionsSince(since) };
 }
-liveRouter.get("/state", requireCustomerSession, async (req, res) => {
+liveRouter.get("/state", requireCustomerSession, requirePass, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
   res.json(await statePayload(Math.max(0, parseInt(String(req.query.since ?? "0"), 10) || 0)));
 });
 
-liveRouter.post("/react", requireCustomerSession, (req, res) => {
+liveRouter.post("/react", requireCustomerSession, requirePass, (req, res) => {
   if (!liveActive()) { res.status(409).json({ message: "El directo no está activo." }); return; }
   const r = addReaction((req as RequestWithCustomer).customerId, String(req.body?.emoji ?? ""));
   if (r === "limit") { res.status(429).json({ message: "Más despacio." }); return; }
   if (!r) { res.status(400).json({ message: "Reacción no válida." }); return; }
   res.json({ ok: true });
+});
+
+// Pago del ingreso prioritario (mismo pedido web de Yape que el curso y Manguito Pro).
+liveRouter.post("/pass/buy", requireCustomerSession, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const c = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!c) { res.status(401).json({ message: "Sesión inválida." }); return; }
+  const r = await startLivePass(c);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, owned: r.status === 409 && hasLivePass(c.id) }); return; }
+  res.json({ orderName: r.orderName, amount: r.amount });
+});
+liveRouter.get("/pass/buy/:orderName", requireCustomerSession, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const id = (req as RequestWithCustomer).customerId;
+  const st = livePassOrderStatus(id, String(req.params.orderName));
+  res.json({ paid: st.paid || hasLivePass(id) });
 });
 
 // ── Invitado con link de prueba (sin cuenta) ──

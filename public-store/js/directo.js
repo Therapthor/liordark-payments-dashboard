@@ -37,6 +37,80 @@
     };
   }
 
+  // ── Ingreso prioritario (pago único): sin pase no hay video ──
+  let passTimer = null, payTimer = null, payClock = null;
+  function stopPay() { clearInterval(payTimer); clearInterval(payClock); payTimer = payClock = null; }
+  function closePay() { stopPay(); $("dr-pay").hidden = true; }
+  function setPayBody(nodes) { const b = $("dr-pay-body"); b.textContent = ""; nodes.forEach(n => b.appendChild(n)); $("dr-pay").hidden = false; }
+  function passScreen(d) {
+    $("dr-stage-wrap").hidden = true; $("dr-gate").hidden = true; $("dr-pass").hidden = false;
+    document.title = (d.title || "Directo") + " · Manguitope";
+    $("dr-pass-title").textContent = d.title || "Directo de Manguitope";
+    $("dr-pass-desc").textContent = d.description || ""; $("dr-pass-desc").hidden = !d.description;
+    const u = safeImg(d.bannerUrl);
+    $("dr-pass-hero").style.backgroundImage = u ? "url(\"" + u.replace(/["\\()]/g, "") + "\")" : "";
+    const pr = money(d.price);
+    $("dr-pass-price").textContent = pr; $("dr-pass-btn").textContent = "Pagar " + pr;
+    $("dr-pass-btn").onclick = () => startPay(d);
+    // Si ya pagó (en este u otro aparato), entra solo: sondeo liviano cada 3 s.
+    clearInterval(passTimer);
+    passTimer = setInterval(async () => {
+      const r = await call("GET", A + "/info");
+      if (r.ok) { clearInterval(passTimer); closePay(); $("dr-pass").hidden = true; init(); }
+      else if (r.status === 409) location.reload();
+    }, 3000);
+  }
+  async function startPay(d) {
+    const err = $("dr-pass-err"); err.hidden = true;
+    stopPay();
+    setPayBody([el("h2", "", "Preparando tu pago…"), (() => { const w = el("div", "dr-wait"); w.appendChild(el("i")); return w; })()]);
+    const r = await call("POST", API + "/pass/buy");
+    if (!r.ok) {
+      closePay();
+      if (r.data && r.data.owned) { location.reload(); return; }
+      err.textContent = r.data.message || "No se pudo crear el pago. Intenta de nuevo."; err.hidden = false;
+      return;
+    }
+    const order = r.data;
+    let yape = null;
+    try {
+      const pm = await (await fetch("/api/store/payment-methods", { credentials: "same-origin" })).json();
+      yape = (pm.methods || []).find(m => String(m.name).toLowerCase().indexOf("yape") >= 0) || null;
+    } catch (e) { /* sin QR, igual se puede pagar */ }
+    const nodes = [];
+    const h = el("h2", "", "Paga con Yape"); h.id = "dr-pay-title"; nodes.push(h);
+    nodes.push(el("p", "", "Yapea exactamente este monto (con los céntimos) y entras solo:"));
+    const amt = el("div", "dr-amt"); amt.appendChild(el("b", "", "S/ " + order.amount));
+    const cp = el("button", "dr-mini", "Copiar"); cp.type = "button";
+    cp.onclick = () => { try { navigator.clipboard.writeText(String(order.amount)); cp.textContent = "✓ Copiado"; } catch (e) { /* nada */ } };
+    amt.appendChild(cp); nodes.push(amt);
+    if (yape && yape.imageUrl && /^\/[^/]/.test(yape.imageUrl)) { const q = el("img", "dr-qr"); q.src = yape.imageUrl; q.alt = "QR de Yape"; nodes.push(q); }
+    if (yape && yape.description) nodes.push(el("div", "dr-payinfo", yape.description));
+    const w = el("div", "dr-wait"); w.appendChild(el("i")); const wt = el("span", "", "Esperando tu pago…"); w.appendChild(wt); nodes.push(w);
+    const left = el("p", "", ""); left.style.fontSize = ".8rem"; nodes.push(left);
+    const links = el("div", "dr-pay-links");
+    const again = el("button", "", "Generar un nuevo monto"); again.type = "button"; again.hidden = true; again.onclick = () => startPay(d);
+    const close = el("button", "", "Cerrar"); close.type = "button"; close.onclick = closePay;
+    const help = el("a", "", "¿Problemas con el pago?"); help.href = "/soporte";
+    links.appendChild(again); links.appendChild(close); links.appendChild(help); nodes.push(links);
+    setPayBody(nodes);
+    const t0 = Date.now(), WINDOW = 5 * 60000;
+    payClock = setInterval(() => {
+      const l = Math.max(0, WINDOW - (Date.now() - t0));
+      left.textContent = "Este monto vale " + Math.floor(l / 60000) + ":" + String(Math.floor(l / 1000) % 60).padStart(2, "0");
+      if (l <= 0) { wt.textContent = "¿Ya yapeaste? Seguimos revisando…"; again.hidden = false; }
+    }, 1000);
+    payTimer = setInterval(async () => {
+      if (Date.now() - t0 > 30 * 60000) { stopPay(); return; }
+      const s = await call("GET", API + "/pass/buy/" + encodeURIComponent(order.orderName));
+      if (s.ok && s.data.paid) {
+        stopPay(); clearInterval(passTimer);
+        setPayBody([el("h2", "", "¡Pago confirmado!"), el("p", "", "Ya tienes el ingreso prioritario. Entrando al directo…")]);
+        setTimeout(() => { closePay(); $("dr-pass").hidden = true; init(); }, 900);
+      }
+    }, 2500);
+  }
+
   async function newToken() {
     const r = await call("POST", A + "/token");
     if (!r.ok) return false;
@@ -230,7 +304,7 @@
   async function poll() {
     const r = await call("GET", A + "/state?since=" + since);
     if (GUEST && (r.status === 401 || r.status === 409)) { ended("Tu acceso de prueba terminó."); return; }
-    if (r.status === 401 || r.status === 409) { location.reload(); return; }
+    if (r.status === 401 || r.status === 409 || r.status === 402) { location.reload(); return; }
     if (!r.ok) return;
     const d = r.data;
     onAir = !!d.onAir;
@@ -265,6 +339,7 @@
     const r = await call("GET", A + "/info");
     if (GUEST && !r.ok) { say(r.status === 401 || r.status === 409 ? "Link vencido" : "No se pudo cargar el directo."); return; }
     if (r.status === 401) { gate(); return; }
+    if (r.status === 402 && r.data && r.data.needsPass) { passScreen(r.data); return; }
     if (r.status === 409) { say("El directo no está activo en este momento."); return; }
     if (!r.ok) { say("No se pudo cargar el directo. Intenta de nuevo."); return; }
     const d = r.data;

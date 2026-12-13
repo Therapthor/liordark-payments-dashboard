@@ -25,9 +25,30 @@
   <section class="dr-gate" id="dr-gate" hidden>
     <span class="dr-live-tag"><i></i>EN VIVO</span>
     <h1 id="dr-gate-title">Directo de Manguitope</h1>
-    <p id="dr-gate-text">Regístrate gratis y entra a ver.</p>
+    <p id="dr-gate-text">Crea tu cuenta gratis o inicia sesión para entrar.</p>
     <button class="dr-btn" id="dr-gate-btn" type="button">Registrarme o iniciar sesión</button>
   </section>
+
+  <section class="dr-pass" id="dr-pass" hidden>
+    <div class="dr-pass-hero" id="dr-pass-hero"><div class="dr-pass-shade"></div></div>
+    <div class="dr-pass-card">
+      <span class="dr-live-tag"><i></i>EN VIVO</span>
+      <h1 id="dr-pass-title">Directo de Manguitope</h1>
+      <p class="dr-pass-desc" id="dr-pass-desc" hidden></p>
+      <div class="dr-pass-badge">
+        <span class="dr-pass-name">Ingreso prioritario para directo</span>
+        <span class="dr-pass-price"><b id="dr-pass-price">S/ 1</b><small>pago único</small></span>
+        <span class="dr-pass-note">Sirve para todos los directos, hoy y los que vengan.</span>
+      </div>
+      <button class="dr-btn" id="dr-pass-btn" type="button">Pagar S/ 1</button>
+      <p class="dr-pass-err" id="dr-pass-err" hidden></p>
+      <small class="dr-pass-fine">Pagas con Yape y entras solo, sin recargar la página.</small>
+    </div>
+  </section>
+
+  <div class="dr-modal" id="dr-pay" hidden role="dialog" aria-modal="true" aria-labelledby="dr-pay-title">
+    <div class="dr-modal-card" id="dr-pay-body"></div>
+  </div>
 
   <section class="dr-stage-wrap" id="dr-stage-wrap" hidden>
     <div class="dr-player" id="dr-player" tabindex="-1">

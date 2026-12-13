@@ -123,6 +123,36 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .dr-btn { background: var(--mango); color: var(--ink); border: 0; border-radius: 14px; padding: 15px 26px; font: 800 1.05rem "Outfit", sans-serif; cursor: pointer; box-shadow: 0 8px 24px rgba(255,201,60,.3); }
 .dr-msg { text-align: center; padding: 72px 16px; font: 800 1.25rem "Outfit", sans-serif; color: var(--mango); }
 
+/* Ingreso prioritario (modo cine) */
+.dr-pass { position: relative; max-width: 760px; margin: 8px auto 0; border-radius: 22px; overflow: hidden; border: 1px solid var(--edge); background: #120c06; box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+.dr-pass-hero { height: 230px; background: radial-gradient(600px 240px at 50% 0, #6b4a1a 0%, #2a1c0d 70%) center/cover no-repeat; position: relative; }
+.dr-pass-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(18,12,6,.15) 0%, #120c06 96%); }
+.dr-pass-card { position: relative; margin-top: -64px; padding: 0 24px 30px; text-align: center; }
+.dr-pass-card h1 { font: 800 clamp(1.6rem, 5.5vw, 2.3rem)/1.1 "Outfit", sans-serif; color: var(--cream); margin: 14px 0 6px; }
+.dr-pass-desc { opacity: .8; margin: 0 0 4px; }
+.dr-pass-badge { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px auto 20px; padding: 18px 20px; max-width: 440px; border-radius: 18px; border: 1px solid rgba(255,201,60,.35); background: linear-gradient(160deg, rgba(255,201,60,.16), rgba(255,201,60,.04)); box-shadow: inset 0 1px 0 rgba(255,248,236,.12); }
+.dr-pass-name { font: 800 1.05rem "Outfit", sans-serif; color: var(--mango); letter-spacing: .02em; }
+.dr-pass-price { display: flex; align-items: baseline; gap: 8px; }
+.dr-pass-price b { font: 800 2.6rem/1 "Outfit", sans-serif; color: var(--cream); }
+.dr-pass-price small { font-weight: 800; text-transform: uppercase; letter-spacing: .08em; font-size: .72rem; color: var(--mango); }
+.dr-pass-note { font-size: .92rem; opacity: .85; }
+.dr-pass-err { color: #ff9a9a; font-weight: 700; margin: 12px 0 0; }
+.dr-pass-fine { display: block; margin-top: 12px; opacity: .6; }
+.dr-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(10,6,2,.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.dr-modal-card { width: 100%; max-width: 380px; max-height: 92vh; overflow: auto; background: #1d140b; border: 1px solid var(--edge); border-radius: 20px; padding: 22px 20px; text-align: center; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+.dr-modal-card h2 { font: 800 1.25rem "Outfit", sans-serif; color: var(--mango); margin: 0 0 8px; }
+.dr-modal-card p { margin: 0 0 12px; font-size: .92rem; opacity: .85; }
+.dr-amt { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 6px 0 12px; }
+.dr-amt b { font: 800 2rem "Outfit", sans-serif; color: var(--cream); }
+.dr-mini { background: rgba(255,248,236,.1); color: var(--cream); border: 1px solid var(--edge); border-radius: 999px; padding: 7px 14px; font: 700 .85rem "Nunito Sans", sans-serif; cursor: pointer; }
+.dr-qr { width: 200px; max-width: 70%; border-radius: 14px; background: #fff; padding: 8px; margin: 4px auto 10px; display: block; }
+.dr-payinfo { font-size: .85rem; opacity: .8; margin-bottom: 10px; }
+.dr-wait { display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 700; margin: 8px 0; }
+.dr-wait i { width: 16px; height: 16px; border-radius: 50%; border: 3px solid rgba(255,201,60,.3); border-top-color: var(--mango); animation: dr-spin .9s linear infinite; }
+.dr-pay-links { display: flex; justify-content: center; gap: 14px; font-size: .85rem; margin-top: 8px; }
+.dr-pay-links a, .dr-pay-links button { color: var(--cream); opacity: .75; background: none; border: 0; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
+@keyframes dr-spin { to { transform: rotate(360deg); } }
+
 /* Pantalla completa */
 .dr-player:fullscreen, .dr-player:-webkit-full-screen { max-width: none; width: 100%; height: 100%; border-radius: 0; aspect-ratio: auto; box-shadow: none; }
 
@@ -143,6 +173,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   .dr-card-img { width: 96px; height: 96px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .dr-wait i { animation-duration: 3s; }
   .dr-live-tag i, .dr-livebtn.at i, .dr-pulse::before, .dr-pulse::after { animation: none; }
   .dr-float span { animation: dr-fade 2.4s linear forwards; }
   .dr-react button, .dr-buy, .dr-controls { transition: none; }
