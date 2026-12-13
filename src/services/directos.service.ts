@@ -48,8 +48,11 @@ export const LIVE_PASS_COURSE_ID = "directo-pase";
 export const LIVE_PASS_LABEL = "Ingreso prioritario para directo";
 const K_PASS_PRICE = "live_pass_price";
 export function livePassPrice(): number {
-  const n = Number(getAdminSetting(K_PASS_PRICE));
-  return n > 0 && n <= 500 ? Math.round(n * 100) / 100 : 3;
+  const raw = getAdminSetting(K_PASS_PRICE);
+  if (raw === null || raw === undefined || String(raw).trim() === "") return 3;
+  const n = Number(raw);
+  // 0 = entrada libre (no se cobra el ingreso prioritario).
+  return n === 0 ? 0 : n > 0 && n <= 500 ? Math.round(n * 100) / 100 : 3;
 }
 export function hasLivePass(customerId: number): boolean {
   if (!(customerId > 0)) return false;
@@ -63,6 +66,7 @@ export async function startLivePass(customer: { id: number; phone: string }):
   if (hasLivePass(customer.id)) return { ok: false, status: 409, message: "Ya tienes el ingreso prioritario." };
   if (!liveActive()) return { ok: false, status: 409, message: "El directo no está activo." };
   const price = livePassPrice();
+  if (price === 0) return { ok: false, status: 409, message: "El ingreso al directo es libre: no hay que pagar." };
   try {
     const r = await axios.post(
       env.BOT_BASE_URL + "/api/web-orders",
@@ -173,7 +177,7 @@ export function saveLiveConfig(body: any): { ok: true } | { ok: false; message: 
   }
   if (body?.passPrice !== undefined) {
     const pp = Math.round((Number(String(body.passPrice).replace(",", ".")) || 0) * 100) / 100;
-    if (!(pp >= 0.5 && pp <= 500)) return { ok: false, message: "El precio del ingreso prioritario debe estar entre S/ 0.50 y S/ 500." };
+    if (!(pp === 0 || (pp >= 0.5 && pp <= 500))) return { ok: false, message: "El precio del ingreso prioritario debe ser 0 (entrada libre) o entre S/ 0.50 y S/ 500." };
     setAdminSetting(K_PASS_PRICE, String(pp));
   }
   setAdminSetting(K_TITLE, title);

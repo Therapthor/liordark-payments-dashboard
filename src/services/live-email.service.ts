@@ -38,8 +38,8 @@ export function buildLiveEmail(i: LiveEmailInput): { subject: string; html: stri
       <div style="margin-top:2px;"><span style="font-family:${FONT};color:${MANGO.muted};font-size:14px;text-decoration:line-through;">S/ ${money(o.basePrice)}</span> <span style="font-family:${FONT};color:${RED};font-size:26px;font-weight:bold;">→ S/ ${money(o.livePrice)}</span></div>
     </td></tr></table>`).join("") : "";
   const pass = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 8px;"><tr><td style="background:${MANGO.mangoSoft};border-radius:16px;padding:14px 16px;">
-      <div style="font-family:${FONT};font-size:15px;font-weight:bold;color:${MANGO.ink};">⭐ Ingreso prioritario: S/ ${money(i.passPrice)}</div>
-      <div style="margin-top:2px;font-family:${FONT};font-size:13.5px;line-height:1.5;color:${MANGO.chip};">Pago único, sirve para todos los directos.</div>
+      <div style="font-family:${FONT};font-size:15px;font-weight:bold;color:${MANGO.ink};">${i.passPrice > 0 ? `⭐ Ingreso prioritario: S/ ${money(i.passPrice)}` : "🎉 Entrada libre: solo inicia sesión y entra"}</div>
+      <div style="margin-top:2px;font-family:${FONT};font-size:13.5px;line-height:1.5;color:${MANGO.chip};">${i.passPrice > 0 ? "Pago único, sirve para todos los directos." : "Sin pagos: con tu cuenta de Manguitope ya puedes ver el directo."}</div>
     </td></tr></table>`;
   const unsub = `<a href="${esc(i.unsubscribeUrl)}" style="color: ${MANGO.muted}; text-decoration: underline;">Dejar de recibir promociones</a>`;
   const subject = `🔴 ¡Estamos en vivo! — ${i.title}`;
@@ -53,7 +53,7 @@ export function buildLiveEmail(i: LiveEmailInput): { subject: string; html: stri
   const text = [
     "¡Estamos en vivo!", i.title, ...(i.description ? ["", i.description] : []),
     ...(i.offers.length ? ["", "Ofertas solo en el directo:", ...i.offers.map(o => `- ${o.title}: antes S/ ${money(o.basePrice)}, ahora S/ ${money(o.livePrice)}`)] : []),
-    "", `Ingreso prioritario: S/ ${money(i.passPrice)} (pago único, sirve para todos los directos).`,
+    "", i.passPrice > 0 ? `Ingreso prioritario: S/ ${money(i.passPrice)} (pago único, sirve para todos los directos).` : "Entrada libre: solo inicia sesión y entra.",
     "", `Entrar al directo: ${LIVE_URL}`, "", `Dejar de recibir promociones: ${i.unsubscribeUrl}`,
   ].join("\n");
   return { subject, html, text };

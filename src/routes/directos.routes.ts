@@ -148,7 +148,7 @@ liveRouter.get("/public", (_req, res) => {
 
 /** Sin ingreso prioritario no hay video, ni ofertas, ni estado: 402 con lo que la pantalla de pago necesita. */
 function requirePass(req: Request, res: Response, next: () => void): void {
-  if (hasLivePass((req as RequestWithCustomer).customerId)) { next(); return; }
+  if (livePassPrice() === 0 || hasLivePass((req as RequestWithCustomer).customerId)) { next(); return; }
   res.setHeader("Cache-Control", "no-store");
   const c = getLiveConfig();
   res.status(402).json({ needsPass: true, price: livePassPrice(), title: c.title, description: c.description, bannerUrl: c.bannerUrl });
@@ -208,7 +208,7 @@ liveRouter.get("/pass/buy/:orderName", requireCustomerSession, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const id = (req as RequestWithCustomer).customerId;
   const st = livePassOrderStatus(id, String(req.params.orderName));
-  res.json({ paid: st.paid || hasLivePass(id) });
+  res.json({ paid: st.paid || livePassPrice() === 0 || hasLivePass(id) });
 });
 
 // ── Invitado con link de prueba (sin cuenta) ──
