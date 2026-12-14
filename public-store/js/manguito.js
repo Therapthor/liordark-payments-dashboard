@@ -1095,6 +1095,55 @@
     });
   }
 
+  // ── Selector de modelo (la lista y la validación viven en el servidor) ──
+  function renderModels() {
+    const m = state.models;
+    if (!m) return;
+    const cur = m.options.find(o => o.id === m.current) || m.options[0];
+    $("mg-model-name").textContent = cur.name.replace("Claude ", "");
+    $("mg-model-btn").classList.toggle("danger", !!cur.danger);
+    $("mg-model-menu").innerHTML = m.options.map(o => `
+      <button type="button" class="mg-model-opt${o.id === m.current ? " on" : ""}${o.danger ? " danger" : ""}" role="option" aria-selected="${o.id === m.current}" data-model="${esc(o.id)}">
+        <b>${esc(o.name)}${o.price ? `<em>US$ ${o.price.in}/${o.price.out} por M</em>` : ""}</b>
+        <span>${esc(o.note)}</span>
+      </button>`).join("") + (cur.danger ? `<div class="mg-model-warn">${esc(m.warning)}</div>` : "");
+  }
+  function setMenu(open) {
+    $("mg-model-menu").hidden = !open;
+    $("mg-model-btn").setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  async function chooseModel(id, confirmFable) {
+    try {
+      state.models = await api("/model", jsonBody("PUT", { model: id, confirmFable: !!confirmFable }));
+      renderModels();
+      if (id === "fable") toast(state.models.warning);
+    } catch (err) {
+      if (err.data && err.data.needsConfirm) { askFable(err.message); return; }
+      toast(err.message);
+    }
+  }
+  function askFable(warning) {
+    const body = openModal(`
+      <h3 id="mg-modal-title">Claude Fable 5.2</h3>
+      <p class="mg-model-warn">${esc(warning)}</p>
+      <p>Fable es el modelo más potente y también el más caro: gasta tus créditos mucho más rápido que los demás.</p>
+      <div class="mg-fable-actions">
+        <button type="button" class="mg-btn-ghost" id="mg-fable-no">Cancelar</button>
+        <button type="button" class="mg-btn-red" id="mg-fable-yes">Entiendo, usar Fable</button>
+      </div>`);
+    body.querySelector("#mg-fable-no").addEventListener("click", closeModal);
+    body.querySelector("#mg-fable-yes").addEventListener("click", () => { closeModal(); chooseModel("fable", true); });
+  }
+  $("mg-model-btn").addEventListener("click", e => { e.stopPropagation(); setMenu($("mg-model-menu").hidden); });
+  $("mg-model-menu").addEventListener("click", e => {
+    const b = e.target.closest("[data-model]");
+    if (!b) return;
+    setMenu(false);
+    chooseModel(b.dataset.model, false);
+  });
+  document.addEventListener("click", e => { if (!e.target.closest("#mg-model-wrap")) setMenu(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") setMenu(false); });
+
   // ── Arranque ──
   async function enterApp() {
     let access;
@@ -1107,6 +1156,7 @@
     if (!state.allowed) { showPlans(false); return true; }
     if (!access.configured) { gate("Casi listo", "Manguito Pro todavía no está conectado. Vuelve en un rato.", false); return true; }
     renderMeter(access.meter);
+    state.models = access.models || null; renderModels();
     if (location.hash === "#planes") { showPlans(true); }
     else if (state.view !== "chat") showView("chat");
     return true;
@@ -1165,6 +1215,7 @@
     if (!access.configured) { gate("Casi listo", "Manguito Pro todavía no está conectado. Vuelve en un rato.", false); return; }
     showView("chat");
     renderMeter(access.meter);
+    state.models = access.models || null; renderModels();
     await loadConversations();
     let last = null;
     try { last = Number(localStorage.getItem("mg_conv")) || null; } catch { /* sin storage */ }

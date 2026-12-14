@@ -104,9 +104,13 @@
       <a class="mg-to-store" href="/" title="Volver a la tienda">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span>Tienda</span>
       </a>
-      <span class="mg-chip-auto" title="Manguito Pro elige solo el modelo más conveniente para cada pregunta, para no gastar de más.">
-        <i></i>Automático
-      </span>
+      <div class="mg-model-wrap" id="mg-model-wrap">
+        <button class="mg-model-btn" id="mg-model-btn" type="button" aria-haspopup="listbox" aria-expanded="false" title="Elige con qué modelo de Claude conversar">
+          <i></i><span id="mg-model-name">Automático</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="mg-model-menu" id="mg-model-menu" role="listbox" hidden></div>
+      </div>
       <button class="mg-share-btn" id="mg-share" type="button" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>
         <span>Compartir</span>

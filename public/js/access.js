@@ -2011,10 +2011,10 @@
   }
 
   const profileItemHtml = (p, idx, cls) => `
-      <li class="access-client-item${cls}">
+      <li class="access-client-item${isFullAccountCard(p) ? " is-full-account" : ""}${cls}">
         <div>
-          <b>${escapeHtml(p.platform)}</b>${p.profileName ? " — " + escapeHtml(p.profileName) : ""}
-          <div class="text-muted">📧 ${escapeHtml(p.email)}</div>
+          ${isFullAccountCard(p) ? `<span class="badge access-badge-full" title="Cuenta entera para un solo cliente">👤 Cuenta completa</span> ` : ""}<b>${escapeHtml(p.platform)}</b>${p.profileName ? " — " + escapeHtml(p.profileName) : ""}
+          <div class="text-muted access-client-email">📧 ${escapeHtml(p.email)}</div>
           <div class="text-muted">${escapeHtml(p.clientPhone)}${p.provider ? " · " + escapeHtml(p.provider) : ""}</div>
         </div>
         <div class="access-client-item-right">

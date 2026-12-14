@@ -2828,6 +2828,8 @@ button.mp-kpi:active { transform: scale(0.98); }
 .access-account.is-full-account { background: repeating-linear-gradient(135deg, #e6f7ea 0 12px, #d4f0db 12px 24px) !important; border: 1px solid #7fcf96 !important; }
 .access-account.is-full-account .access-account-summary-email { color: #17672f; font-weight: 800; }
 .access-account.is-full-account[open] .access-account-body { background: rgba(255,255,255,.85); }
+.access-client-item.is-full-account { background: repeating-linear-gradient(135deg, #e6f7ea 0 12px, #d4f0db 12px 24px) !important; border: 1px solid #7fcf96 !important; }
+.access-client-item.is-full-account .access-client-email { color: #17672f; font-weight: 800; }
 .access-badge-full { background: #d6f3de !important; color: #1f7a3a !important; border: 1px solid #9fd8ae; }
 
 /* ── Promociones (ventana del Catálogo) ── */

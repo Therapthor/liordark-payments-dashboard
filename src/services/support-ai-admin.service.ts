@@ -163,7 +163,7 @@ export async function polishAdminText(chatId: number, original: string): Promise
   const timer = setTimeout(() => ctl.abort(), POLISH_TIMEOUT_MS);
   try {
     const run = withCredential(client => client.messages.create({
-      model: cfg.model, max_tokens: 700, system: POLISH_SYSTEM, thinking: { type: "disabled" }, output_config: { effort: "low" },
+      model: cfg.model, max_tokens: 700, system: POLISH_SYSTEM, output_config: { effort: "low" },
       messages: [{ role: "user", content: `<texto>${original}</texto>` }],
     }, { signal: ctl.signal }), () => true);
     run.catch(() => {}); // si ganó el tiempo, su error tardío no debe quedar suelto

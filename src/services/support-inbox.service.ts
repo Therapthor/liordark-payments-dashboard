@@ -524,7 +524,7 @@ export async function inboxSummarize(key: string): Promise<{ ok: true; context: 
   const timer = setTimeout(() => ctl.abort(), SUMMARY_TIMEOUT_MS);
   try {
     const run = withCredential(client => client.messages.create({
-      model: cfg.model, max_tokens: 300, system: SUMMARY_SYSTEM, thinking: { type: "disabled" }, output_config: { effort: "low" },
+      model: cfg.model, max_tokens: 300, system: SUMMARY_SYSTEM, output_config: { effort: "low" },
       messages: [{ role: "user", content: `<conversacion>\n${recent.join("\n")}\n</conversacion>` }],
     }, { signal: ctl.signal }), () => true);
     run.catch(() => {});

@@ -145,6 +145,23 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_shares_customer ON ai_shares(customer_id, created_at);
 `);
+// Modelo que eligió cada cliente (o key de mayorista, id negativo). «auto» = el
+// selector de siempre. fable_ok: ya confirmó el aviso de Fable.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_prefs (
+    customer_id INTEGER PRIMARY KEY,
+    model       TEXT    NOT NULL DEFAULT 'auto',
+    fable_ok    INTEGER NOT NULL DEFAULT 0
+  );
+`);
+export function getModelPrefs(customerId: number): { model: string; fableOk: boolean } {
+  const r = db.prepare(`SELECT model, fable_ok AS f FROM ai_prefs WHERE customer_id = ?`).get(customerId) as { model: string; f: number } | undefined;
+  return { model: r?.model ?? "auto", fableOk: !!r?.f };
+}
+export function saveModelPrefs(customerId: number, model: string, fableOk: boolean): void {
+  db.prepare(`INSERT INTO ai_prefs (customer_id, model, fable_ok) VALUES (?, ?, ?)
+    ON CONFLICT(customer_id) DO UPDATE SET model = excluded.model, fable_ok = excluded.fable_ok`).run(customerId, model, fableOk ? 1 : 0);
+}
 // Avisos de campanita ya mandados (para no repetirlos).
 {
   const cols = (db.prepare(`PRAGMA table_info(ai_wallets)`).all() as { name: string }[]).map(c => c.name);

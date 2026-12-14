@@ -22,7 +22,7 @@ import {
   wallet, creditsSpentSince, createAiPurchase, findAiPurchase, markAiPurchasePaid,
   giftAi, hasPaidAiPurchase, recentAiPurchases, outstandingBalance, cleanupPendingAiPurchases, avgCostPerMessage,
   subscribersSummary, salesThisMonth, walletsForNotices, setWalletNotice, countConversations,
-  attachmentIds, setMessageDigest,
+  attachmentIds, setMessageDigest, getModelPrefs, saveModelPrefs,
   type AiMessage, type AiConversation, type UsageSource, type AiWallet, type AiFile,
 } from "../db/manguito.repository";
 
@@ -33,7 +33,10 @@ import {
 // · El cliente nunca elige modelo: un selector barato (Haiku) lee cada
 //   pregunta y elige el más barato que la resuelva bien:
 //     ⚡ Rápido (Haiku 5.5) · 🧠 Equilibrado (Sonnet 5.5) · 🏆 Experto (Opus 5.5).
-//   Claude Fable no se usa nunca.
+//   Claude Fable solo si el cliente lo elige a mano (en rojo, con aviso).
+// · El cliente puede dejarlo en «Automático» (lo anterior) o ELEGIR un modelo
+//   fijo: Haiku, Sonnet, Opus o Fable. La elección se guarda en el servidor
+//   (por cliente) y se valida contra la lista cerrada MODEL_CHOICES.
 // · Ahorro de tokens: saludos cortos sin pasar por el selector, esfuerzo
 //   bajo por defecto, respuestas cortas, NO se reenvía toda la conversación
 //   (solo los últimos mensajes + un resumen de lo anterior + la memoria del
@@ -46,31 +49,75 @@ import {
 // y nunca sale hacia el navegador.
 // ─────────────────────────────────────────────────────────────
 
-export type Tier = "rapido" | "equilibrado" | "experto";
+export type Tier = "rapido" | "equilibrado" | "experto" | "maximo";
 type Effort = "low" | "medium" | "high";
 
-export const TIERS: Record<Tier, { model: string; label: string; maxTokens: number; fallback: string | null }> = {
-  rapido:      { model: "claude-haiku-5-5",  label: "⚡ Rápido",      maxTokens: 2048,  fallback: null },
-  equilibrado: { model: "claude-sonnet-5-5", label: "🧠 Equilibrado", maxTokens: 8192,  fallback: "claude-sonnet-5" },
-  experto:     { model: "claude-opus-5-5",   label: "🏆 Experto",     maxTokens: 10000, fallback: "claude-opus-4-8" },
+// fallback: respaldo del lado de la API (fallbacks: "default"); Haiku no lo usa.
+export const TIERS: Record<Tier, { model: string; label: string; maxTokens: number; fallback: boolean }> = {
+  rapido:      { model: "claude-haiku-5-5",  label: "⚡ Rápido",      maxTokens: 2048,  fallback: false },
+  equilibrado: { model: "claude-sonnet-5-5", label: "🧠 Equilibrado", maxTokens: 8192,  fallback: true },
+  experto:     { model: "claude-opus-5-5",   label: "🏆 Experto",     maxTokens: 10000, fallback: true },
+  maximo:      { model: "claude-fable-5-2",  label: "🔥 Fable",       maxTokens: 10000, fallback: true },
 };
+
+/** Lista cerrada de lo que el cliente puede elegir (el servidor valida contra ella). */
+export type ModelChoiceId = "auto" | "haiku" | "sonnet" | "opus" | "fable";
+export const MODEL_CHOICES: { id: ModelChoiceId; name: string; note: string; tier: Tier | null; effort: Effort; danger?: boolean }[] = [
+  { id: "auto",   name: "Automático",       note: "Elige solo el modelo más conveniente para cada pregunta", tier: null,          effort: "low" },
+  { id: "haiku",  name: "Claude Haiku 5.5",  note: "Rápido y económico",                                      tier: "rapido",      effort: "low" },
+  { id: "sonnet", name: "Claude Sonnet 5.5", note: "Equilibrado",                                             tier: "equilibrado", effort: "medium" },
+  { id: "opus",   name: "Claude Opus 5.5",   note: "El más inteligente para tareas normales",                 tier: "experto",     effort: "medium" },
+  { id: "fable",  name: "Claude Fable 5.2",  note: "El más potente",                                          tier: "maximo",      effort: "medium", danger: true },
+];
+export const FABLE_WARNING = "⚠️ Todos los créditos de tu plan pueden agotarse sin terminar una tarea compleja.";
+
+/** Lo que ve el navegador: modelos con su precio (US$ por millón de tokens). */
+export function modelChoicesView(customerId: number) {
+  const pref = getModelPrefs(customerId);
+  return {
+    current: choiceOf(pref.model).id,
+    fableConfirmed: pref.fableOk,
+    warning: FABLE_WARNING,
+    options: MODEL_CHOICES.map(c => ({
+      id: c.id, name: c.name, note: c.note, danger: !!c.danger,
+      price: c.tier ? { in: PRICES[TIERS[c.tier].model]!.in, out: PRICES[TIERS[c.tier].model]!.out } : null,
+    })),
+  };
+}
+
+function choiceOf(id: string) { return MODEL_CHOICES.find(c => c.id === id) ?? MODEL_CHOICES[0]!; }
+
+export function setModelChoice(customerId: number, id: unknown, confirmFable: unknown):
+  { ok: true } | { ok: false; status: number; message: string; needsConfirm?: boolean } {
+  const c = typeof id === "string" ? MODEL_CHOICES.find(x => x.id === id) : undefined;
+  if (!c) return { ok: false, status: 400, message: "Ese modelo no existe." };
+  const pref = getModelPrefs(customerId);
+  if (c.id === "fable" && !pref.fableOk && confirmFable !== true) {
+    return { ok: false, status: 409, needsConfirm: true, message: FABLE_WARNING };
+  }
+  saveModelPrefs(customerId, c.id, pref.fableOk || (c.id === "fable" && confirmFable === true));
+  return { ok: true };
+}
 const ROUTER_MODEL = "claude-haiku-5-5";
 
 // US$ por millón de tokens (entrada, salida, lectura de caché). Escribir en
-// caché cuesta 1,25× la entrada. Un modelo desconocido se cobra como Opus
-// 4.8 (lo más caro de esta lista) para no quedarse corto en los topes.
+// caché cuesta 1,25× la entrada. Un modelo desconocido se cobra como Fable
+// (lo más caro de esta lista) para que el dueño nunca pierda. Los créditos del
+// cliente se descuentan por este costo REAL (el margen está en el precio de
+// los paquetes de créditos), así que cada modelo gasta en proporción a su precio.
 const PRICES: Record<string, { in: number; out: number; cacheRead: number }> = {
   "claude-haiku-5-5":  { in: 0.10, out: 0.50, cacheRead: 0.01 },
   "claude-sonnet-5-5": { in: 2,    out: 10,   cacheRead: 0.10 },
   "claude-opus-5-5":   { in: 4,    out: 20,   cacheRead: 0.20 },
   "claude-sonnet-5":   { in: 2,    out: 10,   cacheRead: 0.20 },
   "claude-opus-4-8":   { in: 5,    out: 25,   cacheRead: 0.50 },
+  "claude-fable-5-2":  { in: 8,    out: 40,   cacheRead: 0.80 },
 };
 
 export type Usage = { inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number };
 
 export function costUsd(model: string, u: Usage): number {
-  const p = PRICES[model] ?? PRICES["claude-opus-4-8"]!;
+  const p = PRICES[model] ?? PRICES["claude-fable-5-2"]!;
   return (u.inputTokens * p.in + u.cacheWrite * p.in * 1.25 + u.cacheRead * p.cacheRead + u.outputTokens * p.out) / 1e6;
 }
 
@@ -426,7 +473,7 @@ export async function testAiConnection(credId?: string): Promise<{ ok: true; mod
     const { value: r, cred } = await withCredential(client => client.messages.create({
       model: ROUTER_MODEL,
       max_tokens: 32,
-      thinking: { type: "disabled" },
+     
       output_config: { effort: "low" },
       messages: [{ role: "user", content: "Responde solo con la palabra: OK" }],
     }), () => !credId, credId);
@@ -497,7 +544,7 @@ async function chooseRoute(
     const { value: r, cred } = await withCredential(client => client.messages.create({
       model: ROUTER_MODEL,
       max_tokens: 200,
-      thinking: { type: "disabled" },
+     
       output_config: { effort: "low", format: { type: "json_schema", schema: ROUTER_SCHEMA } },
       system: ROUTER_SYSTEM,
       messages: [{ role: "user", content: summary }],
@@ -506,7 +553,7 @@ async function chooseRoute(
     logUsage({ customerId, kind: "router", model: r.model, credId: cred.id, ...u, costUsd: costUsd(r.model, u), source });
     const block = r.content.find(b => b.type === "text");
     const parsed = block && block.type === "text" ? JSON.parse(block.text) : null;
-    if (parsed && parsed.tier in TIERS && ["low", "medium", "high"].includes(parsed.effort)) {
+    if (parsed && parsed.tier in TIERS && parsed.tier !== "maximo" && ["low", "medium", "high"].includes(parsed.effort)) {
       return { tier: parsed.tier, effort: parsed.effort, how: "selector" };
     }
   } catch { /* sin selector: reglas simples */ }
@@ -809,7 +856,7 @@ async function describePdfPages(customerId: number, files: AiFile[], source: Usa
         const r = await client.messages.create({
           model: ROUTER_MODEL,
           max_tokens: 380 * batch.length,
-          thinking: { type: "disabled" },
+         
           output_config: { effort: "low" },
           system: PAGE_DESC_SYSTEM,
           messages: [{ role: "user", content }],
@@ -946,7 +993,7 @@ async function digestAttachments(customerId: number, m: AiMessage, source: Usage
       const { value: r, cred } = await withCredential(client => client.messages.create({
         model: ROUTER_MODEL,
         max_tokens: Math.min(4000, Math.max(1500, Math.round(tokens * 0.08))),
-        thinking: { type: "disabled" },
+       
         output_config: { effort: "low" },
         system: DIGEST_SYSTEM,
         messages: [{ role: "user", content }],
@@ -1043,6 +1090,7 @@ export function chatGate(customerId: number): ChatGate {
 /** Con poco saldo, baja de nivel para no pasarse. */
 function capTierByBudget(tier: Tier, left: number): Tier {
   if (left < 0.10) return "rapido";
+  if (left < 1 && tier === "maximo") tier = "experto";
   if (left < 0.40 && tier === "experto") return "equilibrado";
   return tier;
 }
@@ -1065,9 +1113,14 @@ export async function runChat(opts: {
   let notice = "";        // aviso al cliente (adjuntos que no cupieron); va antes de la respuesta
   let noticeSent = false;
   try {
-    const route = await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind);
+    // Modelo elegido a mano por el cliente (sin selector); «auto» = como siempre.
+    const pref = getModelPrefs(customerId);
+    const chosen = MODEL_CHOICES.find(c => c.id === pref.model && c.tier && (c.id !== "fable" || pref.fableOk));
+    const route: { tier: Tier; effort: Effort } = chosen
+      ? { tier: chosen.tier!, effort: chosen.effort }
+      : await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind);
     // Un archivo para descargar no entra en el rápido (se cortaría a la mitad).
-    if (route.tier === "rapido" && WANTS_FILE.test(opts.text)) { route.tier = "equilibrado"; if (route.effort === "high") route.effort = "medium"; }
+    if (!chosen && route.tier === "rapido" && WANTS_FILE.test(opts.text)) { route.tier = "equilibrado"; if (route.effort === "high") route.effort = "medium"; }
     tier = capTierByBudget(route.tier, source.left);
     let cfg = TIERS[tier];
     model = cfg.model;
@@ -1086,15 +1139,19 @@ export async function runChat(opts: {
     const conv = getConversation(customerId, conversationId);
     const system = systemPrompt(customerId, conv);
     const history = buildHistory(conversationId, conv?.summaryUpto ?? 0);
-    let base = {
-      model: cfg.model,
-      max_tokens: cfg.maxTokens,
+    // Estos modelos NO aceptan temperature/top_p/top_k, thinking «disabled»,
+    // budget_tokens, prefill ni tool_choice forzado (dan 400): solo se manda
+    // la profundidad (effort) y, en Sonnet, pensamiento adaptativo.
+    const buildBase = (t: Tier, eff: Effort) => ({
+      model: TIERS[t].model,
+      max_tokens: TIERS[t].maxTokens,
       system,
       messages: history,
-      thinking: tier === "rapido" ? { type: "disabled" as const } : { type: "adaptive" as const },
-      output_config: { effort },
+      ...(t === "equilibrado" ? { thinking: { type: "adaptive" as const } } : {}),
+      output_config: { effort: eff },
       cache_control: { type: "ephemeral" as const }, // la conversación queda en caché: releerla cuesta ~10 %
-    };
+    });
+    let base = buildBase(tier, effort);
 
     // Respaldo del lado de la API (si el modelo declina, sigue otro de su
     // misma familia, nunca Fable). Si el proveedor no lo acepta, se repite
@@ -1104,8 +1161,8 @@ export async function runChat(opts: {
           ...base,
           messages: messages as Anthropic.Beta.BetaMessageParam[],
           betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: [{ model: cfg.fallback }],
-        }, { signal })
+          fallbacks: "default",
+        } as any, { signal })
       : client.messages.stream({ ...base, messages }, { signal });
 
     const consume = async (stream: ReturnType<typeof open>) => {
@@ -1179,7 +1236,7 @@ export async function runChat(opts: {
       if (abortedNow || text || !hasWriters || !credentialPool("reader").length) throw err;
       console.warn(`⚠️ Manguito Pro: las claves de respuesta fallaron (${safeErr(err)}); responde el lector con el nivel rápido`);
       tier = "rapido"; cfg = TIERS.rapido; model = cfg.model; notice = "";
-      base = { ...base, model: cfg.model, max_tokens: cfg.maxTokens, thinking: { type: "disabled" as const }, output_config: { effort: "low" as Effort } };
+      base = buildBase("rapido", "low");
       emit({ type: "meta", conversationId, tier, label: cfg.label });
       credId = (await answer("reader")).cred.id;
     }
@@ -1196,7 +1253,7 @@ export async function runChat(opts: {
     logUsage({ customerId, kind: "chat", tier, model, credId, ...usage, costUsd: costUsd(model, usage), source: source.kind });
   }
   if (noticeSent && status !== "error") text = notice + text;
-  if (status === "refusal" && !text.trim()) text = "Lo siento, con eso no puedo ayudarte. ¿Te ayudo con otra cosa?";
+  if (status === "refusal" && !text.trim()) text = "Este modelo no pudo responder a eso. Prueba escribirlo de otra forma, o cambia de modelo arriba. 🥭";
   const messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
   emit({ type: "done", status, messageId, ...(errorMessage ? { message: errorMessage } : {}) });
   afterChat(customerId, conversationId, status === "ok", source.kind);
@@ -1259,7 +1316,7 @@ async function cheapText(customerId: number, kind: "compact" | "memory", source:
   const { value: r, cred } = await withCredential(client => client.messages.create({
     model: ROUTER_MODEL,
     max_tokens: maxTokens,
-    thinking: { type: "disabled" },
+   
     output_config: { effort: "low" },
     system,
     messages: [{ role: "user", content: user }],

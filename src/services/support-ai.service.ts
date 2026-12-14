@@ -212,7 +212,7 @@ export async function testSupportConnection(credId?: string): Promise<{ ok: true
   const t0 = Date.now();
   try {
     const { value: r, cred } = await withCredential(client => client.messages.create({
-      model: supportConfig().model, max_tokens: 32, thinking: { type: "disabled" }, output_config: { effort: "low" },
+      model: supportConfig().model, max_tokens: 32, output_config: { effort: "low" },
       messages: [{ role: "user", content: "Responde solo con la palabra: OK" }],
     }), () => !credId, credId);
     const u = usageOf(r.usage);
@@ -964,7 +964,7 @@ async function runModel(chat: SupportChat, ctx: Ctx): Promise<void> {
         messages,
         tools: toolsFor(chat),
         tool_choice: { type: "auto" }, // estos modelos no aceptan tool_choice forzado
-        thinking: { type: "disabled" },
+       
         output_config: { effort: "low" },
       });
       stream.on("text", (delta: string) => { streamed += delta; ctx.emit({ type: "text", text: delta }); });

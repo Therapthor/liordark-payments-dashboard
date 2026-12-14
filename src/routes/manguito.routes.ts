@@ -9,7 +9,7 @@ import {
 } from "../db/manguito.repository";
 import {
   TIERS, UPLOAD_DIR, chatGate, isAiConfigured, newUploadId, runChat, uploadPath,
-  getMemory, clearMemory, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
+  getMemory, clearMemory, modelChoicesView, setModelChoice, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
   type ChatEvent, type Tier,
 } from "../services/manguito.service";
 import { createShareFor, mySharesView, removeShare, continueShare, SHARE_TOKEN_RE } from "../services/manguito-share.service";
@@ -56,7 +56,8 @@ router.get("/access", (req, res) => {
   const allowed = !!c && hasAiAccess(c);
   const k = c?.keyId ? getKey(c.keyId) : null;
   res.json({
-    allowed, configured: isAiConfigured(), store: k ? null : publicStoreInfo(c?.phone), meter: allowed ? customerMeter(c!.id) : null,
+    allowed, configured: isAiConfigured(), models: allowed ? modelChoicesView(c!.id) : null,
+    store: k ? null : publicStoreInfo(c?.phone), meter: allowed ? customerMeter(c!.id) : null,
     lapsed: !allowed && c && !k ? lapsedInfo(c.id) : null,
     // Cliente de un mayorista: no compra aquí (se lo renueva su proveedor).
     keyUser: k ? { label: k.label, status: k.status, mode: k.mode, conversations: countConversations(c!.id) } : null,
@@ -92,6 +93,18 @@ router.use((req, res, next) => {
     return;
   }
   next();
+});
+
+// Modelo elegido por el cliente (lista cerrada, validada y guardada en el servidor).
+router.get("/model", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(modelChoicesView(customerOf(req)!.id));
+});
+router.put("/model", (req, res) => {
+  const c = customerOf(req)!;
+  const r = setModelChoice(c.id, req.body?.model, req.body?.confirmFable);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, needsConfirm: !!r.needsConfirm }); return; }
+  res.json(modelChoicesView(c.id));
 });
 
 router.get("/meter", (req, res) => {
