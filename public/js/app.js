@@ -929,6 +929,7 @@
   const ORDERS_POLL_MS = 20_000;
 
   const ORDER_STATUS_LABEL = {
+    CREDIT_REVIEW: "💰 Pagado con saldo: sin confirmar entrega",
     PENDING_APPROVAL:     "Pendiente de aprobar",
     COMPROBANTE_RECIBIDO: "Comprobante recibido",
     APPROVING:            "Aprobando…",
@@ -970,10 +971,12 @@
         ${yapeConfirmedBadge(o)}
       </div>
       <div class="feed-amount">${moneyValueHtml("S/ " + o.price)}</div>
-      <div class="pending-order-actions">
+      <div class="pending-order-actions">${o.creditReview ? `
+        <button class="row-action order-action-btn" data-order="${escapeHtml(o.orderName)}" data-act="credit-delivered" title="Ya se le entregó la cuenta">Entregado</button>
+        <button class="row-action order-action-btn" data-order="${escapeHtml(o.orderName)}" data-act="credit-refund" title="No se entregó: devolver el saldo al cliente">Devolver saldo</button>` : `
         <button class="row-action order-action-btn" data-order="${escapeHtml(o.orderName)}" data-act="approve" title="Aprobar">✅</button>
         <button class="row-action order-action-btn" data-order="${escapeHtml(o.orderName)}" data-act="reject" title="Rechazar">❌</button>
-        <button class="row-action order-action-btn" data-order="${escapeHtml(o.orderName)}" data-act="clear" title="Limpiar (el cliente nunca pagó)">🧹</button>
+        <button class="row-action order-action-btn" data-order="${escapeHtml(o.orderName)}" data-act="clear" title="Limpiar (el cliente nunca pagó)">🧹</button>`}
       </div>
     `;
     return li;

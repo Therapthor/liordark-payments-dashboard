@@ -49,6 +49,18 @@ CREATE TABLE IF NOT EXISTS customer_credit_holds (
 ensureColumn("prorrateos", "wholesaler_id", "wholesaler_id INTEGER");
 ensureColumn("prorrateos", "client_suffix", "client_suffix TEXT NOT NULL DEFAULT ''"); // últimos 3 dígitos del cliente final
 
+db.exec(`
+CREATE TABLE IF NOT EXISTS credit_reviews (
+  order_name TEXT PRIMARY KEY,
+  phone      TEXT NOT NULL,
+  platform   TEXT NOT NULL DEFAULT '',
+  amount     REAL NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'review',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  checked_at TEXT
+);
+`);
+
 const HOLD_MINUTES = 15;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const last9 = (phone: string): string => String(phone ?? "").replace(/\D/g, "").slice(-9);
@@ -220,4 +232,20 @@ export function listProrrateos(limit = 200): Prorrateo[] {
 
 export function markProrrateoWaSent(id: number): void {
   db.prepare(`UPDATE prorrateos SET wa_sent_at = COALESCE(wa_sent_at, datetime('now')) WHERE id = ?`).run(id);
+}
+
+// ── Pagos con saldo que el bot no confirmó («por revisar») ──
+// status: review (esperando el barrido) · manual (el dueño decide) · ok · refunded
+export type CreditReview = { orderName: string; phone: string; platform: string; amount: number; status: string; createdAt: string };
+
+export function markCreditReview(orderName: string, phone: string, platform: string, amount: number): void {
+  db.prepare(`INSERT OR IGNORE INTO credit_reviews (order_name, phone, platform, amount) VALUES (?, ?, ?, ?)`).run(orderName, phone, platform, r2(amount));
+}
+export function setCreditReviewStatus(orderName: string, status: "review" | "manual" | "ok" | "refunded"): boolean {
+  return db.prepare(`UPDATE credit_reviews SET status = ?, checked_at = datetime('now') WHERE order_name = ? AND status IN ('review','manual')`).run(status, orderName).changes > 0;
+}
+export function listCreditReviews(statuses: string[], olderThanMinutes = 0): CreditReview[] {
+  const q = statuses.map(() => "?").join(",");
+  return (db.prepare(`SELECT order_name AS orderName, phone, platform, amount, status, created_at AS createdAt FROM credit_reviews
+    WHERE status IN (${q}) AND created_at <= datetime('now', '-${Math.max(0, Math.floor(olderThanMinutes))} minutes') ORDER BY created_at`).all(...statuses) as CreditReview[]);
 }

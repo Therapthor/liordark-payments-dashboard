@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { listCreditReviews, setCreditReviewStatus } from "../db/customer-credit.repository";
+import { refundCreditReview } from "../services/credit-review.service";
 import axios from "axios";
 import { env } from "../config/env";
 import { phoneSearchDigits } from "../utils/phone.util";
@@ -20,8 +22,10 @@ router.get("/pending", async (_req, res) => {
       headers: { "x-dashboard-key": env.DASHBOARD_API_KEY },
       timeout: 10_000,
     });
-    res.json({ orders: response.data?.orders ?? [] });
+    res.json({ orders: [...(response.data?.orders ?? []), ...creditReviewItems()] });
   } catch (err: any) {
+    const extra = creditReviewItems();
+    if (extra.length) return res.json({ orders: extra });
     console.error("❌ No se pudo obtener pendientes del bot:", err?.response?.status || err?.message);
     res.status(502).json({ message: "No se pudo conectar con el bot." });
   }
@@ -72,6 +76,25 @@ router.post("/sweep", async (_req, res) => {
 // aprobar/rechazar/etc. vive ahí. Acá solo se reenvía la acción con la
 // clave compartida.
 // ─────────────────────────────────────────────────────────────
+
+function creditReviewItems() {
+  try {
+    return listCreditReviews(["review", "manual"]).map(r => ({
+      orderName: r.orderName, phone: r.phone, platform: r.platform, price: r.amount.toFixed(2),
+      status: "CREDIT_REVIEW", createdAt: r.createdAt, creditReview: true, isRenewal: false, clientEmail: "", clientPassword: "",
+    }));
+  } catch { return []; }
+}
+
+// Decisión del dueño sobre un pago con saldo sin confirmar.
+router.post("/:orderName/credit-delivered", (req, res) => {
+  res.json({ success: setCreditReviewStatus(req.params.orderName, "ok") });
+});
+router.post("/:orderName/credit-refund", (req, res) => {
+  const r = listCreditReviews(["review", "manual"]).find(x => x.orderName === req.params.orderName);
+  if (!r) return res.status(404).json({ success: false, message: "Ya estaba resuelto." });
+  res.json({ success: true, refunded: refundCreditReview(r.orderName, r.phone, r.platform) });
+});
 
 const ALLOWED_ACTIONS = new Set(["approve", "reject", "clear", "renew-message-only"]);
 

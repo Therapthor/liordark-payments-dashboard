@@ -54,7 +54,7 @@ import { plansFor, planFor, savePlanOrder, money } from "../services/plans.servi
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { suspiciousReason, autoBlockCustomer, clientIp } from "../services/security.service";
 import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
-import { availableCredit, creditBalance, holdCredit, settleHold, releaseCustomerHolds, debitCreditForOrder, refundCreditForOrder } from "../db/customer-credit.repository";
+import { availableCredit, creditBalance, holdCredit, settleHold, releaseCustomerHolds, debitCreditForOrder, refundCreditForOrder, markCreditReview } from "../db/customer-credit.repository";
 import { saleLinkStatus, saleLinkForCustomer } from "./sale-links.routes";
 import { findSaleLink, saleLinkState, isSaleLinkUsable, addSaleLinkOrder } from "../db/sale-links.repository";
 import { saveStoreWebOrder, isOrderDelivered, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
@@ -1045,6 +1045,7 @@ async function payCheckoutWithCredit(res: any, o: {
       try { delivered = isOrderDelivered(orderName); } catch { /* ignora */ }
       console.error("saldo total: sin respuesta del bot para " + orderName + (delivered ? " (ya entregada)" : " (en proceso)"));
       status = delivered ? "delivered" : "unknown";
+      if (!delivered) { try { markCreditReview(orderName, o.phone, o.platform, o.price); } catch (e) { console.error("saldo (revisión):", e); } }
     }
   }
 

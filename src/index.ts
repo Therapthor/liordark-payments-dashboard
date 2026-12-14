@@ -31,6 +31,7 @@ import botFlowRoutes from "./routes/bot-flow.routes";
 import temporadasRoutes, { storeBannerHandler } from "./routes/temporadas.routes";
 import prorrateoRoutes from "./routes/prorrateo.routes";
 import { settlePaidHolds } from "./db/customer-credit.repository";
+import { sweepCreditReviews } from "./services/credit-review.service";
 import avisosRoutes, { storeAvisoHandler, wholesaleAvisoHandler, avisoImageHandler } from "./routes/avisos.routes";
 import reviewsRoutes from "./routes/reviews.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
@@ -525,6 +526,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   runArchiveExpiredAccounts();
   setInterval(runArchiveExpiredAccounts, ARCHIVE_INTERVAL_MS);
   // Saldo a favor: reservas de órdenes ya pagadas pasan a «uso» (respaldo del aviso del bot).
+  setInterval(() => { sweepCreditReviews().catch((err: any) => console.error("⚠️ barrido saldo:", err?.message)); }, 5 * 60_000);
   setInterval(() => { try { settlePaidHolds(); } catch (err: any) { console.error("⚠️ saldo:", err?.message); } }, 60_000);
 
   // Curso: pedidos que nunca se pagaron (más de 1 día) se borran.
