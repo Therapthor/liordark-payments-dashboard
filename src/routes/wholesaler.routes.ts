@@ -1,6 +1,6 @@
 import { db } from "../db/db";
 import { saveActivationPrev, markActivationPending } from "../db/access.repository";
-import { OZARK_ID } from "../services/ozark.service";
+import { OZARK_ID, OZARK_WINDOW_SECONDS, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
 import crypto from "crypto";
 import { Router } from "express";
 import axios from "axios";
@@ -768,7 +768,23 @@ router.post("/clients/:profileId/renew", (req, res) => {
 
 // Abre (o reutiliza) la consulta de códigos de este cliente → token para
 // leerla en /api/code-link/<token>/check, igual que la página del cliente.
-router.post("/clients/:profileId/codes/open", (req, res) => {
+// Ozark: opciones que se pueden pedir en esa cuenta (nunca «Restablecer contraseña»).
+router.get("/clients/:profileId/codes/ozark-options", async (req, res) => {
+  const found = ownCodesTarget(wid(req), Number(req.params.profileId));
+  if (!found) return res.status(404).json({ message: "Perfil no encontrado." });
+  const info = codesInfoFor(found.profileId, found.account);
+  if (!info.enabled) return res.status(409).json({ message: "Esta cuenta no tiene códigos disponibles." });
+  res.setHeader("Cache-Control", "no-store");
+  if (info.sourceId !== OZARK_ID) return res.json({ options: [] });
+  try {
+    res.json({ options: await ozarkOptionsFor(found.account.platform) });
+  } catch (err) {
+    console.error("⚠️ opciones Ozark (mayorista):", err instanceof Error ? err.message : "error");
+    res.status(502).json({ message: "No pudimos cargar las opciones ahora. Intenta de nuevo en un momento o escríbenos por Soporte." });
+  }
+});
+
+router.post("/clients/:profileId/codes/open", async (req, res) => {
   const wholesalerId = wid(req);
   const found = ownCodesTarget(wholesalerId, Number(req.params.profileId));
   if (!found) return res.status(404).json({ message: "Perfil no encontrado." });
@@ -788,15 +804,19 @@ router.post("/clients/:profileId/codes/open", (req, res) => {
     });
   }
 
-  if (info.sourceId === OZARK_ID) {
-    return res.status(409).json({ message: "Esta cuenta aún no tiene códigos automáticos en el panel mayorista. Escríbenos por Soporte." });
+  const isOzark = info.sourceId === OZARK_ID;
+  const action = isOzark ? String(req.body?.action ?? "").slice(0, 80) : "";
+  if (isOzark) {
+    if (!action || !(await ozarkOptionValid(account.platform, action))) {
+      return res.status(400).json({ message: "Elige una opción de la lista para pedir el código.", needsOption: true });
+    }
   }
   const isTotp = info.sourceId === TOTP_SOURCE_ID;
-  const minutes = isTotp ? 2 : codeWaitMinutes(info.sourceId, account.platform) > 1 ? 8 : 5;
+  const minutes = isOzark ? OZARK_WINDOW_SECONDS / 60 : isTotp ? 2 : codeWaitMinutes(info.sourceId, account.platform) > 1 ? 8 : 5;
   const wholesaler = findWholesalerById(wholesalerId);
   const link = createCodeLink({
     accountId: account.id, email: account.email, sourceId: info.sourceId, clientPhone: wholesaler?.phone ?? "",
-    createdBy: "wholesaler", minutes, profileId: profile.id,
+    createdBy: "wholesaler", minutes, profileId: profile.id, action,
   });
   touchWholesalerActivity(wholesalerId);
   res.json({ ...base, token: link.token, reused: false, remaining: Math.max(0, info.limit - info.used - 1) });

@@ -1627,12 +1627,43 @@
     return `Consultas de hoy para esta cuenta: te quedan ${remaining} de ${limit}. Mientras esta siga abierta, volver a entrar no gasta otra.`;
   }
 
-  async function openCodes(client, btn) {
+  // Ozark: selector con las opciones de la plataforma; devuelve el id elegido o null.
+  function pickOzarkOption(client) {
+    return new Promise(resolve => {
+      const back = document.createElement("div");
+      back.className = "modal-backdrop";
+      back.innerHTML = `<div class="modal-card codes-card">
+        <button class="modal-close" type="button" aria-label="Cerrar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <h2>¿Qué código necesitas?</h2>
+        <p class="codes-sub" style="margin:6px 0 0">${escapeHtml(platformName(client.platform))} · ${escapeHtml(client.email || "")}</p>
+        <div class="codes-options" style="display:flex;flex-direction:column;gap:8px;margin-top:14px"><p class="codes-sub">Cargando opciones…</p></div>
+      </div>`;
+      document.body.appendChild(back);
+      const done = v => { back.remove(); resolve(v); };
+      back.querySelector(".modal-close").addEventListener("click", () => done(null));
+      back.addEventListener("click", e => { if (e.target === back) done(null); });
+      const box = back.querySelector(".codes-options");
+      api(`/clients/${client.id}/codes/ozark-options`).then(r => {
+        const opts = r.options || [];
+        if (!opts.length) { box.innerHTML = `<p class="codes-sub">No hay opciones disponibles ahora. Escríbenos por Soporte.</p>`; return; }
+        box.innerHTML = opts.map(o => `<button class="btn-ghost" type="button" data-action="${escapeHtml(o.id)}" style="width:100%;min-height:44px;text-align:left;display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:14px"><b style="font-size:14px">${escapeHtml(o.label)}</b>${o.description ? `<span style="font-size:12px;font-weight:600;opacity:.7">${escapeHtml(o.description)}</span>` : ""}</button>`).join("");
+        box.querySelectorAll("button").forEach(b => b.addEventListener("click", () => done(b.dataset.action)));
+      }).catch(err => { box.innerHTML = `<p class="codes-sub">${escapeHtml(err.message)}</p>`; });
+    });
+  }
+
+  async function openCodes(client, btn, action) {
     if (btn) btn.disabled = true;
     let opened;
     try {
-      opened = await api(`/clients/${client.id}/codes/open`, { method: "POST" });
+      opened = await api(`/clients/${client.id}/codes/open`, { method: "POST", body: action ? { action } : undefined });
     } catch (err) {
+      if (err.status === 400 && err.data && err.data.needsOption) {
+        if (btn) btn.disabled = false;
+        const chosen = await pickOzarkOption(client);
+        if (chosen) return openCodes(client, btn, chosen);
+        return;
+      }
       // Límite del día agotado: ofrece pedir que se lo restablezcan.
       if (err.status === 429) {
         if (confirm(err.message + "\n\n¿Quieres pedir ahora que te restablezcamos el límite de esta cuenta?")) {
