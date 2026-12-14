@@ -5,11 +5,11 @@ import multer from "multer";
 import {
   addMessage, createConversation, deleteConversation, deleteUploadRows, getConversation, getUpload,
   listConversations, listMessages, saveUpload, touchConversation, deleteAllConversations, deleteAllShares,
-  recentUploadBytes, wallet, countConversations, type AiFile, type UploadKind,
+  recentUploadBytes, wallet, countConversations, getConvMemory, type AiFile, type UploadKind,
 } from "../db/manguito.repository";
 import {
   TIERS, UPLOAD_DIR, chatGate, isAiConfigured, newUploadId, runChat, uploadPath,
-  getMemory, clearMemory, modelChoicesView, setModelChoice, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
+  getMemory, clearMemory, getConversationMemoryView, getConversationFiles, compactMemory, isChatBusy, friendlyApiError, modelChoicesView, setModelChoice, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
   type ChatEvent, type Tier,
 } from "../services/manguito.service";
 import { createShareFor, mySharesView, removeShare, continueShare, SHARE_TOKEN_RE } from "../services/manguito-share.service";
@@ -129,12 +129,37 @@ router.delete("/memory", (req, res) => {
   res.json({ ok: true });
 });
 
+// Memoria unificada de una conversación (solo lectura) y «Compactar ahora».
+router.get("/conversations/:id/memory", (req, res) => {
+  const v = getConversationMemoryView(customerOf(req)!.id, Number(req.params.id));
+  if (!v) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(v);
+});
+router.post("/conversations/:id/compact", async (req, res) => {
+  const customerId = customerOf(req)!.id;
+  const id = Number(req.params.id);
+  if (!getConversationMemoryView(customerId, id)) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
+  if (isChatBusy(customerId)) { res.status(409).json({ message: "Espera a que termine la respuesta anterior." }); return; }
+  const gate = chatGate(customerId);
+  if (!gate.ok) { res.status(gate.status).json({ message: gate.message, code: gate.code || "" }); return; }
+  try {
+    const ok = await compactMemory(customerId, id, gate.source.kind);
+    if (!ok) { res.status(502).json({ message: "No se pudo compactar ahora. Inténtalo de nuevo en un momento." }); return; }
+    res.json({ ok: true, ...getConversationMemoryView(customerId, id) });
+  } catch (err) {
+    res.status(502).json({ message: friendlyApiError(err) });
+  }
+});
+
 router.get("/conversations/:id", (req, res) => {
   const conv = getConversation(customerOf(req)!.id, Number(req.params.id));
   if (!conv) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
   res.setHeader("Cache-Control", "no-store");
   res.json({
-    conversation: { id: conv.id, title: conv.title, summary: conv.summary, compacted: conv.compacted, mode: conv.mode },
+    conversation: { id: conv.id, title: conv.title, summary: conv.summary || (conv.compacted > 0 && getConvMemory(conv.id)?.memory ? "El detalle de los mensajes anteriores está en la 🧠 Memoria de este chat." : ""), compacted: conv.compacted, mode: conv.mode },
+    // Estado del proyecto guardado en el servidor (los mensajes viejos pueden haberse limpiado).
+    files: getConversationFiles(customerOf(req)!.id, conv.id).filter(f => f.code.length <= 120_000),
     messages: listMessages(conv.id).map(m => ({
       id: m.id, role: m.role, text: m.text, images: m.images.map(imageUrl), status: m.status,
       files: m.files.map(f => f.kind === "video"

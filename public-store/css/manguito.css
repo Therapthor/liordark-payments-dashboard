@@ -925,6 +925,13 @@ body.mg-key-mode .mg-store-only, body.mg-key-mode .mg-to-store { display: none !
 
 /* ═══ Visor de proyectos (Chat y Code; toma el tema claro u oscuro de la página) ═══ */
 .mg-visor-btn { position: relative; }
+.mg-chatmem-btn .mg-vicon { display: inline; font-size: 14px; }
+#mg-cmem-text { max-height: 42dvh; overflow: auto; }
+.mg-cmem-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.mg-cmem-meta span { background: var(--accent-soft); color: var(--accent-ink); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 700; }
+.mg-cmem-files { margin: 12px 0 0; font-size: 13px; color: var(--text-2); }
+.mg-cmem-files summary { cursor: pointer; font-weight: 700; color: var(--muted); }
+.mg-cmem-files ul { margin: 6px 0 0; padding-left: 18px; word-break: break-all; }
 .mg-visor-btn .mg-vicon { display: inline; font-size: 14px; }
 .mg-dot { position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); animation: mg-dot-pulse 1.6s ease-in-out infinite; }
 .mg-dot[hidden] { display: none; }

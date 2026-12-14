@@ -15,6 +15,9 @@ import { isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "./product-media.servi
 import { getKey, keyDisplay } from "../db/manguito-keys.repository";
 import { convertWalletPlan } from "./manguito-creditos.service";
 import {
+  extractFiles, stripFileBlocks, selectFiles, filesBlock, estTokens, MAX_STORED_FILES, COMPACT_AT_TOKENS, type StoredFile,
+} from "./manguito-contexto";
+import {
   addMessage, listMessages, logUsage, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
   setSummary, pruneMessages, conversationsToCompact, conversationsOverLimit, oldUploads,
   deleteConversation, deleteUploadRows, getConversation, customerState, setMemory,
@@ -23,6 +26,7 @@ import {
   giftAi, hasPaidAiPurchase, recentAiPurchases, outstandingBalance, cleanupPendingAiPurchases, avgCostPerMessage,
   subscribersSummary, salesThisMonth, walletsForNotices, setWalletNotice, countConversations,
   attachmentIds, setMessageDigest, getModelPrefs, saveModelPrefs,
+  getConvMemory, setConvMemory, listConvFiles, upsertConvFiles,
   type AiMessage, type AiConversation, type UsageSource, type AiWallet, type AiFile,
 } from "../db/manguito.repository";
 
@@ -566,7 +570,8 @@ export const UPLOAD_DIR = path.resolve(process.cwd(), "data", "ai-uploads");
 // No se reenvía toda la conversación: solo lo que aún no está en el resumen
 // (como mucho los 8 últimos mensajes). Lo anterior va en el resumen (corto)
 // y lo duradero del cliente, en su memoria.
-const MAX_HISTORY_MESSAGES = 8;
+const MAX_HISTORY_MESSAGES = 8;       // sin memoria unificada (conversaciones nuevas, antes del primer resumen)
+const MEMORY_HISTORY_MESSAGES = 4;    // con memoria unificada: solo los últimos 4
 const MAX_HISTORY_CHARS = 16_000;     // ~4 mil tokens de texto como máximo
 const OLD_DIGEST_CHARS = 4_000;       // resúmenes de archivos anteriores al último: recortados
 const OLD_REPLY_CHARS = 1_500;        // respuestas anteriores a la última: recortadas
@@ -627,9 +632,9 @@ function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) + "\n[…respuesta recortada para ahorrar]" : text;
 }
 
-function buildHistory(conversationId: number, summaryUpto: number): Anthropic.MessageParam[] {
-  let msgs = listMessages(conversationId).filter(m => m.id > summaryUpto && (m.text.trim() || m.images.length || m.files.length));
-  msgs = msgs.slice(-MAX_HISTORY_MESSAGES);
+function buildHistory(conversationId: number, summaryUpto: number, mem?: { ctxFrom: number } | null): Anthropic.MessageParam[] {
+  let msgs = listMessages(conversationId).filter(m => m.id > (mem ? Math.max(summaryUpto, mem.ctxFrom) : summaryUpto) && (m.text.trim() || m.images.length || m.files.length));
+  msgs = msgs.slice(mem ? -MEMORY_HISTORY_MESSAGES : -MAX_HISTORY_MESSAGES);
   let chars = msgs.reduce((s, m) => s + m.text.length, 0);
   while (msgs.length > 1 && chars > MAX_HISTORY_CHARS) { chars -= msgs[0]!.text.length; msgs = msgs.slice(1); }
   while (msgs.length && msgs[0]!.role !== "user") msgs = msgs.slice(1);
@@ -641,7 +646,10 @@ function buildHistory(conversationId: number, summaryUpto: number): Anthropic.Me
   const lastReply = [...msgs].reverse().find(m => m.role === "assistant");
   return msgs.map((m: AiMessage): Anthropic.MessageParam => {
     if (m.role === "assistant") {
-      const t = m === lastReply ? m.text : clip(m.text, OLD_REPLY_CHARS);
+      // Con memoria unificada, los archivos entregados ya están guardados completos en el
+      // servidor (y viajan en su bloque si hacen falta): aquí solo queda su nombre.
+      const body = mem ? stripFileBlocks(m.text) : m.text;
+      const t = m === lastReply ? body : clip(body, OLD_REPLY_CHARS);
       return { role: "assistant", content: t || "(respuesta interrumpida)" };
     }
     const blocks: Anthropic.ContentBlockParam[] = [];
@@ -709,7 +717,7 @@ function messageBytes(m: any): number {
 }
 
 /** Tamaño aproximado (bytes) del pedido ya serializado. */
-export function estimateRequestBytes(system: string, messages: any[]): number {
+export function estimateRequestBytes(system: string | any[], messages: any[]): number {
   return REQUEST_OVERHEAD_BYTES + Buffer.byteLength(JSON.stringify(system)) + messages.reduce((s, m) => s + messageBytes(m), 0);
 }
 
@@ -734,7 +742,7 @@ export type FitResult = { messages: any[]; bytes: number; fits: boolean; dropped
  * Ajusta el historial para que el pedido quepa en `budget` bytes. No modifica
  * `messages` (devuelve copias). El último mensaje es el del cliente (actual).
  */
-export function fitRequest(system: string, messages: any[], budget: number): FitResult {
+export function fitRequest(system: string | any[], messages: any[], budget: number): FitResult {
   let msgs: any[] = messages.slice();
   const size = () => estimateRequestBytes(system, msgs);
   const before = size();
@@ -1041,10 +1049,11 @@ const CODE_MODE_PROMPT: string[] = [
   "Para proyectos grandes empieza con un plan corto (pasos) y la estructura de archivos en un árbol; luego entrega los archivos.",
   "CADA archivo va en su propio bloque de código con el lenguaje y la ruta relativa en la primera línea del bloque, así: ```js title=src/app.js (también ```html title=index.html, ```json title=package.json, ```py title=main.py). Así la página puede juntar los archivos y armar un .zip. Usa rutas relativas con «/», sin «..» ni rutas absolutas, y el mismo título para actualizar un archivo ya entregado.",
   "Fragmentos o comandos sueltos que no son archivos (por ejemplo «npm install») van en bloques con solo el lenguaje (```bash), sin title=. En este modo NO uses bloques ```archivo:nombre.ext.",
+  "ECONOMÍA DE TOKENS: el servidor guarda la versión actual de cada archivo del proyecto y te la muestra cuando hace falta. Entrega SOLO los archivos que cambian (completos y con su ruta, nunca parches ni «…resto igual»); no repitas archivos sin cambios ni los pegues otra vez para «mostrar». Respuestas breves: sin repetir lo que ya se hizo. Si necesitas un archivo que no ves abajo, pídele al cliente que lo nombre.",
   "Código limpio, comentarios solo donde aporten, buenas prácticas y seguridad (nada de claves reales en el código; usa variables de entorno).",
 ];
 
-function systemPrompt(customerId: number, conv: AiConversation | null): string {
+function systemPrompt(customerId: number, conv: AiConversation | null, hasConvMemory = false): string {
   const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/");
   const memory = customerState(customerId).memory.trim();
   const summary = conv?.summary?.trim() || "";
@@ -1066,8 +1075,58 @@ function systemPrompt(customerId: number, conv: AiConversation | null): string {
     `Fecha de hoy: ${today}.`,
     ...(conv?.mode === "code" ? CODE_MODE_PROMPT : []),
     ...(memory ? ["", "Lo que recuerdas de este cliente (de conversaciones anteriores; úsalo con naturalidad, sin recitarlo):", memory] : []),
-    ...(summary ? ["", "Resumen de la parte anterior de esta conversación (esos mensajes ya no se te muestran):", summary] : []),
+    ...(summary && !hasConvMemory ? ["", "Resumen de la parte anterior de esta conversación (esos mensajes ya no se te muestran):", summary] : []),
   ].join("\n");
+}
+
+/**
+ * Lo que se manda al modelo principal, en este orden (de lo más estable a lo
+ * que cambia en cada mensaje):
+ *   1. reglas del sistema + recuerdos del cliente      (caché)
+ *   2. índice de archivos + los archivos relevantes    (caché; cambia poco)
+ *   3. memoria de ESTA conversación                    (cambia tras cada respuesta, sin caché
+ *      para no pagar escritura de caché por algo que no se vuelve a leer)
+ * y después solo los últimos mensajes (ver buildHistory).
+ */
+const filesSig = new Map<number, { sig: string; at: number }>();
+type ConvContext = { system: Anthropic.TextBlockParam[]; mem: ReturnType<typeof getConvMemory>; files: number; included: string[] };
+function buildContext(customerId: number, conv: AiConversation | null, conversationId: number, userText: string): ConvContext {
+  const mem = getConvMemory(conversationId);
+  const hasMem = !!mem?.memory.trim();
+  const stored = listConvFiles(conversationId) as StoredFile[];
+  const recentIds = listMessages(conversationId).filter(m => m.role === "assistant").slice(-2).map(m => m.id);
+  const sel = selectFiles(stored, userText, recentIds);
+  const blocks: Anthropic.TextBlockParam[] = [
+    { type: "text", text: systemPrompt(customerId, conv, hasMem), cache_control: { type: "ephemeral" } },
+  ];
+  const fb = filesBlock(stored, sel);
+  if (fb) {
+    // Escribir en caché cuesta 1,25× y solo conviene si se vuelve a leer: se cachea
+    // cuando este bloque es grande y es igual al del mensaje anterior (hay lecturas).
+    const sig = crypto.createHash("sha1").update(fb).digest("hex");
+    const prev = filesSig.get(conversationId);
+    const repeat = !!prev && prev.sig === sig && Date.now() - prev.at < 4 * 60e3;
+    filesSig.set(conversationId, { sig, at: Date.now() });
+    if (filesSig.size > 500) filesSig.delete(filesSig.keys().next().value!);
+    blocks.push(repeat && estTokens(fb.length) >= 1000 ? { type: "text", text: fb, cache_control: { type: "ephemeral" } } : { type: "text", text: fb });
+  }
+  if (hasMem) blocks.push({ type: "text", text: "MEMORIA DE ESTA CONVERSACIÓN (la mantiene el sistema; es lo que recuerdas de los mensajes anteriores, que ya no se te muestran salvo los últimos):\n" + mem!.memory.trim() });
+  return { system: blocks, mem: hasMem ? mem : null, files: stored.length, included: sel.included.map(f => f.path) };
+}
+
+/** Tokens aproximados de lo que se enviaría (texto; imágenes y PDF a precio fijo aproximado). */
+function estimateContextTokens(system: Anthropic.TextBlockParam[], history: Anthropic.MessageParam[]): number {
+  let chars = system.reduce((n, b) => n + b.text.length, 0);
+  let extra = 0;
+  for (const m of history) {
+    if (typeof m.content === "string") { chars += m.content.length; continue; }
+    for (const b of m.content as any[]) {
+      if (b.type === "text") chars += b.text.length;
+      else if (b.type === "image") extra += 1200;
+      else if (b.type === "document") extra += b.source?.type === "text" ? estTokens(String(b.source.data || "").length) : Math.round(String(b.source?.data || "").length * 0.75 / 60);
+    }
+  }
+  return estTokens(chars) + extra;
 }
 
 // ── Chat (con streaming hacia el navegador) ──
@@ -1150,9 +1209,22 @@ export async function runChat(opts: {
     let digested = false;
     if (lastUser && readerCredential() && (lastUser.images.length || lastUser.files.length)) digested = await digestAttachments(customerId, lastUser, source.kind, signal);
     if (!digested && lastUser?.files.some(f => f.kind !== "video" && f.pages?.length)) await describePdfPages(customerId, lastUser.files, source.kind, signal);
+    // Si la memoria de la respuesta anterior aún se está escribiendo, se espera (poco).
+    await waitMemoryJob(conversationId);
     const conv = getConversation(customerId, conversationId);
-    const system = systemPrompt(customerId, conv);
-    const history = buildHistory(conversationId, conv?.summaryUpto ?? 0);
+    let system = buildContext(customerId, conv, conversationId, opts.text).system;
+    let history = buildHistory(conversationId, conv?.summaryUpto ?? 0, getConvMemory(conversationId));
+    // Compactación automática: si lo que se enviaría pasa de ~30 mil tokens, la
+    // memoria se rehace condensada y solo viajan memoria + últimos mensajes.
+    if (estimateContextTokens(system, history) > COMPACT_AT_TOKENS && !signal.aborted) {
+      const ok = await compactMemory(customerId, conversationId, source.kind, true).catch(() => false);
+      if (ok) {
+        const c2 = getConversation(customerId, conversationId);
+        const ctx2 = buildContext(customerId, c2, conversationId, opts.text);
+        system = ctx2.system;
+        history = buildHistory(conversationId, c2?.summaryUpto ?? 0, ctx2.mem);
+      }
+    }
     // Estos modelos NO aceptan temperature/top_p/top_k, thinking «disabled»,
     // budget_tokens, prefill ni tool_choice forzado (dan 400): solo se manda
     // la profundidad (effort) y, en Sonnet, pensamiento adaptativo.
@@ -1163,7 +1235,8 @@ export async function runChat(opts: {
       messages: history,
       ...(t === "equilibrado" ? { thinking: { type: "adaptive" as const } } : {}),
       output_config: { effort: eff },
-      cache_control: { type: "ephemeral" as const }, // la conversación queda en caché: releerla cuesta ~10 %
+      // Caché: solo en los bloques estables del system (reglas y archivos); la
+      // memoria y los últimos mensajes cambian en cada turno y no se cachean.
     });
     let base = buildBase(tier, effort);
 
@@ -1269,6 +1342,13 @@ export async function runChat(opts: {
   if (noticeSent && status !== "error") text = notice + text;
   if (status === "refusal" && !text.trim()) text = "Este modelo no pudo responder a eso. Prueba escribirlo de otra forma, o cambia de modelo arriba. 🥭";
   const messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
+  // Estado del proyecto: la última versión de cada archivo con ruta que entregó.
+  if (text && (status === "ok" || status === "stopped")) {
+    try {
+      const fs2 = extractFiles(text);
+      if (fs2.length) upsertConvFiles(conversationId, messageId, fs2, MAX_STORED_FILES);
+    } catch (e) { console.warn("⚠️ Manguito Pro: no se pudieron guardar los archivos del proyecto:", (e as Error).message); }
+  }
   emit({ type: "done", status, messageId, ...(errorMessage ? { message: errorMessage } : {}) });
   afterChat(customerId, conversationId, status === "ok", source.kind);
 }
@@ -1295,7 +1375,11 @@ function afterChat(customerId: number, conversationId: number, ok: boolean, sour
   if (source === "free") maybePause(customerId); // los créditos no tienen límite de tiempo
   if (!ok) return;
   const pending = bumpMessagesSinceMemory(customerId);
+  const job = updateConvMemory(customerId, conversationId, source).catch(() => {});
+  memJobs.set(conversationId, job);
   void (async () => {
+    await job;
+    if (memJobs.get(conversationId) === job) memJobs.delete(conversationId);
     await compactConversation(customerId, conversationId, source).catch(() => {});
     if (pending >= MEMORY_EVERY) await updateMemory(customerId, conversationId, source).catch(() => {});
   })();
@@ -1337,6 +1421,7 @@ async function cheapText(customerId: number, kind: "compact" | "memory", source:
   }));
   const u = usageOf(r.usage);
   logUsage({ customerId, kind, model: r.model, credId: cred.id, ...u, costUsd: costUsd(r.model, u), source });
+  if ((r.stop_reason as string) === "refusal") return ""; // si Haiku se niega, queda la memoria anterior
   const b = r.content.find(x => x.type === "text");
   return b && b.type === "text" ? b.text.trim() : "";
 }
@@ -1351,6 +1436,9 @@ async function summarizeConversation(customerId: number, conversationId: number,
   while (cut < fresh.length && fresh[cut]!.role !== "user") cut++;
   const old = fresh.slice(0, cut);
   if (!old.length) return;
+  // Con memoria unificada no hace falta otro resumen (ni otra llamada): solo se
+  // avanza el corte para poder limpiar del servidor lo que la memoria ya cubre.
+  if (getConvMemory(conversationId)?.memory.trim()) { setSummary(conversationId, old[old.length - 1]!.id, conv.summary); return; }
   const summary = await cheapText(customerId, "compact", source,
     "Resumes conversaciones para poder continuarlas sin releerlas. Escribe en español, en viñetas breves: el tema, datos y decisiones importantes, lo que el cliente pidió, lo que ya se le respondió (lo esencial, incluido código clave si hace falta para seguir) y lo que quedó pendiente. Nada de relleno. Nunca incluyas contraseñas, PIN, códigos de verificación ni números de tarjeta. Máximo 1200 caracteres.",
     (conv.summary ? `Resumen anterior:\n${conv.summary}\n\n` : "") + `Mensajes nuevos a resumir:\n${transcript(old, 24_000)}`,
@@ -1403,6 +1491,120 @@ export async function updateMemory(customerId: number, conversationId: number, s
     600);
   if (next) setMemory(customerId, next.slice(0, MEMORY_MAX));
 }
+
+// ── Memoria unificada por conversación ──
+// Un documento corto y estructurado por chat/proyecto. Se actualiza de forma
+// INCREMENTAL con Haiku (memoria anterior + último intercambio; nunca relee
+// todo) después de cada respuesta. Su costo se cobra al cliente como el resto.
+const CONV_MEM_MAX = 5_200;        // ~1500 tokens
+const CONV_MEM_TARGET = 3_600;     // a esto se condensa
+const memJobs = new Map<number, Promise<unknown>>();
+
+async function waitMemoryJob(conversationId: number): Promise<void> {
+  const job = memJobs.get(conversationId);
+  if (!job) return;
+  await Promise.race([job, new Promise(r => setTimeout(r, 12_000))]).catch(() => {});
+}
+
+const CONV_MEM_RULES = (code: boolean) => [
+  "Mantienes la MEMORIA de UNA conversación (un chat o proyecto) de un asistente, para que pueda continuar sin releer los mensajes viejos. Es un documento corto y estructurado en español, con SOLO estas secciones (omite las vacías):",
+  "## Objetivo — qué quiere lograr el cliente en este chat/proyecto (1-3 líneas).",
+  "## Decisiones — decisiones tomadas y preferencias para este chat (viñetas).",
+  "## Hecho — lo ya hecho/respondido (lo esencial).",
+  "## Pendiente — lo que falta o el cliente aún no confirmó.",
+  "## Datos del cliente — datos clave que el cliente dio para este chat (nombres de proyecto, cifras, tecnologías, gustos).",
+  ...(code ? ["## Archivos — índice, una línea por archivo: `ruta — qué hace`. Un archivo entregado de nuevo se actualiza, no se duplica. No pegues código."] : ["Si el chat produjo archivos, menciónalos en «Hecho» (nombre y para qué), sin pegar su contenido."]),
+  "Devuelve SOLO la memoria actualizada, con viñetas cortas y sin relleno, máximo 3000 caracteres. Junta lo anterior con lo nuevo, quita lo obsoleto o repetido. Si no hay nada nuevo, devuelve la memoria anterior tal cual.",
+  "NUNCA guardes contraseñas, PIN, códigos de verificación, números de tarjeta o de documento, ni claves de API.",
+].join("\n");
+
+async function condenseConvMemory(customerId: number, text: string, source: UsageSource): Promise<string> {
+  if (text.length <= CONV_MEM_MAX) return text;
+  const c = await cheapText(customerId, "compact", source,
+    `Condensa esta memoria de conversación a máximo ${CONV_MEM_TARGET} caracteres conservando sus secciones (## Objetivo, ## Decisiones, ## Hecho, ## Pendiente, ## Datos del cliente, ## Archivos). Une lo repetido, quita lo menos importante o ya resuelto. Devuelve SOLO la memoria.`,
+    text.slice(0, 20_000), 1000);
+  return (c || text).slice(0, CONV_MEM_MAX);
+}
+
+const exchangeText = (m: AiMessage, max: number) =>
+  `${m.role === "user" ? "Cliente" : "Manguito"}: ${stripFileBlocks(m.text).trim().slice(0, max)}${attachmentsNote(m) ? ` [adjuntó: ${attachmentsNote(m)}]` : ""}`;
+
+/** Después de una respuesta: memoria anterior + último intercambio → memoria nueva. */
+export async function updateConvMemory(customerId: number, conversationId: number, source: UsageSource): Promise<void> {
+  const conv = getConversation(customerId, conversationId);
+  if (!conv) return;
+  const msgs = listMessages(conversationId);
+  const last = msgs[msgs.length - 1];
+  if (!last || last.role !== "assistant" || !last.text.trim()) return;
+  const prev = getConvMemory(conversationId);
+  const userMsg = [...msgs].reverse().find(m => m.role === "user");
+  if (!userMsg) return;
+  // Conversación que ya existía sin memoria: se siembra con el resumen y lo reciente.
+  const seed = !prev?.memory.trim();
+  const recent = seed ? msgs.slice(-8) : [userMsg, last];
+  const delivered = extractFiles(last.text).map(f => f.path);
+  const files = listConvFiles(conversationId);
+  const next = await cheapText(customerId, "memory", source,
+    CONV_MEM_RULES(conv.mode === "code"),
+    [
+      `Memoria anterior:\n${prev?.memory.trim() || (conv.summary ? "(resumen previo)\n" + conv.summary : "(vacía)")}`,
+      `\n${seed ? "Mensajes recientes" : "Último intercambio"}:\n${recent.map(m => exchangeText(m, 2500)).join("\n")}`,
+      ...(delivered.length ? [`\nArchivos que se entregaron en esta respuesta (ya guardados completos en el servidor): ${delivered.join(", ")}`] : []),
+      ...(conv.mode === "code" && files.length ? [`Rutas del proyecto ahora: ${files.map(f => f.path).join(", ")}`] : []),
+    ].join("\n"),
+    1100);
+  if (!next) return;
+  setConvMemory(conversationId, await condenseConvMemory(customerId, next, source));
+}
+
+/**
+ * «Compactar ahora»: rehace la memoria condensada y, desde ahí, solo se envía
+ * memoria + últimos 2 mensajes. `pending`: el último mensaje es del cliente y
+ * aún no tiene respuesta (compactación automática): no entra en la memoria.
+ */
+export async function compactMemory(customerId: number, conversationId: number, source: UsageSource, pending = false): Promise<boolean> {
+  const conv = getConversation(customerId, conversationId);
+  if (!conv) return false;
+  const all = listMessages(conversationId);
+  const msgs = pending && all.length && all[all.length - 1]!.role === "user" ? all.slice(0, -1) : all;
+  const prev = getConvMemory(conversationId);
+  const since = msgs.filter(m => m.id > Math.max(conv.summaryUpto, prev?.ctxFrom ?? 0) && (m.text.trim() || m.files.length)).slice(-12);
+  const out = await cheapText(customerId, "compact", source,
+    CONV_MEM_RULES(conv.mode === "code") + `\nAhora CONDENSA: la memoria debe quedar en máximo ${CONV_MEM_TARGET} caracteres, solo lo que hace falta para seguir.`,
+    [
+      `Memoria actual:\n${prev?.memory.trim() || (conv.summary ? "(resumen previo)\n" + conv.summary : "(vacía)")}`,
+      ...(since.length ? [`\nMensajes recientes aún no condensados:\n${since.map(m => exchangeText(m, 1500)).join("\n")}`] : []),
+      ...(conv.mode === "code" ? [`\nRutas del proyecto: ${listConvFiles(conversationId).map(f => f.path).join(", ") || "(ninguna)"}`] : []),
+    ].join("\n"),
+    1000);
+  if (!out) return false;
+  const mem = out.slice(0, CONV_MEM_MAX);
+  // Desde aquí solo viajan los últimos 2 mensajes ya respondidos.
+  const before = msgs.length > 2 ? msgs[msgs.length - 3]! : null;
+  setConvMemory(conversationId, mem, before ? before.id : 0);
+  return true;
+}
+
+export function getConversationMemoryView(customerId: number, conversationId: number): { memory: string; updatedAt: string; files: { path: string; lines: number }[]; tokens: number } | null {
+  const conv = getConversation(customerId, conversationId);
+  if (!conv) return null;
+  const m = getConvMemory(conversationId);
+  const files = listConvFiles(conversationId);
+  return {
+    memory: m?.memory ?? "",
+    updatedAt: m?.updatedAt ?? "",
+    files: files.map(f => ({ path: f.path, lines: f.code.split("\n").length })),
+    tokens: estTokens((m?.memory ?? "").length),
+  };
+}
+
+export function getConversationFiles(customerId: number, conversationId: number): { path: string; lang: string; code: string }[] {
+  if (!getConversation(customerId, conversationId)) return [];
+  return listConvFiles(conversationId).map(f => ({ path: f.path, lang: f.lang, code: f.code }));
+}
+
+export function isChatBusy(customerId: number): boolean { return activeChats.has(customerId); }
+export function currentSource(customerId: number): UsageSource { return currentSourceKind(customerId); }
 
 export function getMemory(customerId: number): string {
   return customerState(customerId).memory;

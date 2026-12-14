@@ -54,6 +54,28 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at);
   CREATE INDEX IF NOT EXISTS idx_ai_usage_customer ON ai_usage(customer_id, created_at);
 `);
+// Memoria unificada por conversación (objetivo, decisiones, hecho, pendiente,
+// datos del cliente e índice de archivos) y estado del proyecto: la última
+// versión de cada archivo con ruta que la IA entregó. Ver manguito.service.ts.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_conv_memory (
+    conversation_id INTEGER PRIMARY KEY,
+    memory          TEXT    NOT NULL DEFAULT '',
+    ctx_from        INTEGER NOT NULL DEFAULT 0,   -- solo se mandan mensajes con id > ctx_from
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS ai_conv_files (
+    conversation_id INTEGER NOT NULL,
+    path            TEXT    NOT NULL,
+    lang            TEXT    NOT NULL DEFAULT '',
+    code            TEXT    NOT NULL DEFAULT '',
+    version         INTEGER NOT NULL DEFAULT 1,
+    msg_id          INTEGER NOT NULL DEFAULT 0,   -- mensaje de la IA que lo entregó por última vez
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (conversation_id, path)
+  );
+`);
+
 // Resumen de lo ya compactado de cada conversación (ver compactación en
 // manguito.service.ts): los mensajes viejos se borran y queda su resumen.
 {
@@ -249,6 +271,8 @@ export const deleteConversation = db.transaction((customerId: number, id: number
   if (!getConversation(customerId, id)) return null;
   const images = listMessages(id).flatMap(attachmentIds);
   db.prepare(`DELETE FROM ai_messages WHERE conversation_id = ?`).run(id);
+  db.prepare(`DELETE FROM ai_conv_memory WHERE conversation_id = ?`).run(id);
+  db.prepare(`DELETE FROM ai_conv_files WHERE conversation_id = ?`).run(id);
   db.prepare(`DELETE FROM ai_conversations WHERE id = ?`).run(id);
   return images;
 });
@@ -620,6 +644,8 @@ export const deleteAllConversations = db.transaction((customerId: number): strin
   const images: string[] = [];
   for (const id of ids) images.push(...listMessages(id).flatMap(attachmentIds));
   db.prepare(`DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE customer_id = ?)`).run(customerId);
+  db.prepare(`DELETE FROM ai_conv_memory WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE customer_id = ?)`).run(customerId);
+  db.prepare(`DELETE FROM ai_conv_files WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE customer_id = ?)`).run(customerId);
   db.prepare(`DELETE FROM ai_conversations WHERE customer_id = ?`).run(customerId);
   const orphan = (db.prepare(`SELECT id FROM ai_uploads WHERE customer_id = ?`).all(customerId) as { id: string }[]).map(r => r.id);
   return [...new Set([...images, ...orphan])];
@@ -726,3 +752,42 @@ export function walletsForNotices(): WalletNoticeRow[] {
 export function setWalletNotice(customerId: number, field: "notice_expiring" | "notice_expired" | "notice_low" | "notice_out", value: number): void {
   db.prepare(`UPDATE ai_wallets SET ${field} = ? WHERE customer_id = ?`).run(value, customerId);
 }
+
+
+// ── Memoria unificada y estado del proyecto (por conversación) ──
+
+export type ConvMemory = { memory: string; ctxFrom: number; updatedAt: string };
+export type ConvFile = { path: string; lang: string; code: string; version: number; msgId: number };
+
+export function getConvMemory(conversationId: number): ConvMemory | null {
+  return (db.prepare(`SELECT memory, ctx_from AS ctxFrom, updated_at AS updatedAt FROM ai_conv_memory WHERE conversation_id = ?`).get(conversationId) as ConvMemory | undefined) ?? null;
+}
+
+/** Guarda la memoria; `ctxFrom` solo se toca si se pasa (compactar). */
+export function setConvMemory(conversationId: number, memory: string, ctxFrom?: number): void {
+  db.prepare(`
+    INSERT INTO ai_conv_memory (conversation_id, memory, ctx_from) VALUES (?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET memory = excluded.memory,
+      ctx_from = CASE WHEN ? IS NULL THEN ai_conv_memory.ctx_from ELSE MAX(ai_conv_memory.ctx_from, ?) END,
+      updated_at = datetime('now')
+  `).run(conversationId, memory, ctxFrom ?? 0, ctxFrom ?? null, ctxFrom ?? null);
+}
+
+export function listConvFiles(conversationId: number): ConvFile[] {
+  return db.prepare(`SELECT path, lang, code, version, msg_id AS msgId FROM ai_conv_files WHERE conversation_id = ? ORDER BY path`).all(conversationId) as ConvFile[];
+}
+
+/** Guarda la última versión de cada archivo (solo versión actual) y recorta al tope. */
+export const upsertConvFiles = db.transaction((conversationId: number, msgId: number, files: { path: string; lang: string; code: string }[], maxFiles: number): void => {
+  const up = db.prepare(`
+    INSERT INTO ai_conv_files (conversation_id, path, lang, code, msg_id) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(conversation_id, path) DO UPDATE SET lang = excluded.lang, code = excluded.code,
+      version = ai_conv_files.version + 1, msg_id = excluded.msg_id, updated_at = datetime('now')
+  `);
+  for (const f of files) up.run(conversationId, f.path, f.lang, f.code, msgId);
+  // Pasado el tope se van los menos recientes.
+  db.prepare(`
+    DELETE FROM ai_conv_files WHERE conversation_id = ? AND path NOT IN (
+      SELECT path FROM ai_conv_files WHERE conversation_id = ? ORDER BY msg_id DESC, path LIMIT ?)
+  `).run(conversationId, conversationId, maxFiles);
+});

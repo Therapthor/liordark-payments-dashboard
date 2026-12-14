@@ -258,6 +258,7 @@
     for (const m of list) box.appendChild(m.role === "user" ? userMessageEl(m) : assistantMessageEl(m));
     $("mg-hello").hidden = list.length > 0 || !!(conv && conv.compacted > 0);
     $("mg-share").hidden = !state.convId;
+    $("mg-chatmem-btn").hidden = !state.convId;
     scrollToEnd(true);
     refreshFiles();
   }
@@ -348,6 +349,7 @@
       state.convId = data.conversation.id;
       applyMode(data.conversation.mode === "code" ? "code" : "chat");
       $("mg-title").textContent = data.conversation.title || "Manguito Pro";
+      state.serverFiles = Array.isArray(data.files) ? data.files : [];
       renderMessages(data.messages || [], data.conversation);
       renderConversations();
       try { localStorage.setItem("mg_conv", String(state.convId)); } catch { /* sin storage */ }
@@ -357,6 +359,7 @@
   function newConversation() {
     if (state.streaming) return;
     state.convId = null;
+    state.serverFiles = [];
     showView("chat");
     $("mg-title").textContent = state.mode === "code" ? "Manguito Code" : "Manguito Pro";
     renderMessages([]);
@@ -424,8 +427,8 @@
     $("mg-composer").hidden = v !== "chat";
     $("mg-plans").hidden = v !== "plans";
     $("mg-gate").hidden = v !== "gate";
-    if (v !== "chat") { $("mg-banner").hidden = true; $("mg-share").hidden = true; }
-    else { $("mg-share").hidden = !state.convId; renderBanner(); }
+    if (v !== "chat") { $("mg-banner").hidden = true; $("mg-share").hidden = true; $("mg-chatmem-btn").hidden = true; }
+    else { $("mg-share").hidden = !state.convId; $("mg-chatmem-btn").hidden = !state.convId; renderBanner(); }
   }
 
   function gate(title, text, loginBtn, keyBtn) {
@@ -746,7 +749,11 @@
   function projectFiles() {
     if (!window.MangoCode) return [];
     const texts = [...$("mg-messages").querySelectorAll(".mg-msg.assistant")].map(el => el._raw || "");
-    return window.MangoCode.latestFiles(texts);
+    // Primero lo que guarda el servidor (por si los mensajes viejos ya se limpiaron);
+    // lo que aparece en pantalla es más reciente y lo reemplaza.
+    const map = new Map((state.serverFiles || []).map(f => [f.path, f]));
+    for (const f of window.MangoCode.latestFiles(texts)) map.set(f.path, f);
+    return [...map.values()];
   }
   let openedFile = null;
   function refreshFiles(fromResponse) {
@@ -891,6 +898,7 @@
               loadConversations();
               $("mg-title").textContent = (text || "Imagen").slice(0, 60);
               $("mg-share").hidden = false;
+              $("mg-chatmem-btn").hidden = false;
             }
             schedule();
           } else if (ev.type === "text") {
@@ -1142,6 +1150,50 @@
       catch (err) { toast(err.message); }
     });
   }
+
+  // ── Memoria de ESTE chat (solo lectura) + «Compactar ahora» ──
+  const memAgo = iso => {
+    const t = Date.parse(String(iso || "").replace(" ", "T") + "Z");
+    if (!isFinite(t)) return "";
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    return m < 1 ? "hace un momento" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`;
+  };
+  async function openChatMemory() {
+    if (!state.convId) { toast("Primero escribe algo en este chat."); return; }
+    const cid = state.convId;
+    const body = openModal(`<h2 id="mg-modal-title">🧠 Memoria de este chat</h2>
+      <p class="mg-muted">Es lo que Manguito recuerda de esta conversación; con esto (y los últimos mensajes) responde sin releer todo y gasta menos. Solo lectura.</p>
+      <div class="mg-cmem-meta" id="mg-cmem-meta"></div>
+      <div class="mg-mem-text" id="mg-cmem-text">Cargando…</div>
+      <details class="mg-cmem-files" id="mg-cmem-files" hidden><summary id="mg-cmem-files-n"></summary><ul id="mg-cmem-files-ul"></ul></details>
+      <p class="mg-err" id="mg-cmem-err"></p>
+      <div class="mg-modal-actions"><button class="mg-btn-ghost" type="button" id="mg-cmem-compact">Compactar ahora</button><button class="mg-btn-solid" type="button" data-close>Cerrar</button></div>`);
+    body.querySelector("[data-close]").addEventListener("click", closeModal);
+    const show = v => {
+      $("mg-cmem-text").textContent = v.memory || "Todavía no hay memoria: se arma sola después de la primera respuesta 🥭";
+      const bits = [];
+      if (v.memory) bits.push(`~${v.tokens} tokens`);
+      if (v.updatedAt) bits.push("actualizada " + memAgo(v.updatedAt));
+      $("mg-cmem-meta").innerHTML = bits.map(b => `<span>${esc(b)}</span>`).join("");
+      const files = v.files || [];
+      $("mg-cmem-files").hidden = !files.length;
+      $("mg-cmem-files-n").textContent = `📁 ${files.length} archivo(s) guardados en el proyecto`;
+      $("mg-cmem-files-ul").innerHTML = files.map(f => `<li>${esc(f.path)} · ${Number(f.lines) || 0} líneas</li>`).join("");
+      $("mg-cmem-compact").disabled = !v.memory;
+    };
+    try { show(await api("/conversations/" + cid + "/memory")); }
+    catch (err) { $("mg-cmem-text").textContent = err.message; $("mg-cmem-compact").disabled = true; }
+    $("mg-cmem-compact").addEventListener("click", async e => {
+      const b = e.currentTarget;
+      b.disabled = true; b.textContent = "Compactando…"; $("mg-cmem-err").textContent = "";
+      try {
+        const v = await api("/conversations/" + cid + "/compact", jsonBody("POST", {}));
+        show(v); toast("✓ Memoria compactada");
+      } catch (err) { $("mg-cmem-err").textContent = err.message; }
+      b.textContent = "Compactar ahora"; b.disabled = false;
+    });
+  }
+  $("mg-chatmem-btn").addEventListener("click", openChatMemory);
 
   // ── Borrar todo el historial ──
   function openWipe() {
