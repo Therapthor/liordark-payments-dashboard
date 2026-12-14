@@ -102,15 +102,21 @@
   async function loadHistory() {
     const box = $("pr-history");
     try {
-      const { items } = await call("GET", "/historial");
-      if (!items.length) { box.innerHTML = `<p class="panel-hint">Todavía no hay prorrateos.</p>`; return; }
+      const { items, usos = [] } = await call("GET", "/historial");
+      const usosHtml = usos.length ? `<h3 style="margin:16px 0 6px;font-size:14px">Uso del saldo en compras</h3><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="text-align:left"><th>Fecha</th><th>Celular</th><th>Detalle</th><th>Monto</th></tr></thead><tbody>` +
+        usos.map(u => `<tr style="border-top:1px solid var(--mp-line,#eee)"><td>${esc(String(u.createdAt).slice(0, 16))}</td>
+          <td>${/^000\d{8}$/.test(u.phone) ? "solo-correo" : esc(u.phone)}</td>
+          <td>${u.kind === "uso" ? (u.note === "Compra pagada con saldo" ? "💰 Compra pagada con saldo" : "🥭 Descuento en compra") : "↩️ " + esc(u.note)}${u.orderName ? ` <small>${esc(u.orderName)}</small>` : ""}</td>
+          <td>${soles(u.amount)}</td></tr>`).join("") + `</tbody></table></div>` : "";
+      if (!items.length) { box.innerHTML = `<p class="panel-hint">Todavía no hay prorrateos.</p>` + usosHtml; return; }
       box.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
         <thead><tr style="text-align:left"><th>Fecha</th><th>Tipo</th><th>Celular</th><th>Plataforma</th><th>Días</th><th>Monto</th><th>WhatsApp</th></tr></thead><tbody>` +
         items.map(p => `<tr data-id="${p.id}" data-url="${esc(p.waUrl)}" style="border-top:1px solid var(--mp-line,#eee)">
           <td>${esc(String(p.createdAt).slice(0, 10))}</td><td>${p.wholesalerId != null ? "Mayorista " + esc(p.wholesalerName) : p.platform === "Manguito Pro" ? "Manguito Pro" : "Tienda"}</td><td>${/^000\d{8}$/.test(p.phone) ? "solo-correo" : esc(p.phone)}</td>
           <td>${esc(p.platform)}</td><td>${p.daysLeft}</td><td>${soles(p.amount)}</td>
           <td>${p.waUrl ? `${p.waSentAt ? "✅ Enviado" : "⏳ Pendiente"} <button type="button" class="btn-secondary btn-sm" data-act="wa">💬</button>` : "🔔 Campanita"}</td></tr>`).join("") +
-        `</tbody></table></div>`;
+        `</tbody></table></div>` + usosHtml;
     } catch (e) { box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
   }
 

@@ -1120,7 +1120,8 @@
   }
   function creditPrice(price) {
     const base = parseFloat(String(price || "").replace(",", "."));
-    if (!(storeCredit > 0) || !(base > 1)) return null;
+    if (!(storeCredit > 0) || !(base > 0)) return null;
+    if (storeCredit + 0.001 >= base) return { total: 0, used: base, full: true };
     const total = Math.max(Math.round((base - storeCredit) * 100) / 100, 1);
     const used = Math.round((base - total) * 100) / 100;
     return used > 0 ? { total, used } : null;
@@ -1374,10 +1375,10 @@
           <span class="product-title">${escapeHtml(title)}</span>
           ${stockHtml}
           ${pr ? promoTimerHtml(pr, "promo-timer-card") + promoBarHtml(pr) : ""}
-          ${cp ? `<span class="credit-chip">🥭 −S/ ${cp.used.toFixed(2)} con tu saldo</span>` : ""}
+          ${cp ? `<span class="credit-chip">${cp.full ? "🥭 Pagas con tu saldo" : "🥭 −S/ " + cp.used.toFixed(2) + " con tu saldo"}</span>` : ""}
           <div class="product-buy-row">
             ${cp
-              ? `<span class="product-price-big product-price-credit"><s>S/ ${escapeHtml(shown)}</s><small>S/</small>${escapeHtml(cp.total.toFixed(2))}</span>`
+              ? `<span class="product-price-big product-price-credit"><s>S/ ${escapeHtml(shown)}</s>${cp.full ? "<small>Con tu saldo</small>" : "<small>S/</small>" + escapeHtml(cp.total.toFixed(2))}</span>`
               : pr
                 ? `<span class="product-price-big product-price-promo"><s class="promo-old">S/ ${escapeHtml(p.price)}</s><span><small>S/</small>${escapeHtml(pr.price)}</span></span>`
                 : `<span class="product-price-big"><small>S/</small>${escapeHtml(p.price)}</span>`}
@@ -1931,9 +1932,14 @@
     document.getElementById("detail-title").textContent = title;
     document.getElementById("detail-annual").hidden = !isAnnual(item);
     renderDesc(document.getElementById("detail-desc"), desc);
+    // Precio vigente (con promo) para saber si el saldo a favor lo cubre entero.
+    let detailEffPrice = 0;
+    let repaintBuyLabel = () => {};
     const setDetailPrice = (base, months) => {
       const el = document.getElementById("detail-price");
       const pr = kind === "platform" && (!months || months === 1) ? promoLive(item) : null;
+      detailEffPrice = parseFloat(String(pr ? pr.price : base).replace(",", ".")) || 0;
+      setTimeout(() => repaintBuyLabel(), 0);
       el.innerHTML = pr
         ? `<s class="promo-old">S/ ${escapeHtml(base)}</s> <b class="promo-new">S/ ${escapeHtml(pr.price)}</b> <span class="promo-flag">🔥 Promo</span>` + `<span class="promo-detail-timer">${promoTimerHtml(pr, "promo-timer-card")}</span>`
         : "S/ " + escapeHtml(base);
@@ -1980,8 +1986,12 @@
       noteEl.hidden = !out;
       if (out) noteEl.innerHTML = CLOCK_SVG + "<span><b>Subiendo stock.</b> Vuelve en un rato: apenas esté listo podrás comprarlo.</span>";
       buyBtn.disabled = out;
-      buyBtn.textContent = out ? "Subiendo stock" : "Comprar";
       buyBtn.classList.toggle("is-soon", out);
+      repaintBuyLabel = () => {
+        const full = !out && kind === "platform" && storeCredit > 0 && detailEffPrice > 0 && storeCredit + 0.001 >= detailEffPrice;
+        buyBtn.textContent = out ? "Subiendo stock" : full ? "Pagar con mi saldo (S/ " + detailEffPrice.toFixed(2) + ")" : "Comprar";
+      };
+      repaintBuyLabel();
       const imgWrap = document.getElementById("detail-img-wrap");
       const oldBell = imgWrap.querySelector(".sa-bell");
       if (oldBell) oldBell.remove();
@@ -2554,9 +2564,13 @@
     }
   }
 
+  let paidWithCreditFlow = false;
   async function startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve, platformLabel }) {
     const modal = document.getElementById("checkout-modal");
     modal.hidden = false;
+    paidWithCreditFlow = false;
+    const lp0 = document.querySelector("#checkout-loading p");
+    if (lp0) lp0.textContent = "Preparando tu orden…";
     showCheckoutState("loading");
 
     let targetNewAccounts = 1;
@@ -2573,6 +2587,22 @@
       const order = await api("/checkout", { method: "POST", body });
       activeSaleCode = null;
       adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.orderName);
+
+      // Pagado entero con saldo: sin QR ni Yape. El servidor ya descontó y entregó.
+      if (order.paidWithCredit) {
+        storeCredit = Math.max(0, storeCredit - (Number(order.creditUsed) || 0));
+        paidWithCreditFlow = true;
+        const fresh = (await api("/dashboard")).accounts || [];
+        cachedDashboard = fresh;
+        if (fresh.length >= beforeAccounts.length + targetNewAccounts) {
+          showCheckoutSuccess(diffNewAccounts(beforeAccounts, fresh));
+        } else {
+          const lp = document.querySelector("#checkout-loading p");
+          if (lp) lp.textContent = "Pagado con tu saldo. Entregando tu cuenta…";
+          startPolling(beforeAccounts, targetNewAccounts, null);
+        }
+        return;
+      }
 
       await ensureYapeInfo();
 
@@ -2841,6 +2871,11 @@
 
   function showCheckoutSuccess(newAccounts) {
     adPurchaseDone();
+    const sh = document.querySelector("#checkout-success .checkout-success-header h2");
+    const sp = document.querySelector("#checkout-success .checkout-success-header p");
+    if (sh) sh.textContent = paidWithCreditFlow ? "¡Compra confirmada!" : "¡Listo!";
+    if (sp) sp.textContent = (paidWithCreditFlow ? "Pagaste con tu saldo a favor. " : "") + "Copia tus datos — guárdalos, por si los necesitas después";
+    paidWithCreditFlow = false;
     const container = document.getElementById("checkout-success-accounts");
     container.innerHTML = newAccounts.map(successAccountHtml).join("");
     wireSuccessCopyButtons(container, newAccounts);

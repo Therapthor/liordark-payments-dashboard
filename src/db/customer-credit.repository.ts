@@ -139,6 +139,53 @@ export function settleHold(orderName: string): boolean {
   return run();
 }
 
+/** Compra pagada entera con saldo: descuenta de una vez (movimiento 'uso' ligado a la
+ *  orden). Atómico e idempotente: el índice único por orden impide gastar dos veces y
+ *  el saldo se revisa dentro de la misma transacción. Devuelve false si ya estaba
+ *  descontada o no alcanza. */
+export function debitCreditForOrder(phone: string, orderName: string, amount: number): "ok" | "dup" | "insufficient" {
+  const run = db.transaction((): "ok" | "dup" | "insufficient" => {
+    if (db.prepare(`SELECT 1 FROM customer_credit_ledger WHERE order_name = ? AND kind = 'uso'`).get(orderName)) return "dup";
+    if (creditBalance(phone) + 0.001 < amount) return "insufficient";
+    addCreditMovement(phone, -amount, "uso", { orderName, note: "Compra pagada con saldo" });
+    db.prepare(`DELETE FROM customer_credit_holds WHERE order_name = ?`).run(orderName);
+    return "ok";
+  });
+  return run();
+}
+
+/** Devuelve el saldo de una compra pagada con saldo que no se pudo entregar. Una sola vez. */
+export function refundCreditForOrder(orderName: string, note = "Devolución: la compra no se pudo entregar"): number {
+  const run = db.transaction(() => {
+    const used = db.prepare(`SELECT phone, amount FROM customer_credit_ledger WHERE order_name = ? AND kind = 'uso' AND note = 'Compra pagada con saldo'`).get(orderName) as { phone: string; amount: number } | undefined;
+    if (!used) return 0;
+    if (db.prepare(`SELECT 1 FROM customer_credit_ledger WHERE order_name = ? AND kind = 'ajuste' AND note LIKE 'Devolución%'`).get(orderName)) return 0;
+    const back = r2(-used.amount);
+    addCreditMovement(used.phone, back, "ajuste", { orderName, note });
+    return back;
+  });
+  return run();
+}
+
+/** Usos del saldo y devoluciones recientes (historial del panel), el más nuevo primero. */
+export function listCreditUses(limit = 100): { id: number; phone: string; amount: number; kind: string; orderName: string; note: string; createdAt: string }[] {
+  return (db.prepare(`
+    SELECT id, phone, amount, kind, COALESCE(order_name,'') AS orderName, note, created_at AS createdAt
+    FROM customer_credit_ledger WHERE kind = 'uso' OR (kind = 'ajuste' AND order_name IS NOT NULL)
+    ORDER BY id DESC LIMIT ?
+  `).all(limit) as any[]);
+}
+
+/** Compras pagadas con saldo de un día (fecha Lima), para el historial de ventas. */
+export function listCreditUsesForDate(date: string): { phone: string; amount: number; orderName: string; note: string; createdAt: string }[] {
+  return (db.prepare(`
+    SELECT phone, -amount AS amount, COALESCE(order_name,'') AS orderName, note, created_at AS createdAt
+    FROM customer_credit_ledger
+    WHERE kind = 'uso' AND amount < 0 AND date(created_at, '-5 hours') = ?
+    ORDER BY id DESC
+  `).all(date) as any[]);
+}
+
 /** Barrido: convierte las reservas cuya orden ya está pagada y borra las de más de 2 días sin pago. */
 export function settlePaidHolds(): number {
   const holds = db.prepare(`SELECT order_name FROM customer_credit_holds`).all() as { order_name: string }[];

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { searchClient, applyProrrateo, applyManguitoProrrateo, resolveClientKey, waUrlFor, balanceOf, DEFAULT_REASON } from "../services/prorrateo.service";
-import { listProrrateos, markProrrateoWaSent, adjustCredit } from "../db/customer-credit.repository";
+import { listProrrateos, markProrrateoWaSent, adjustCredit, listCreditUses } from "../db/customer-credit.repository";
 import { findWholesalerById } from "../db/wholesaler.repository";
 
 // Configuración › 💸 Prorrateo. Se monta con requireAuth (src/index.ts).
@@ -39,7 +39,7 @@ router.post("/aplicar", (req, res) => {
 
 router.get("/historial", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ items: listProrrateos(200).map(p => ({ ...p, waUrl: waUrlFor(p), balance: balanceOf(p), wholesalerName: p.wholesalerId != null ? (findWholesalerById(p.wholesalerId)?.displayName || "Mayorista") : "" })) });
+  res.json({ usos: listCreditUses(100), items: listProrrateos(200).map(p => ({ ...p, waUrl: waUrlFor(p), balance: balanceOf(p), wholesalerName: p.wholesalerId != null ? (findWholesalerById(p.wholesalerId)?.displayName || "Mayorista") : "" })) });
 });
 
 router.post("/:id/whatsapp-enviado", (req, res) => {

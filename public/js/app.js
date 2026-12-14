@@ -1935,6 +1935,11 @@
       `;
     }
 
+    const cs = Array.isArray(info.creditSales) ? info.creditSales : [];
+    if (cs.length) {
+      body.insertAdjacentHTML("beforeend", `<div class="day-detail-row"><span><b>💰 Compras pagadas con saldo</b><br><small>No suman al total del día (no es dinero que entró)</small></span><b></b></div>` +
+        cs.map(c => `<div class="day-detail-row"><span>${fmtTime(c.createdAt)} · …${escapeHtml(String(c.phone).slice(-3))}<br><small>${c.note === "Compra pagada con saldo" ? "Pagada entera con saldo" : "Descuento de saldo en la compra"}${c.orderName ? " · " + escapeHtml(c.orderName) : ""}</small></span><b>${moneyValueHtml(fmtMoney(c.amount))}</b></div>`).join(""));
+    }
     document.getElementById("day-modal").hidden = false;
   }
 

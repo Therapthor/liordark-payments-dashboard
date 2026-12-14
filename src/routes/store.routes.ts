@@ -54,10 +54,10 @@ import { plansFor, planFor, savePlanOrder, money } from "../services/plans.servi
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { suspiciousReason, autoBlockCustomer, clientIp } from "../services/security.service";
 import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
-import { availableCredit, creditBalance, holdCredit, settleHold, releaseCustomerHolds } from "../db/customer-credit.repository";
+import { availableCredit, creditBalance, holdCredit, settleHold, releaseCustomerHolds, debitCreditForOrder, refundCreditForOrder } from "../db/customer-credit.repository";
 import { saleLinkStatus, saleLinkForCustomer } from "./sale-links.routes";
 import { findSaleLink, saleLinkState, isSaleLinkUsable, addSaleLinkOrder } from "../db/sale-links.repository";
-import { saveStoreWebOrder, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
+import { saveStoreWebOrder, isOrderDelivered, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
 import { listPublishedReviews, publishedReviewsSummary, getCustomerReview, saveCustomerReview, cleanReviewInput, getStoreSections } from "../db/reviews.repository";
 
 
@@ -997,6 +997,79 @@ router.post("/notifications/clear", (req, res) => {
   res.json({ ok: true });
 });
 
+// ── Pago total con saldo a favor ──
+const creditCheckoutLocks = new Set<number>(); // un solo pago con saldo a la vez por cliente (doble clic / dos pestañas)
+
+async function payCheckoutWithCredit(res: any, o: {
+  customerId: number; phone: string; platform: string; plan: ReturnType<typeof planFor> | null;
+  unitPlanPrice?: number | undefined; promoPrice?: number | undefined; price: number; clientEmail?: string | undefined; clientPassword?: string | undefined;
+}) {
+  const headers = { "x-dashboard-key": env.DASHBOARD_API_KEY };
+  // 1) El pedido se crea igual que para Yape (el bot calcula/valida).
+  let orderName = "";
+  try {
+    const created = await axios.post(env.BOT_BASE_URL + "/api/web-orders", {
+      phone: normalizePeruPhone(o.phone), ...emailOnlyFlag(o.phone),
+      platform: o.platform, clientEmail: o.clientEmail, clientPassword: o.clientPassword,
+      ...(o.plan ? { planPrice: o.unitPlanPrice, planMonths: o.plan.months } : o.promoPrice !== undefined ? { planPrice: o.promoPrice } : {}),
+    }, { headers, timeout: 15_000 });
+    orderName = String(created.data?.orderName || "");
+  } catch (err: any) {
+    return res.status(err?.response?.status || 502).json({ message: err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo." });
+  }
+  if (!orderName) return res.status(502).json({ message: "No se pudo crear la orden. Intenta de nuevo." });
+  const clearOrder = () => axios.post(env.BOT_BASE_URL + "/api/dashboard/orders/" + encodeURIComponent(orderName) + "/clear", {}, { headers, timeout: 10_000 }).catch(() => {});
+
+  // 2) Descuento atómico (una sola vez por orden; revisa el saldo dentro de la transacción).
+  let debit: "ok" | "dup" | "insufficient";
+  try { debit = debitCreditForOrder(o.phone, orderName, o.price); } catch (err) { console.error("saldo (descuento):", err); debit = "insufficient"; }
+  if (debit !== "ok") {
+    await clearOrder();
+    return res.status(409).json({ message: "Tu saldo cambió. Vuelve a intentar la compra." });
+  }
+  try { saveStoreWebOrder(orderName, o.customerId); } catch (err) { console.error("store_web_orders:", err); }
+
+  // 3) Entrega inmediata por el mismo camino de un pago confirmado.
+  let status = "";
+  try {
+    const r = await axios.post(env.BOT_BASE_URL + "/api/dashboard/orders/" + encodeURIComponent(orderName) + "/pay-with-credit", {}, { headers, timeout: 100_000 });
+    status = String(r.data?.status || "");
+  } catch (err: any) {
+    const d = err?.response?.data;
+    if (d && typeof d.status === "string") status = d.status;
+    else if (err?.response) status = "failed"; // el bot respondió con error (ej. endpoint aún no desplegado): no entregó
+    else {
+      // Sin respuesta clara del bot: si la cuenta ya quedó entregada, todo bien; si no, NO se
+      // devuelve a ciegas (podría estar entregándose): se informa que sigue en proceso.
+      let delivered = false;
+      try { delivered = isOrderDelivered(orderName); } catch { /* ignora */ }
+      console.error("saldo total: sin respuesta del bot para " + orderName + (delivered ? " (ya entregada)" : " (en proceso)"));
+      status = delivered ? "delivered" : "unknown";
+    }
+  }
+
+  if (status === "delivered" || status === "queued" || status === "unknown" || status === "duplicate") {
+    try { recordStoreSale([{ platform: o.platform }]); } catch (err) { console.error("promos stock:", err); }
+    return res.json({ orderName, amount: o.price.toFixed(2), paidWithCredit: true, creditUsed: o.price, ...(status === "unknown" ? { processing: true } : {}) });
+  }
+
+  // 4) No se pudo entregar (sin stock u otro fallo): el saldo vuelve solo y se avisa.
+  let back = 0;
+  try { back = refundCreditForOrder(orderName, status === "no_stock" ? "Devolución: producto sin stock" : "Devolución: la compra no se pudo entregar"); } catch (err) { console.error("saldo (devolución):", err); }
+  if (back > 0) {
+    try {
+      createCustomerNotification(o.phone, "support_update", o.platform, "",
+        "💰 No pudimos entregar tu compra de " + o.platform + " con saldo (" + (status === "no_stock" ? "sin stock por ahora" : "hubo un problema") + "). Te devolvimos S/ " + back.toFixed(2) + " a tu saldo.");
+    } catch (err) { console.error("saldo (aviso):", err); }
+  }
+  return res.status(409).json({
+    message: status === "no_stock"
+      ? "Este producto se quedó sin stock justo ahora. Te devolvimos tu saldo (S/ " + o.price.toFixed(2) + ")."
+      : "No pudimos entregar tu compra. Tu saldo fue devuelto.",
+    noStock: status === "no_stock", creditRefunded: back,
+  });
+}
+
 // POST /api/store/checkout — { platform } o { comboId } → reserva el
 // monto único en el bot (mismo mecanismo que ya usa WhatsApp) y lo devuelve.
 router.post("/checkout", async (req, res) => {
@@ -1106,9 +1179,10 @@ router.post("/checkout", async (req, res) => {
 
   // Saldo a favor (prorrateos): se descuenta SOLO del precio de una plataforma suelta.
   // Regla del dueño (dic-2026): el saldo NUNCA aplica en combos (armados o de
-  // catálogo) ni en renovaciones. El Yape necesita al menos S/ 1.
+  // catálogo) ni en renovaciones. Si el saldo cubre todo se paga sin Yape; si no, el Yape necesita al menos S/ 1.
   let creditUsed = 0;
   let finalPlatformPrice: number | undefined;
+  let fullCreditPrice: number | undefined;
   // Un pedido nuevo reemplaza a los anteriores sin pagar: su saldo apartado se
   // libera, así el cliente no pierde el saldo si vuelve a intentar la compra.
   try { releaseCustomerHolds(customer.phone); } catch (err) { console.error("saldo (liberar):", err); }
@@ -1118,10 +1192,31 @@ router.post("/checkout", async (req, res) => {
     if (platform) {
       base = plan ? unitPlanPrice! : promo ? promo.promoPrice : Math.round(parseFloat(String(listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform.trim().toUpperCase())?.price ?? "0").replace(",", ".")) * 100) / 100;
     }
-    if (Number.isFinite(base) && base > 1) {
+    if (Number.isFinite(base) && base > 0 && saldo + 0.001 >= base) {
+      // El saldo cubre TODO: se paga sin Yape (el servidor decide, nunca el navegador).
+      fullCreditPrice = Math.round(base * 100) / 100;
+    } else if (Number.isFinite(base) && base > 0 && saldo > 0) {
+      // Saldo parcial: se usa todo el saldo y el resto va por Yape. Solo el
+      // mínimo técnico de Yape (S/ 1) puede subir lo que se paga por Yape.
       const total = Math.max(Math.round((base - saldo) * 100) / 100, 1);
       creditUsed = Math.round((base - total) * 100) / 100;
       finalPlatformPrice = total;
+    }
+  }
+
+  // ── Compra pagada entera con saldo: pedido + descuento + entrega inmediata ──
+  if (fullCreditPrice !== undefined && platform) {
+    if (creditCheckoutLocks.has(customerId)) {
+      return res.status(409).json({ message: "Tu compra con saldo ya se está procesando. Espera unos segundos." });
+    }
+    creditCheckoutLocks.add(customerId);
+    try {
+      return await payCheckoutWithCredit(res, {
+        customerId, phone: customer.phone, platform, plan, unitPlanPrice, promoPrice: promo?.promoPrice,
+        price: fullCreditPrice, clientEmail, clientPassword,
+      });
+    } finally {
+      creditCheckoutLocks.delete(customerId);
     }
   }
 

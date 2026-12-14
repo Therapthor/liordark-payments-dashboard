@@ -105,3 +105,8 @@ export function listRecentConfirmedPurchases(hours = 72, limit = 20): RecentPurc
   out.sort((x, y) => y.ms - x.ms);
   return out.slice(0, limit).map(o => ({ platformLabel: o.label, minutesAgo: Math.max(0, Math.floor((now - o.ms) / 60_000)) }));
 }
+
+/** ¿Ya se le entregó una cuenta a esta orden? (perfil vendido con esa referencia) */
+export function isOrderDelivered(orderName: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM access_profiles WHERE order_ref = ? LIMIT 1`).get(orderName);
+}

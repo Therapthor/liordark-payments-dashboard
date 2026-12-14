@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getHistory, getDayInfo, getAllMonths } from "../services/stats.service";
+import { listCreditUsesForDate } from "../db/customer-credit.repository";
 import { getDayPayments } from "../db/payments.repository";
 import { upsertManualEntry, deleteManualEntry } from "../db/ledger.repository";
 
@@ -25,7 +26,7 @@ router.get("/:date", (req, res) => {
   }
   const info = getDayInfo(date);
   const payments = info.source === "auto" ? getDayPayments(date) : [];
-  res.json({ ...info, payments });
+  res.json({ ...info, payments, creditSales: listCreditUsesForDate(date) });
 });
 
 // Crear/editar un registro manual — solo para días SIN datos automáticos
