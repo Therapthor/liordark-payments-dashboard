@@ -155,6 +155,14 @@ function ordenOriginal(): string {
   return "productos con orden manual borrado: " + r.changes;
 }
 
+/** 2 cuentas completas dadas con «👤 Cuenta completa» al celular del mayorista #3 quedaron como cliente de la tienda: pasan a su panel. */
+function completasMayorista3(): string {
+  const r = db.prepare(`UPDATE access_profiles SET wholesaler_id = 3, seen_by_wholesaler = 0, updated_at = datetime('now')
+    WHERE id IN (4829, 4844) AND wholesaler_id IS NULL AND client_phone != ''
+      AND substr(client_phone, -9) = (SELECT substr(replace(phone, '+', ''), -9) FROM wholesalers WHERE id = 3)`).run();
+  return "perfiles pasados al mayorista 3: " + r.changes;
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
@@ -164,6 +172,7 @@ const FIXES: Record<string, () => string> = {
   "2026-12-adobe-4-meses-1417": adobe4Meses,
   "2026-12-movistar-2-perfiles": movistar2Perfiles,
   "2026-12-orden-original-tienda": ordenOriginal,
+  "2026-12-completas-mayorista-3": completasMayorista3,
 };
 
 export function runOneTimeFixes(): void {

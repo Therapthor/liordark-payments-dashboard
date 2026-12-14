@@ -942,6 +942,16 @@ export const assignFullAccountToClient = db.transaction((params: {
     WHERE id = ?
   `).run(normalizePeruPhone(params.clientPhone), "admin-full:" + Date.now(), keep.id);
   db.prepare(`UPDATE access_accounts SET has_profiles = 0, updated_at = datetime('now') WHERE id = ?`).run(account.id);
+  // Si el celular es de un MAYORISTA, la cuenta es suya: que la vea en su panel
+  // (antes quedaba como cliente de la tienda y el mayorista no la veía).
+  const l9 = normalizePeruPhone(params.clientPhone).replace(/\D/g, "").slice(-9);
+  const ws = l9.length === 9
+    ? db.prepare(`SELECT id FROM wholesalers WHERE substr(replace(phone, '+', ''), -9) = ? LIMIT 1`).get(l9) as { id: number } | undefined
+    : undefined;
+  if (ws) {
+    db.prepare(`UPDATE access_profiles SET wholesaler_id = ?, seen_by_wholesaler = 0 WHERE id = ?`).run(ws.id, keep.id);
+    createWholesalerNotification(ws.id, "purchase_added", account.platform, account.email);
+  }
   if (params.expiresAt) {
     db.prepare(`UPDATE access_accounts SET expires_at = ?, updated_at = datetime('now') WHERE id = ?`).run(params.expiresAt, account.id);
   }
