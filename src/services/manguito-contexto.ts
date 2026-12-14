@@ -134,7 +134,7 @@ export function selectFiles(files: StoredFile[], userText: string, recentMsgIds:
 export function filesBlock(all: StoredFile[], sel: FileSelection): string {
   if (!all.length) return "";
   const idx = all.map(f => `- ${f.path} (${f.code.split("\n").length} líneas${sel.reason[f.path] ? ", incluido abajo" : ""})`).join("\n");
-  const body = sel.included.map(f => "```" + (f.lang || "") + " title=" + f.path + "\n" + f.code + "\n```").join("\n\n");
+  const body = [...sel.included].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map(f => "```" + (f.lang || "") + " title=" + f.path + "\n" + f.code + "\n```").join("\n\n");
   return [
     "ARCHIVOS DEL PROYECTO guardados en esta conversación (versión actual de cada uno):",
     idx,

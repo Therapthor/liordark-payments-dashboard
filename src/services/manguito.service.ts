@@ -115,7 +115,7 @@ const PRICES: Record<string, { in: number; out: number; cacheRead: number }> = {
   "claude-opus-5-5":   { in: 4,    out: 20,   cacheRead: 0.20 },
   "claude-sonnet-5":   { in: 2,    out: 10,   cacheRead: 0.20 },
   "claude-opus-4-8":   { in: 5,    out: 25,   cacheRead: 0.50 },
-  "claude-fable-5-2":  { in: 8,    out: 40,   cacheRead: 0.80 },
+  "claude-fable-5-2":  { in: 8,    out: 40,   cacheRead: 0.20 },
 };
 
 export type Usage = { inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number };
@@ -1088,28 +1088,20 @@ function systemPrompt(customerId: number, conv: AiConversation | null, hasConvMe
  *      para no pagar escritura de caché por algo que no se vuelve a leer)
  * y después solo los últimos mensajes (ver buildHistory).
  */
-const filesSig = new Map<number, { sig: string; at: number }>();
 type ConvContext = { system: Anthropic.TextBlockParam[]; mem: ReturnType<typeof getConvMemory>; files: number; included: string[] };
 function buildContext(customerId: number, conv: AiConversation | null, conversationId: number, userText: string): ConvContext {
   const mem = getConvMemory(conversationId);
   const hasMem = !!mem?.memory.trim();
   const stored = listConvFiles(conversationId) as StoredFile[];
-  const recentIds = listMessages(conversationId).filter(m => m.role === "assistant").slice(-2).map(m => m.id);
+  const recentIds = listMessages(conversationId).filter(m => m.role === "assistant").slice(-1).map(m => m.id); // solo los editados en el ÚLTIMO turno
   const sel = selectFiles(stored, userText, recentIds);
   const blocks: Anthropic.TextBlockParam[] = [
     { type: "text", text: systemPrompt(customerId, conv, hasMem), cache_control: { type: "ephemeral" } },
   ];
   const fb = filesBlock(stored, sel);
-  if (fb) {
-    // Escribir en caché cuesta 1,25× y solo conviene si se vuelve a leer: se cachea
-    // cuando este bloque es grande y es igual al del mensaje anterior (hay lecturas).
-    const sig = crypto.createHash("sha1").update(fb).digest("hex");
-    const prev = filesSig.get(conversationId);
-    const repeat = !!prev && prev.sig === sig && Date.now() - prev.at < 4 * 60e3;
-    filesSig.set(conversationId, { sig, at: Date.now() });
-    if (filesSig.size > 500) filesSig.delete(filesSig.keys().next().value!);
-    blocks.push(repeat && estTokens(fb.length) >= 1000 ? { type: "text", text: fb, cache_control: { type: "ephemeral" } } : { type: "text", text: fb });
-  }
+  // Bloque estable (archivos ordenados por ruta, contenido idéntico si no cambiaron): va a caché
+  // para que los turnos siguientes lo lean a ~10 %.
+  if (fb) blocks.push({ type: "text", text: fb, cache_control: { type: "ephemeral" } });
   if (hasMem) blocks.push({ type: "text", text: "MEMORIA DE ESTA CONVERSACIÓN (la mantiene el sistema; es lo que recuerdas de los mensajes anteriores, que ya no se te muestran salvo los últimos):\n" + mem!.memory.trim() });
   return { system: blocks, mem: hasMem ? mem : null, files: stored.length, included: sel.included.map(f => f.path) };
 }
