@@ -48,3 +48,9 @@
 .dr-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 8px 0; font-weight: 800; }
 .dr-cap label { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
 .dr-cap small { flex-basis: 100%; font-weight: 600; }
+
+/* 📅 Programar directo */
+.dr-sched-box { margin: 14px 0 6px; padding: 14px 16px; border: 2px solid var(--mp-line, #E5D6B8); border-radius: 16px; background: var(--mp-soft, rgba(255,201,60,.08)); }
+.dr-sched-h { margin: 0 0 4px; font-size: 1.05rem; }
+.dr-sched-count { margin: 10px 0 0; font-weight: 700; }
+#ds-img { max-width: 140px; max-height: 90px; border-radius: 10px; object-fit: cover; }

@@ -164,8 +164,42 @@
     return data.url;
   }
 
+  // ── 📅 Programar directo ──
+  let sch = null, schImg = "";
+  function smsg(t, ok) { const e = $("ds-msg"); e.hidden = !t; e.textContent = t || ""; e.style.color = ok ? "var(--mp-ok, #1f8a4c)" : ""; }
+  function paintSchImg() {
+    const ok = /^(\/[A-Za-z0-9_\-./%]+|https:\/\/[^\s"'<>]+)$/.test(schImg || "");
+    const i = $("ds-img"); i.hidden = !ok; if (ok) i.src = schImg;
+    $("ds-img-del").hidden = !ok;
+  }
+  function runTxt(r, what) {
+    if (!r) return "";
+    return what + ": " + (r.status === "running" ? "enviando " + r.sent + " de " + r.total : "enviados " + r.sent + " de " + r.total + (r.failed ? " (" + r.failed + " con error)" : "")) + ". ";
+  }
+  function renderSched(d) {
+    sch = d.schedule;
+    const info = $("ds-info");
+    if (!sch) {
+      $("ds-title").value = ""; $("ds-desc").value = ""; $("ds-when").value = ""; schImg = "";
+      $("ds-save").textContent = "Programar"; $("ds-cancel").hidden = true; info.hidden = true;
+    } else {
+      $("ds-title").value = sch.title; $("ds-desc").value = sch.description; $("ds-when").value = sch.startsAtLocal; schImg = sch.bannerUrl || "";
+      $("ds-save").textContent = "Guardar cambios"; $("ds-cancel").hidden = false;
+      info.hidden = false;
+      info.textContent = (sch.started ? "✅ Ya empezó. " : sch.past ? "⏳ La hora ya pasó y todavía no transmites. " : "📅 Programado: " + sch.label + ". ")
+        + sch.reminders + (sch.reminders === 1 ? " persona pidió recordatorio. " : " personas pidieron recordatorio. ")
+        + runTxt(sch.hourRun, "Aviso de 1 h antes") + runTxt(sch.startRun, "Aviso «Empezó»");
+    }
+    paintSchImg();
+    const subs = $("dr-mail-subs");
+    subs.hidden = !(sch && sch.reminders);
+    if (sch && sch.reminders) subs.textContent = "ℹ️ Las " + sch.reminders + " personas que pidieron recordatorio ya reciben su aviso automático al empezar; este botón avisa a los demás y no les repite el correo.";
+  }
+  async function loadSched() { try { renderSched(await call("GET", "/schedule")); } catch (err) { smsg(err.message); } }
+
   async function load() {
     wire();
+    loadSched();
     try { render(await call("GET", "/config")); msg(""); } catch (err) { msg(err.message); }
     refreshStatus();
     clearInterval(timer); timer = setInterval(refreshStatus, 5000);
@@ -179,7 +213,7 @@
         const want = b.dataset.mode;
         if (want === cfg.mode) return;
         if (want === "all" && !confirm("¿Transmitir para todos? Se verá el banner «EN VIVO» en la tienda y se aplicarán los precios de directo.")) return;
-        try { render(await call("POST", "/mode", { mode: want })); msg("", true); if (want === "off") linkMsg("", ""); }
+        try { render(await call("POST", "/mode", { mode: want })); loadSched(); msg("", true); if (want === "off") linkMsg("", ""); }
         catch (err) { msg(err.message); }
       });
     });
@@ -217,6 +251,25 @@
     $("dr-add-btn").addEventListener("click", () => {
       const v = $("dr-add-sel").value; if (!v) return;
       items.push({ platform: v, price: 0 }); paintItems(); paintSelect();
+    });
+    $("ds-img-btn").addEventListener("click", () => $("ds-file").click());
+    $("ds-file").addEventListener("change", async () => {
+      const f = $("ds-file").files[0]; $("ds-file").value = "";
+      if (!f) return;
+      smsg("Subiendo imagen…", true);
+      try { schImg = await uploadBanner(f); paintSchImg(); smsg("Imagen lista. Toca «Programar» para guardar.", true); } catch (err) { smsg(err.message); }
+    });
+    $("ds-img-del").addEventListener("click", () => { schImg = ""; paintSchImg(); });
+    $("ds-save").addEventListener("click", async () => {
+      smsg("");
+      try {
+        renderSched(await call("PUT", "/schedule", { title: $("ds-title").value, description: $("ds-desc").value, bannerUrl: schImg, startsAtLocal: $("ds-when").value }));
+        smsg("Guardado. La tienda ya muestra «Próximo directo».", true);
+      } catch (err) { smsg(err.message); }
+    });
+    $("ds-cancel").addEventListener("click", async () => {
+      if (!confirm("¿Cancelar el directo programado? Se quitan los recordatorios pedidos y la lámina de la tienda.")) return;
+      try { renderSched(await call("DELETE", "/schedule")); smsg("Directo programado cancelado.", true); } catch (err) { smsg(err.message); }
     });
     $("dr-banner-btn").addEventListener("click", () => $("dr-banner-file").click());
     $("dr-banner-file").addEventListener("change", async () => {

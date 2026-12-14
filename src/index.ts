@@ -37,8 +37,9 @@ import mailConnectionsRoutes from "./routes/mail-connections.routes";
 import { resendWebhookHandler } from "./routes/resend-webhook.routes";
 import masivoRoutes from "./routes/masivo.routes";
 import { resumeMasivoOnBoot } from "./services/masivo.service";
-import { resumePromoMailOnBoot } from "./services/promo-mail.service";
+import { resumePromoMailOnBoot, startScheduleTicker } from "./services/promo-mail.service";
 import promoUnsubRoutes from "./routes/promo-unsub.routes";
+import liveReminderUnsubRoutes from "./routes/live-reminder-unsub.routes";
 import { startSystemChecks } from "./services/system-alerts.service";
 import backupRoutes from "./routes/backup.routes";
 import { runBackup } from "./services/backup.service";
@@ -323,6 +324,7 @@ const wholesaleStatic  = express.static(path.resolve(process.cwd(), "public-whol
 
 // liordark.com/promos/baja/<token> — «Dejar de recibir promociones» (enlace firmado del correo).
 app.use("/promos/baja", promoUnsubRoutes);
+app.use("/directo/recordatorio/baja", liveReminderUnsubRoutes);
 
 // liordark.com/codigo/<token> — página del link temporal de códigos.
 const CODE_LINK_PAGE = path.resolve(process.cwd(), "public-store/codigo.html");
@@ -546,6 +548,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   startTelegramOps();
   ensureWelcomeColumn(); // correo de bienvenida: quién ya la recibió
   try { resumePromoMailOnBoot(); } catch (err: any) { console.error("⚠️ aviso de promos:", err?.message); }
+  try { startScheduleTicker(); } catch (err: any) { console.error("⚠️ directo programado:", err?.message); }
   try { resumeMasivoOnBoot(); } catch (err: any) { console.error("⚠️ primer masivo:", err?.message); } // sigue el envío si se reinició a medias
   try { startSystemChecks(); } catch (err: any) { console.error("⚠️ chequeos del sistema:", err?.message); } // VPS por pagar y saldo de SMS → Soportes
   // Combos armados retirados (una sola vez): ahora el cliente arma su propio combo.
