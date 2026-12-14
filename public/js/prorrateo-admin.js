@@ -30,9 +30,16 @@
     const w = found.wholesaler;
     const head = w
       ? `<p style="margin:12px 0 6px"><b>🏪 Mayorista: ${esc(w.name)}</b> (${esc(found.phone)}) · saldo mayorista: <b>${soles(w.balance)}</b></p>`
-      : `<p style="margin:12px 0 6px"><b>Cliente ${esc(found.phone)}</b> · saldo actual: <b>${soles(found.balance)}</b></p>`;
-    if (!found.accounts.length) { box.innerHTML = head + `<p class="panel-hint">Este celular no tiene cuentas activas.</p>`; return; }
-    box.innerHTML = head + found.accounts.map((a, i) => `
+      : `<p style="margin:12px 0 6px"><b>${esc(found.label || "Cliente " + found.phone)}</b> · saldo actual: <b>${soles(found.balance)}</b></p>`;
+    const m = found.manguito;
+    const mHtml = m ? `
+      <div class="panel" style="margin:8px 0;padding:12px" data-mg="${m.customerId}">
+        <div><b>🥭 Manguito Pro</b> · pagó ${soles(m.paidSoles)} · desde ${esc(m.startedAt || "-")} · ${m.endsAt ? "vence " + esc(m.endsAt) + " (" + m.daysLeft + " día(s))" : "créditos sin vencimiento"}</div>
+        <div class="panel-hint">Créditos sin usar: US$ ${Number(m.credits).toFixed(2)} · reembolso proporcional: <b>${soles(m.suggested)}</b> (se abona como saldo y el plan termina ahora)</div>
+        <button type="button" class="btn-danger btn-sm" data-act="mg" style="margin-top:8px">Prorratear</button>
+      </div>` : "";
+    if (!found.accounts.length) { box.innerHTML = head + mHtml + (m ? "" : `<p class="panel-hint">Este cliente no tiene cuentas activas.</p>`); return; }
+    box.innerHTML = head + mHtml + found.accounts.map((a, i) => `
       <div class="panel" style="margin:8px 0;padding:12px" data-i="${i}">
         ${a.wholesalerId != null ? `<div>🏪 Mayorista: <b>${esc(a.wholesalerName)}</b> · saldo mayorista: <b>${soles(a.currentBalance)}</b>${a.clientPhone ? ` · cliente final …${esc(a.clientPhone.slice(-3))}` : ""}</div>` : `<div class="panel-hint">Saldo de tienda: ${soles(a.currentBalance)}</div>`}
         <div><b>${esc(a.platform)}</b> · ${esc(a.accountEmail)} · perfil ${esc(a.profileName || "-")}</div>
@@ -74,6 +81,19 @@
     } catch (e) { msg(e.message); }
   }
 
+  async function applyMg(m) {
+    if (!m) return;
+    if (!confirm(`¿Terminar Manguito Pro y dar ${soles(m.suggested)} de saldo al cliente?\nSe quitan los créditos sin usar y no se puede deshacer.`)) return;
+    try {
+      const r = await call("POST", "/manguito", { customerId: m.customerId });
+      $("pr-result").innerHTML = `<div class="panel" style="margin:12px 0;padding:12px">
+        <p><b>Listo.</b> Manguito Pro terminado y se sumaron ${soles(r.prorrateo.amount)}. Saldo nuevo del cliente: <b>${soles(r.balance)}</b>.</p>
+        ${r.waUrl ? `<button type="button" class="btn-primary" id="pr-wa-now">💬 Avisar por WhatsApp</button>` : `<p class="panel-hint">Cliente solo-correo: se le avisó por la campanita.</p>`}</div>`;
+      if (r.waUrl) $("pr-wa-now").addEventListener("click", () => openWa(r.prorrateo.id, r.waUrl));
+      found = null; msg(""); loadHistory();
+    } catch (e) { msg(e.message); }
+  }
+
   async function openWa(id, url) {
     window.open(url, "_blank", "noopener");
     try { await call("POST", "/" + id + "/whatsapp-enviado"); loadHistory(); } catch (e) { msg(e.message); }
@@ -87,9 +107,9 @@
       box.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
         <thead><tr style="text-align:left"><th>Fecha</th><th>Tipo</th><th>Celular</th><th>Plataforma</th><th>Días</th><th>Monto</th><th>WhatsApp</th></tr></thead><tbody>` +
         items.map(p => `<tr data-id="${p.id}" data-url="${esc(p.waUrl)}" style="border-top:1px solid var(--mp-line,#eee)">
-          <td>${esc(String(p.createdAt).slice(0, 10))}</td><td>${p.wholesalerId != null ? "Mayorista " + esc(p.wholesalerName) : "Tienda"}</td><td>${esc(p.phone)}</td>
+          <td>${esc(String(p.createdAt).slice(0, 10))}</td><td>${p.wholesalerId != null ? "Mayorista " + esc(p.wholesalerName) : p.platform === "Manguito Pro" ? "Manguito Pro" : "Tienda"}</td><td>${/^000\d{8}$/.test(p.phone) ? "solo-correo" : esc(p.phone)}</td>
           <td>${esc(p.platform)}</td><td>${p.daysLeft}</td><td>${soles(p.amount)}</td>
-          <td>${p.waSentAt ? "✅ Enviado" : "⏳ Pendiente"} <button type="button" class="btn-secondary btn-sm" data-act="wa">💬</button></td></tr>`).join("") +
+          <td>${p.waUrl ? `${p.waSentAt ? "✅ Enviado" : "⏳ Pendiente"} <button type="button" class="btn-secondary btn-sm" data-act="wa">💬</button>` : "🔔 Campanita"}</td></tr>`).join("") +
         `</tbody></table></div>`;
     } catch (e) { box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
   }
@@ -100,6 +120,7 @@
     $("pr-phone").addEventListener("keydown", e => { if (e.key === "Enter") search(); });
     $("pr-result").addEventListener("click", e => {
       const btn = e.target.closest("[data-act]"); const card = e.target.closest("[data-i]");
+      if (btn && btn.dataset.act === "mg") return applyMg(found.manguito);
       if (!btn || !card) return;
       if (btn.dataset.act === "pick") { card.querySelector("[data-form]").hidden = false; btn.hidden = true; }
       else if (btn.dataset.act === "apply") apply(Number(card.dataset.i), card);

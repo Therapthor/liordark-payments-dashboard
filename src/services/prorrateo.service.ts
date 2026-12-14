@@ -6,7 +6,10 @@ import { planFor, wholesalePlansFor } from "./plans.service";
 import { findWholesalerById } from "../db/wholesaler.repository";
 import { applyWholesalerCreditChange } from "../db/wholesaler-credit.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
-import { normalizePeruPhone } from "../utils/phone.util";
+import { normalizePeruPhone, isInternalPhone } from "../utils/phone.util";
+import { findCustomerByPhone, findCustomerByEmail, findCustomerById } from "../db/customer.repository";
+import { maskEmail } from "./email.service";
+import { wallet } from "../db/manguito.repository";
 import {
   availableCredit, addCreditMovement, creditBalance, insertProrrateo, getProrrateo, last9, type Prorrateo,
 } from "../db/customer-credit.repository";
@@ -87,6 +90,10 @@ const ofClient = (suffix: string) => (suffix ? ` de tu cliente …${suffix}` : "
 
 export function waMessage(p: Pick<Prorrateo, "platform" | "accountEmail" | "daysLeft" | "amount"> & { wholesalerId?: number | null; clientSuffix?: string }): string {
   const name = getCatalogProductByPlatform(p.platform)?.title || p.platform;
+  if (p.platform === MANGUITO_LABEL) {
+    return `Hola 👋, te escribimos de Liordark. Terminamos tu plan de Manguito Pro y te hicimos un reembolso proporcional a lo que no usaste: S/ ${money(p.amount)}. ` +
+      `Ese monto queda como saldo a tu favor y se descuenta automáticamente en tu próxima compra en liordark.com. ¡Gracias! 🥭`;
+  }
   if (p.wholesalerId != null) {
     return `Hola 👋, te escribimos de Liordark. Tuvimos un problema con la cuenta de ${name} (${p.accountEmail})${ofClient(p.clientSuffix ?? "")} y por el momento no tenemos reposición. ` +
       `Te hicimos un reembolso proporcional a los ${days(p.daysLeft)} no usados: S/ ${money(p.amount)}, que ya está sumado a tu saldo del panel mayorista para tus próximas compras. ¡Gracias por tu paciencia! 🥭`;
@@ -97,6 +104,7 @@ export function waMessage(p: Pick<Prorrateo, "platform" | "accountEmail" | "days
 }
 
 export function waUrlFor(p: Pick<Prorrateo, "phone" | "platform" | "accountEmail" | "daysLeft" | "amount"> & { wholesalerId?: number | null; clientSuffix?: string }): string {
+  if (isInternalPhone(p.phone)) return ""; // cliente solo-correo: nunca WhatsApp (se avisa por campanita)
   return `https://api.whatsapp.com/send?phone=${normalizePeruPhone(p.phone)}&text=${encodeURIComponent(waMessage(p))}`;
 }
 
@@ -149,17 +157,104 @@ export function applyProrrateo(profileId: number, opts: { amount: number; reason
   return { prorrateo, waUrl: waUrlFor(prorrateo), balance: balanceOf(prorrateo) };
 }
 
-export type ClientSearch = {
-  phone: string; balance: number; accounts: ProrrateoPreview[];
-  wholesaler: { id: number; name: string; balance: number } | null;
+// ── Manguito Pro ──
+export const MANGUITO_LABEL = "Manguito Pro";
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const DAY_MS = 86400e3;
+
+export type ManguitoPlan = {
+  customerId: number; credits: number; planActive: boolean; paidSoles: number; boughtUsd: number;
+  startedAt: string | null; endsAt: string | null; daysLeft: number | null; periodDays: number; suggested: number;
 };
 
-/** Busca por celular: cliente de tienda, cliente final de un mayorista (client_phone) o el mayorista mismo (todos sus perfiles). */
+/** Plan/créditos de Manguito Pro de un cliente y su reembolso proporcional (null si no tiene nada vigente). */
+export function manguitoPlanFor(customerId: number, now = Date.now()): ManguitoPlan | null {
+  const w = wallet(customerId);
+  const planActive = w.planEnd > now;
+  if (!(w.credits > 0.0001) && !planActive) return null;
+  const rows = db.prepare(`SELECT kind, usd, amount_soles AS soles, created_at AS at FROM ai_purchases WHERE customer_id = ? AND status = 'paid' ORDER BY id`).all(customerId) as { kind: string; usd: number; soles: string; at: string }[];
+  const paid = rows.filter(r => r.kind !== "gift").map(r => ({ ...r, s: parseFloat(String(r.soles ?? "").replace(/[^\d.]/g, "")) || 0 }));
+  const paidSoles = r2(paid.reduce((a, r) => a + r.s, 0));
+  const boughtUsd = paid.reduce((a, r) => a + (r.s > 0 ? r.usd : 0), 0);
+  let amount = 0, daysLeft: number | null = null;
+  if (w.credits > 0 && boughtUsd > 0) amount += Math.min(w.credits, boughtUsd) * (paidSoles / boughtUsd);
+  if (planActive) {
+    daysLeft = Math.max(0, Math.ceil((w.planEnd - now) / DAY_MS));
+    const lastPlan = [...paid].reverse().find(r => r.kind === "plan");
+    if (lastPlan) amount += lastPlan.s * Math.min(1, daysLeft / 30);
+  }
+  return {
+    customerId, credits: r2(w.credits), planActive, paidSoles, boughtUsd: r2(boughtUsd),
+    startedAt: rows.length ? String(rows[0]!.at).slice(0, 10) : null,
+    endsAt: planActive ? new Date(w.planEnd).toISOString().slice(0, 10) : null,
+    daysLeft, periodDays: 30, suggested: r2(amount),
+  };
+}
+
+/** Termina el plan de Manguito Pro de un cliente y le abona el reembolso como SALDO (nunca dinero). */
+export function applyManguitoProrrateo(customerId: number): { prorrateo: Prorrateo; waUrl: string; balance: number } {
+  const run = db.transaction(() => {
+    const c = findCustomerById(customerId);
+    if (!c) throw new Error("No se encontró al cliente.");
+    const pv = manguitoPlanFor(customerId);
+    if (!pv) throw new Error("Este cliente no tiene Manguito Pro vigente.");
+    const phone = normalizePeruPhone(c.phone);
+    const amount = pv.suggested;
+    if (amount > 1000) throw new Error("Monto inválido.");
+    db.prepare(`UPDATE ai_wallets SET credits_usd = 0, plan_end = 0, window_start = 0, notice_low = 0, notice_out = 0 WHERE customer_id = ?`).run(customerId);
+    const id = insertProrrateo({
+      phone, platform: MANGUITO_LABEL, accountEmail: c.email ? maskEmail(c.email) : "", profileName: "",
+      expiresAt: pv.endsAt, daysLeft: pv.daysLeft ?? 0, priceBase: pv.paidSoles, periodDays: pv.periodDays, amount,
+      reason: "Plan de Manguito Pro terminado: reembolso proporcional como saldo", wholesalerId: null, clientSuffix: "",
+    });
+    if (amount > 0) addCreditMovement(phone, amount, "prorrateo", { prorrateoId: id, note: `Manguito Pro · US$ ${pv.credits.toFixed(2)} sin usar` });
+    createCustomerNotification(phone, "support_update", "MANGUITO PRO", "",
+      `Terminamos tu plan de Manguito Pro y te dimos S/ ${money(amount)} de saldo por lo que no usaste: se descuenta solo en tu próxima compra en liordark.com.`);
+    return id;
+  });
+  const id = run();
+  const prorrateo = getProrrateo(id)!;
+  return { prorrateo, waUrl: waUrlFor(prorrateo), balance: balanceOf(prorrateo) };
+}
+
+export type ClientSearch = {
+  phone: string; label: string; internal: boolean; balance: number; accounts: ProrrateoPreview[];
+  wholesaler: { id: number; name: string; balance: number } | null;
+  manguito: ManguitoPlan | null;
+};
+
+/** Qué cliente es: celular de 9 dígitos, celular interno 000… (solo-correo) o correo exacto de un cliente web. */
+export function resolveClientKey(raw: string): { key: string; nine: string; internal: boolean; customerId: number | null; label: string } | null {
+  const q = String(raw ?? "").trim();
+  if (q.includes("@")) {
+    const c = findCustomerByEmail(q);
+    if (!c) return null;
+    const internal = isInternalPhone(c.phone);
+    const d = c.phone.replace(/\D/g, "");
+    return { key: d, nine: d.slice(-9), internal, customerId: c.id, label: internal ? `Cliente solo-correo ${maskEmail(c.email)}` : `Cliente ${normalizePeruPhone(d)} (${maskEmail(c.email)})` };
+  }
+  const d = q.replace(/\D/g, "");
+  let key: string;
+  if (isInternalPhone(d)) key = d;
+  else {
+    const nine = d.length === 11 && d.startsWith("51") ? d.slice(2) : d;
+    if (nine.length !== 9) return null;
+    key = nine;
+  }
+  const internal = isInternalPhone(key);
+  const c = findCustomerByPhone(key);
+  return {
+    key, nine: key.slice(-9), internal, customerId: c?.id ?? null,
+    label: internal ? `Cliente solo-correo${c?.email ? " " + maskEmail(c.email) : ""}` : `Cliente ${normalizePeruPhone(key)}`,
+  };
+}
+
+/** Busca por celular (9 dígitos o interno 000…) o correo exacto: cliente de tienda, cliente final de un mayorista o el mayorista mismo. */
 export function searchClient(rawPhone: string): ClientSearch | null {
-  const d = String(rawPhone ?? "").replace(/\D/g, "");
-  const nine = d.length === 11 && d.startsWith("51") ? d.slice(2) : d;
-  if (nine.length !== 9) return null;
-  const ws = db.prepare(`SELECT id FROM wholesalers WHERE substr(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '+', ''), '-', ''), -9) = ?`).get(nine) as { id: number } | undefined;
+  const k = resolveClientKey(rawPhone);
+  if (!k) return null;
+  const nine = k.nine;
+  const ws = k.internal ? undefined : db.prepare(`SELECT id FROM wholesalers WHERE substr(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '+', ''), '-', ''), -9) = ?`).get(nine) as { id: number } | undefined;
   const ids = db.prepare(`
     SELECT id FROM access_profiles
     WHERE client_phone != '' AND (
@@ -170,9 +265,10 @@ export function searchClient(rawPhone: string): ClientSearch | null {
   `).all(...(ws ? [nine, ws.id] : [nine])) as { id: number }[];
   const w = ws ? findWholesalerById(ws.id) : null;
   return {
-    phone: "51" + nine, balance: creditBalance(nine),
+    phone: k.internal ? "" : "51" + nine, label: k.label, internal: k.internal, balance: creditBalance(nine),
     wholesaler: w ? { id: w.id, name: w.displayName || "Mayorista", balance: w.balanceCents / 100 } : null,
     accounts: ids.map(i => previewProrrateo(i.id)),
+    manguito: k.customerId != null ? manguitoPlanFor(k.customerId) : null,
   };
 }
 

@@ -1976,11 +1976,12 @@
     if (result.mode === "phone") {
       lastClientProfiles = result.profiles.filter(p => p.clientPhone);
       lastClientOverrides = result.overrides || [];
+      lastManguito = result.manguito || null;
       renderClientSummary(lastClientProfiles, lastClientOverrides, result.archived || []);
       // Buscado por el correo del cliente: se dice de quién son.
       const title = document.querySelector("#access-client-summary .panel-header h2");
       if (title) title.textContent = result.customer
-        ? `Cuentas del cliente · ${result.customer.email} · ${String(result.customer.phone).replace(/\D/g, "").slice(-9)}`
+        ? `Cuentas del cliente · ${result.customer.email}${String(result.customer.phone).replace(/\D/g, "") ? " · " + String(result.customer.phone).replace(/\D/g, "").slice(-9) : ""}`
         : "Cuentas del cliente";
       summaryBox.hidden = false;
       resultsBox.hidden = true;
@@ -2074,6 +2075,15 @@
 
   // Una sola búsqueda: arriba lo vigente; debajo, más opaco, lo vencido
   // (perfiles con fecha pasada y cuentas ya archivadas en el historial).
+  let lastManguito = null;
+  function manguitoCardHtml() {
+    const m = lastManguito;
+    if (!m) return "";
+    const vence = m.endsAt ? `${escapeHtml(m.endsAt)} (${m.daysLeft} día(s))` : "sin vencimiento";
+    return `<li class="access-client-item"><div><b>🥭 Manguito Pro</b></div>
+      <div class="panel-hint">Plan: ${m.planActive ? "mensual" : "créditos"} · vence: ${vence} · créditos restantes: US$ ${Number(m.credits).toFixed(2)}${m.startedAt ? " · desde " + escapeHtml(m.startedAt) : ""}</div></li>`;
+  }
+
   function renderClientSummary(profiles, overrides, archived) {
     const box = document.getElementById("access-client-summary");
     const list = document.getElementById("access-client-list");
@@ -2082,7 +2092,7 @@
     archived = archived || [];
 
     if (profiles.length === 0 && overrides.length === 0 && archived.length === 0) {
-      list.innerHTML = `<li class="access-client-empty">No se encontraron cuentas para ese número.</li>`;
+      list.innerHTML = manguitoCardHtml() + (lastManguito ? "" : `<li class="access-client-empty">No se encontraron cuentas para ese número.</li>`);
       return;
     }
 
@@ -2091,7 +2101,7 @@
     overrides.forEach((o, idx) => (o.status === "vencido" ? dead : live).push(overrideItemHtml(o, idx, o.status === "vencido" ? " access-client-expired" : "")));
     archived.forEach(a => dead.push(archivedItemHtml(a)));
 
-    list.innerHTML = (live.length ? live.join("") : `<li class="access-client-empty">Sin cuentas vigentes.</li>`) +
+    list.innerHTML = manguitoCardHtml() + (live.length ? live.join("") : `<li class="access-client-empty">Sin cuentas vigentes.</li>`) +
       (dead.length ? `<li class="access-expired-divider">🗄 Vencidas <span class="badge">${dead.length}</span></li>` + dead.join("") : "");
   }
 

@@ -1147,7 +1147,7 @@
             <div class="panel-header"><h2>💸 Prorrateo y saldo</h2></div>
             <p class="panel-hint">Cuando una cuenta se da de baja porque el proveedor ya no puede pagarla, el cliente recibe un saldo por los días que no usó. Nunca es dinero: se descuenta solo en su próxima compra en liordark.com. Solo para clientes de la tienda (no mayoristas).</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-              <input type="search" id="pr-phone" placeholder="Celular del cliente (ej. 911 111 111)" style="flex:1;min-width:200px" />
+              <input type="search" id="pr-phone" placeholder="Celular, celular interno 000… o correo exacto" style="flex:1;min-width:200px" />
               <button type="button" class="btn-primary" id="pr-search">Buscar</button>
             </div>
             <p class="form-error" id="pr-msg" hidden></p>
@@ -1157,7 +1157,7 @@
             <div class="panel-header"><h2>Ajuste manual de saldo</h2></div>
             <p class="panel-hint">Suma o resta saldo a un cliente (usa un número negativo para restar). El saldo nunca queda por debajo de 0.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-              <input type="text" id="pr-adj-phone" placeholder="Celular" style="min-width:150px" />
+              <input type="text" id="pr-adj-phone" placeholder="Celular, 000… o correo exacto" style="min-width:150px" />
               <input type="number" id="pr-adj-amount" step="0.1" placeholder="Monto S/ (ej. 5 o -5)" style="min-width:150px" />
               <input type="text" id="pr-adj-note" placeholder="Motivo" style="flex:1;min-width:150px" />
               <button type="button" class="btn-secondary" id="pr-adj-go">Aplicar ajuste</button>

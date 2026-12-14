@@ -1,6 +1,7 @@
 import { OZARK_ID, ozarkOptionsFor } from "../services/ozark.service";
 import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
-import { findCustomerByEmail } from "../db/customer.repository";
+import { findCustomerByEmail, findCustomerByPhone } from "../db/customer.repository";
+import { manguitoPlanFor } from "../services/prorrateo.service";
 import { Router } from "express";
 import { autoApproveResult, autoApproveSettings, saveAutoApproveSettings, autoApproveSummary } from "../services/auto-approve.service";
 import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
@@ -78,7 +79,7 @@ import { lanesStatus, laneIdOf } from "../services/codes-lanes";
 import { getCurrentTotp, normalizeTotpSecret } from "../utils/totp.util";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
-import { phoneSearchDigits, phoneMatches } from "../utils/phone.util";
+import { phoneSearchDigits, phoneMatches, isInternalPhone } from "../utils/phone.util";
 
 const router = Router();
 
@@ -1262,7 +1263,8 @@ router.get("/search", (req, res) => {
     const archived = searchArchivedAccounts(q).slice(0, 30).map(a => ({
       ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), wanted)),
     }));
-    res.json({ mode: "phone", profiles, overrides, archived });
+    const mgCust = q.replace(/\D/g, "").length >= 9 ? findCustomerByPhone(q) : null;
+    res.json({ mode: "phone", profiles, overrides, archived, manguito: mgCust ? manguitoPlanFor(mgCust.id) : null });
     return;
   }
 
@@ -1277,7 +1279,7 @@ router.get("/search", (req, res) => {
     const archived = searchArchivedAccounts(customer.phone).slice(0, 30).map(a => ({
       ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), d9)),
     }));
-    res.json({ mode: "phone", profiles, overrides, archived, customer: { email: customer.email, phone: customer.phone } });
+    res.json({ mode: "phone", profiles, overrides, archived, customer: { email: customer.email, phone: isInternalPhone(customer.phone) ? "" : customer.phone }, manguito: manguitoPlanFor(customer.id) });
     return;
   }
 
