@@ -267,7 +267,10 @@ const SITE_CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
 // nunca corre como código — solo nuestros propios scripts y estilos, nada de
 // afuera, y solo habla con este mismo servidor.
 const MANGUITO_CSP = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' blob: data:",
+  "default-src 'self'", "script-src 'self'",
+  // data: solo en estilos: la vista previa del Visor incrusta el CSS del proyecto
+  // en un iframe sandbox="" (sin scripts); un <style> en línea seguiría bloqueado.
+  "style-src 'self' data:", "img-src 'self' blob: data:",
   "media-src 'self' blob:", // el video se abre solo en el navegador para sacarle cuadros
   "font-src 'self'", "connect-src 'self'", "object-src 'none'", "base-uri 'self'",
   "frame-ancestors 'self'", "form-action 'self'",

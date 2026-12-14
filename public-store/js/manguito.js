@@ -749,7 +749,8 @@
     return window.MangoCode.latestFiles(texts);
   }
   let openedFile = null;
-  function refreshFiles() {
+  function refreshFiles(fromResponse) {
+    if (window.MangoVisor) window.MangoVisor.update(fromResponse === true);
     if (state.mode !== "code") return;
     const files = projectFiles();
     state.files = files;
@@ -778,6 +779,7 @@
     }
   }
   function openFiles() {
+    if (window.MangoVisor) window.MangoVisor.close();
     $("mg-files").hidden = false;
     $("mg-files-btn").setAttribute("aria-expanded", "true");
     renderFilesPanel();
@@ -808,6 +810,7 @@
     } catch { toast("No se pudo armar el .zip."); }
   }
   $("mg-zip-btn").addEventListener("click", () => downloadProject(projectFiles()));
+  if (window.MangoVisor) window.MangoVisor.init({ getFiles: projectFiles, copyText: t => copyText(t), downloadProject, closeFiles });
 
   $("mg-sugg-code").addEventListener("click", e => {
     const b = e.target.closest("[data-prompt]");
@@ -908,7 +911,7 @@
       setStreaming(false);
       if (frame) cancelAnimationFrame(frame);
       paint();
-      refreshFiles();
+      refreshFiles(true);
       loadConversations();
       refreshMeter();
     }

@@ -923,6 +923,56 @@ body.mg-key-mode .mg-store-only, body.mg-key-mode .mg-to-store { display: none !
 .mg-fv-name { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mg-files-view .mg-code { flex: 1; overflow: auto; margin: 0; }
 
+/* ═══ Visor de proyectos (Chat y Code; toma el tema claro u oscuro de la página) ═══ */
+.mg-visor-btn { position: relative; }
+.mg-visor-btn .mg-vicon { display: inline; font-size: 14px; }
+.mg-dot { position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); animation: mg-dot-pulse 1.6s ease-in-out infinite; }
+.mg-dot[hidden] { display: none; }
+@keyframes mg-dot-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.35); } }
+.mg-visor {
+  position: absolute; z-index: 26; top: 0; right: 0; bottom: 0; width: min(760px, 100%);
+  display: flex; flex-direction: column; background: var(--surface); color: var(--text); border-left: 1px solid var(--line-2);
+  box-shadow: -18px 0 40px -24px rgba(0, 0, 0, .5); animation: mg-files-in .34s var(--ease-ios) both;
+}
+.mg-visor[hidden] { display: none; }
+.mg-visor-headacts { display: inline-flex; align-items: center; gap: 6px; }
+.mg-visor-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+.mg-visor-tree { overflow: auto; padding: 8px; border-right: 1px solid var(--line); font-family: var(--font-mono); font-size: 13px; background: var(--side); }
+.mg-tf-file.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 700; }
+.mg-visor-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; gap: 8px; }
+.mg-visor-back { display: none; }
+.mg-vtabs { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mg-vtabset { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: var(--hover); border: 1px solid var(--line); }
+.mg-vtabset button { border: 0; background: transparent; cursor: pointer; border-radius: 8px; padding: 6px 12px; font-weight: 800; font-size: 13px; color: var(--text-2); }
+.mg-vtabset button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line-2); }
+.mg-vtabset button:disabled { opacity: .4; cursor: not-allowed; }
+.mg-vacts { display: inline-flex; gap: 6px; }
+.mg-visor-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+.mg-visor-body > .mg-code { flex: 1; overflow: auto; margin: 0; }
+.mg-prev-note { margin: 0; padding: 7px 10px; border-radius: 9px; background: var(--warn-soft, #FFF3DC); color: var(--text-2); font-size: 12.5px; border: 1px solid var(--line); }
+.mg-prev-frame { flex: 1; min-height: 260px; width: 100%; border: 1px solid var(--line-2); border-radius: 12px; background: #fff; }
+.mg-prev-md { padding: 6px 4px; overflow: auto; }
+.mg-prev-img { display: grid; place-items: center; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+.mg-prev-img img { max-width: 100%; max-height: 60vh; }
+@media (max-width: 820px) {
+  .mg-visor { width: 100%; border-left: 0; }
+  .mg-visor-split { grid-template-columns: 1fr; }
+  .mg-visor-tree { border-right: 0; }
+  .mg-visor .mg-visor-view { display: none; }
+  .mg-visor.show-file .mg-visor-view { display: flex; }
+  .mg-visor.show-file .mg-visor-tree { display: none; }
+  .mg-visor-back { display: inline-flex; }
+  .mg-visor-headacts .mg-ctool span { display: none; }
+  .mg-visor-headacts .mg-ctool { padding: 7px 10px; }
+  .mg-vacts .mg-ctool span { display: none; }
+  .mg-visor-btn .mg-vicon { font-size: 16px; }
+  .mg-tf-file, .mg-vtabset button { min-height: 40px; }
+  .mg-prev-frame { min-height: 50vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-visor, .mg-dot { animation: none !important; transition: none !important; }
+}
+
 /* ═══ Modo oscuro de Manguito Code ═══ */
 body.mg.mg-dark {
   --bg: #14110E; --side: #0F0D0A; --surface: #1A1612; --raise: #211C17;
