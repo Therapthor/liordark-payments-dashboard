@@ -29,6 +29,24 @@
     <button class="dr-btn" id="dr-gate-btn" type="button">Registrarme o iniciar sesión</button>
   </section>
 
+  <!-- Directo programado (aún sin transmitir): portada, fecha, cuenta regresiva y «Recordarme». Sin video. -->
+  <section class="dr-pass dr-sched" id="dr-sched" hidden>
+    <div class="dr-pass-hero" id="dr-sched-hero"><div class="dr-pass-shade"></div></div>
+    <div class="dr-pass-card">
+      <span class="dr-sched-tag">📅 PRÓXIMO DIRECTO</span>
+      <h1 id="dr-sched-title">Directo de Manguitope</h1>
+      <p class="dr-pass-desc" id="dr-sched-desc" hidden></p>
+      <div class="dr-pass-badge">
+        <span class="dr-pass-name" id="dr-sched-when"></span>
+        <span class="dr-sched-count" id="dr-sched-count"></span>
+        <span class="dr-pass-note">Esta página se abre sola cuando empiece la transmisión.</span>
+      </div>
+      <button class="dr-btn dr-remind" id="dr-remind" type="button" aria-pressed="false"><span class="dr-remind-bell" aria-hidden="true">🔔</span><span id="dr-remind-t">Recordarme</span></button>
+      <p class="dr-pass-err" id="dr-remind-msg" hidden></p>
+      <small class="dr-pass-fine">Te avisamos por correo 1 hora antes y cuando empiece. Solo a quien lo pide.</small>
+    </div>
+  </section>
+
   <section class="dr-pass" id="dr-pass" hidden>
     <div class="dr-pass-hero" id="dr-pass-hero"><div class="dr-pass-shade"></div></div>
     <div class="dr-pass-card">

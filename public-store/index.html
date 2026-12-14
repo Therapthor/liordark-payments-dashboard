@@ -248,6 +248,18 @@
           </span>
           <img class="live-banner-img" id="live-banner-img" alt="" hidden>
         </a>
+        <!-- Directo programado: misma lámina mientras NO se transmite (ver js/directo-banner.js). -->
+        <section class="live-banner sched-banner" id="sched-banner" hidden aria-label="Próximo directo">
+          <span class="live-banner-txt">
+            <span class="live-banner-tag sched-tag">PRÓXIMO DIRECTO</span>
+            <b class="live-banner-title" id="sched-title"></b>
+            <small id="sched-desc" hidden></small>
+            <span class="sched-when" id="sched-when"></span>
+            <span class="sched-count" id="sched-count" aria-live="off"></span>
+            <button class="sched-remind" id="sched-remind" type="button" data-remind aria-pressed="false"><span class="sched-bell" aria-hidden="true">🔔</span><span class="sched-remind-t">Recordarme</span></button>
+          </span>
+          <img class="live-banner-img" id="sched-img" alt="" hidden>
+        </section>
         <a class="course-banner" href="/curso/" id="course-banner" hidden>
           <span class="course-banner-txt"><b>Curso: Tus Primeros S/ 1,000</b><small>Aprende a vender cuentas streaming desde cero · Episodio 1 gratis</small></span>
           <span class="course-banner-cta">Ver curso →</span>

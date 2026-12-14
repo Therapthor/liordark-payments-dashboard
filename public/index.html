@@ -891,6 +891,36 @@
               <p class="panel-hint">El link deja ver el directo sin cuenta, como lo ve el público. Se abre una sola vez, caduca a los 2 minutos si nadie lo abre y quien lo abra puede mirar hasta 30 minutos. Máximo 10 links por hora.</p>
             </div>
 
+            <div class="dr-sched-box" id="ds-box">
+              <h3 class="dr-sched-h">📅 Programar directo</h3>
+              <p class="panel-hint">Anuncia el próximo directo: la tienda muestra la portada con cuenta regresiva y el botón «🔔 Recordarme». Solo hay uno a la vez. Los avisos por correo (1 hora antes y al empezar) van solo a quienes pidieron recordatorio.</p>
+              <div class="dr-grid">
+                <div class="dr-col">
+                  <label class="dr-lbl" for="ds-title">Título</label>
+                  <input type="text" id="ds-title" maxlength="80" spellcheck="false">
+                  <label class="dr-lbl" for="ds-desc">Descripción</label>
+                  <textarea id="ds-desc" rows="3" maxlength="300"></textarea>
+                </div>
+                <div class="dr-col">
+                  <label class="dr-lbl" for="ds-when">Fecha y hora (hora de Lima)</label>
+                  <input type="datetime-local" id="ds-when" style="max-width:260px">
+                  <label class="dr-lbl">Portada</label>
+                  <div class="dr-img-row">
+                    <img id="ds-img" alt="" hidden>
+                    <input type="file" id="ds-file" accept="image/*" hidden>
+                    <button class="btn-secondary btn-sm" id="ds-img-btn" type="button">📷 Subir imagen</button>
+                    <button class="btn-secondary btn-sm" id="ds-img-del" type="button" hidden>Quitar</button>
+                  </div>
+                </div>
+              </div>
+              <p class="dr-sched-count" id="ds-info" hidden></p>
+              <div class="dr-actions">
+                <button class="btn-primary btn-sm" id="ds-save" type="button">Programar</button>
+                <button class="btn-secondary btn-sm" id="ds-cancel" type="button" hidden>Cancelar directo programado</button>
+              </div>
+              <p class="panel-hint" id="ds-msg" hidden></p>
+            </div>
+
             <div class="dr-grid">
               <div class="dr-col">
                 <label class="dr-lbl">Título</label>
@@ -927,6 +957,7 @@
               <button class="btn-secondary btn-sm" id="dr-mail-btn" type="button">📧 Avisar por correo que estamos en vivo</button>
             </div>
             <p class="panel-hint" id="dr-mail-status">Disponible solo con «Transmitir para todos».</p>
+            <p class="panel-hint" id="dr-mail-subs" hidden></p>
             <div class="dr-actions">
               <a class="btn-secondary btn-sm" id="dr-mail-preview" href="/api/live/admin/mail/preview" target="_blank" rel="noopener">👁 Vista previa</a>
               <input type="email" id="dr-mail-test-to" placeholder="tu@correo.com" maxlength="254" autocomplete="email" spellcheck="false" style="max-width:240px">

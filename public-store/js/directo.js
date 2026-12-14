@@ -340,7 +340,81 @@
     return true;
   }
 
+  // ── Directo programado: pantalla sin video con cuenta regresiva y «🔔 Recordarme» ──
+  let schedTick = null, schedPoll = null, schedOn = false, schedAudio = null;
+  function ting() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      schedAudio = schedAudio || new AC(); if (schedAudio.state === "suspended") schedAudio.resume().catch(() => {});
+      const t0 = schedAudio.currentTime;
+      [[1568, 0], [2093, 0.17]].forEach(([f, d]) => {
+        const o = schedAudio.createOscillator(), g = schedAudio.createGain();
+        o.type = "sine"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(0.07, t0 + d + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.22);
+        o.connect(g); g.connect(schedAudio.destination); o.start(t0 + d); o.stop(t0 + d + 0.24);
+      });
+    } catch (e) { /* sin sonido */ }
+  }
+  function paintRemind() {
+    const b = $("dr-remind"); b.classList.toggle("is-on", schedOn); b.setAttribute("aria-pressed", schedOn ? "true" : "false");
+    $("dr-remind-t").textContent = schedOn ? "Recordatorio activado ✓" : "Recordarme";
+  }
+  function remindMsg(t) { const m = $("dr-remind-msg"); m.hidden = !t; m.textContent = t || ""; }
+  async function schedScreen(sc) {
+    $("dr-stage-wrap").hidden = true; $("dr-gate").hidden = true; $("dr-pass").hidden = true; $("dr-sched").hidden = false;
+    document.title = (sc.title || "Directo") + " · Manguitope";
+    $("dr-sched-title").textContent = sc.title || "Directo de Manguitope";
+    $("dr-sched-desc").textContent = sc.description || ""; $("dr-sched-desc").hidden = !sc.description;
+    $("dr-sched-when").textContent = sc.label + " (hora de Lima)";
+    const u = safeImg(sc.bannerUrl);
+    $("dr-sched-hero").style.backgroundImage = u ? "url(\"" + u.replace(/["\\()]/g, "") + "\")" : "";
+    const skew = (sc.now || Date.now()) - Date.now();
+    const paint = () => {
+      const ms = sc.startsAt - (Date.now() + skew);
+      if (ms <= 0) { $("dr-sched-count").textContent = "¡Empezamos en unos minutos!"; return; }
+      const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60, p = n => String(n).padStart(2, "0");
+      $("dr-sched-count").textContent = d > 0 ? d + (d === 1 ? " día " : " días ") + h + " h " + m + " min" : p(h) + ":" + p(m) + ":" + p(ss);
+    };
+    paint(); clearInterval(schedTick); schedTick = setInterval(paint, 1000);
+    // Cuando empieza la transmisión (o se cancela/cambia) la página se actualiza sola.
+    clearInterval(schedPoll);
+    schedPoll = setInterval(async () => {
+      try {
+        const d = await (await fetch(API + "/public", { credentials: "same-origin" })).json();
+        if (d.active || !d.scheduled || d.scheduled.startsAt !== sc.startsAt) location.reload();
+      } catch (e) { /* se reintenta */ }
+    }, 10000);
+    // ¿Ya pidió el recordatorio? (sin sesión no hay nada que mirar)
+    const st = await call("GET", API + "/reminder");
+    schedOn = st.ok && !!st.data.subscribed; paintRemind();
+    let busy = false;
+    $("dr-remind").onclick = async () => {
+      if (busy) return;
+      remindMsg("");
+      const loggedIn = (await call("GET", API + "/reminder")).ok;
+      if (!loggedIn) { location.href = "/#recordar-directo"; return; }   // login y correo: mismo flujo de la tienda
+      busy = true;
+      const r = await call(schedOn ? "DELETE" : "POST", API + "/reminder");
+      busy = false;
+      if (r.status === 409 && r.data && r.data.needEmail) { location.href = "/#recordar-directo"; return; }
+      if (!r.ok) { remindMsg(r.data.message || "No se pudo completar. Intenta de nuevo."); return; }
+      const was = schedOn; schedOn = !!r.data.subscribed; paintRemind();
+      if (schedOn && !was) {
+        const b = $("dr-remind"); b.classList.remove("is-ringing"); void b.offsetWidth; b.classList.add("is-ringing"); ting();
+        remindMsg("Te avisaremos por correo cuando empiece");
+        $("dr-remind-msg").style.color = "var(--mango)";
+      } else if (!schedOn) { remindMsg("Recordatorio quitado"); $("dr-remind-msg").style.color = ""; }
+    };
+  }
+
   async function init() {
+    if (!PREVIEW && !GUEST) {
+      // Directo programado y aún sin transmitir: pantalla de «Próximo directo» (sin video).
+      try {
+        const pub = await (await fetch(API + "/public", { credentials: "same-origin", cache: "no-store" })).json();
+        if (!pub.active && pub.scheduled) { await schedScreen(pub.scheduled); return; }
+      } catch (e) { /* sin red: sigue el flujo normal */ }
+    }
     if (GUEST) {
       let g = await openGuest();
       while (g && g.full) { showFull(g.full, true); await sleep(20000); g = await openGuest(); }   // «Directo lleno»: reintenta solo; el link no se gasta

@@ -8,6 +8,10 @@ import { buildPromoEmail, type PromoEmailItem } from "./promo-email.service";
 import { getAdminSetting } from "../db/security.repository";
 import { buildLiveEmail } from "./live-email.service";
 import { getLiveConfig, liveMode, liveProductsView } from "./directos.service";
+import { getSchedule, markScheduleStarted, reminderIds, hasReminder, reminderUnsubUrl, type Schedule } from "./live-schedule.service";
+import { buildSchedEmail } from "./live-schedule-email.service";
+import { findCustomerById } from "../db/customer.repository";
+import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { campaignEndsAt, listPromoViews, promosEnabled } from "./promos.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -86,17 +90,27 @@ type StartResult = { ok: true; total: number } | { ok: false; status: number; me
 const liveKey = () => "live:" + (getAdminSetting("live_since") || "0");
 const isLiveKey = (k: string) => k.startsWith("live:");
 
+/** Quienes ya recibieron el «¡Empezó el directo!» automático no se repiten en el aviso masivo. */
+function liveRecipients(): { id: number; email: string }[] {
+  const sc = getSchedule(), since = Number(getAdminSetting("live_since")) || 0;
+  const got = new Set<number>();
+  if (sc?.startedAt && sc.startedAt >= since) {
+    for (const r of db.prepare(`SELECT c.customer_id AS id FROM promo_mail_recips c JOIN promo_mail_runs u ON u.id = c.run_id WHERE u.campaign_key = ?`).all("ini:" + sc.id) as { id: number }[]) got.add(r.id);
+  }
+  return eligibleRecipients().filter(r => !got.has(r.id));
+}
+
 export function liveMailStatus() {
   const r = lastRun(liveKey());
   return {
     mode: liveMode(),
-    recipients: eligibleRecipients().length,
+    recipients: liveRecipients().length,
     run: r ? { startedAt: r.started_at, finishedAt: r.finished_at, total: r.total, sent: r.sent, failed: r.failed, status: r.status } : null,
   };
 }
 export function startLiveMail(resend: boolean): StartResult {
   if (liveMode() !== "all") return { ok: false, status: 400, message: "Solo se puede avisar con el modo «Transmitir para todos»." };
-  return startRun(liveKey(), resend);
+  return startRun(liveKey(), resend, liveRecipients());
 }
 export function liveMailContent(unsubscribeUrl: string) {
   const c = getLiveConfig();
@@ -111,17 +125,76 @@ export function startPromoMail(resend: boolean): StartResult {
   return startRun(key, resend);
 }
 
-function startRun(key: string, resend: boolean): StartResult {
+function startRun(key: string, resend: boolean, recipients?: { id: number; email: string }[]): StartResult {
   if (db.prepare(`SELECT 1 FROM promo_mail_runs WHERE status = 'running'`).get()) return { ok: false, status: 409, message: "Ya hay un aviso enviándose." };
   const prev = lastRun(key);
   if (prev && !resend) return { ok: false, status: 409, message: "Ya se avisó por esta campaña.", alreadySent: { at: prev.started_at } };
-  const rec = eligibleRecipients();
+  const rec = recipients ?? eligibleRecipients();
   if (!rec.length) return { ok: false, status: 400, message: "No hay clientes para avisar." };
   const runId = Number(db.prepare(`INSERT INTO promo_mail_runs (campaign_key, total) VALUES (?, ?)`).run(key, rec.length).lastInsertRowid);
   const ins = db.prepare(`INSERT INTO promo_mail_recips (run_id, customer_id) VALUES (?, ?)`);
   db.transaction(() => { for (const r of rec) ins.run(runId, r.id); })();
   startWorker();
   return { ok: true, total: rec.length };
+}
+
+// ── Directo programado: avisos SOLO a quien pidió «Recordarme» (no respeta la baja de promos:
+//    quien lo pidió quiere el aviso; cada correo lleva su enlace para quitar el recordatorio) ──
+const isSubKey = (k: string) => k.startsWith("rem:") || k.startsWith("ini:");
+
+/** Contenido para un suscrito; "skip" = ya no corresponde enviarle; "stop" = ya no corresponde enviar nada de esta tanda. */
+function subMail(key: string, customerId: number): { subject: string; html: string; text: string; unsub: string } | "skip" | "stop" {
+  const [kind, sidRaw] = key.split(":");
+  const sid = Number(sidRaw);
+  const sc = getSchedule();
+  if (!sc || sc.id !== sid) return "stop";                       // cancelado o reemplazado
+  if (kind === "rem" && sc.startedAt) return "stop";              // ya empezó: el aviso de 1 h ya no sirve
+  if (kind === "ini" && liveMode() !== "all") return "stop";
+  if (!hasReminder(customerId, sid)) return "skip";                // quitó su recordatorio
+  const unsub = reminderUnsubUrl(customerId, sid);
+  return { ...buildSchedEmail(kind === "rem" ? "hour" : "started", sc, unsub), unsub };
+}
+
+/** Crea la tanda de avisos (una sola vez por clave). false = ya existía. */
+function startSubscriberRun(key: string, ids: number[]): boolean {
+  if (lastRun(key)) return false;
+  const runId = Number(db.prepare(`INSERT INTO promo_mail_runs (campaign_key, total, status${ids.length ? "" : ", finished_at"}) VALUES (?, ?, ?${ids.length ? "" : ", datetime('now')"})`).run(key, ids.length, ids.length ? "running" : "done").lastInsertRowid);
+  const ins = db.prepare(`INSERT INTO promo_mail_recips (run_id, customer_id) VALUES (?, ?)`);
+  db.transaction(() => { for (const id of ids) ins.run(runId, id); })();
+  if (ids.length) startWorker();
+  return true;
+}
+
+/** El dueño pasó a «Transmitir para todos»: campanita + correo «¡Empezó!» a los suscritos (una vez). */
+export function onLiveStartedNotify(): void {
+  if (liveMode() !== "all") return;
+  const st = markScheduleStarted();
+  if (!st) return;
+  const ids = reminderIds(st.id);
+  for (const id of ids) {
+    try {
+      const c = findCustomerById(id);
+      if (c?.phone) createCustomerNotification(c.phone, "manguito", "DIRECTO", "", `🔴 ¡Empezó el directo! ${st.title}. Entra ahora desde liordark.com/directo`, false, { noEmail: true });
+    } catch { /* la campanita no es crítica */ }
+  }
+  startSubscriberRun("ini:" + st.id, ids);
+}
+
+/** Cada 30 s: aviso de 1 h antes (una vez por directo programado) y respaldo del «empezó». */
+export function scheduleTick(now = Date.now()): void {
+  try {
+    if (liveMode() === "all") { onLiveStartedNotify(); return; }
+    const sc: Schedule | null = getSchedule();
+    if (!sc || sc.startedAt) return;
+    if (now >= sc.startsAt - 3600_000 && now < sc.startsAt + 6 * 3600_000) startSubscriberRun("rem:" + sc.id, reminderIds(sc.id));
+  } catch (err: any) { console.error("⚠️ directo programado:", err?.message); }
+}
+let tickTimer: NodeJS.Timeout | null = null;
+export function startScheduleTicker(): void {
+  if (tickTimer) return;
+  scheduleTick();
+  tickTimer = setInterval(() => scheduleTick(), 30_000);
+  tickTimer.unref?.();
 }
 
 // ── Envío en segundo plano ──
@@ -138,6 +211,17 @@ async function loop(): Promise<void> {
       if (!next) { finish(); continue; }
       const setR = (st: string) => db.prepare(`UPDATE promo_mail_recips SET status = ? WHERE run_id = ? AND customer_id = ?`).run(st, run.id, next.id);
       const cust = db.prepare(`SELECT email FROM customers WHERE id = ? AND email != '' AND email_verified_at IS NOT NULL`).get(next.id) as { email: string } | undefined;
+      if (isSubKey(run.campaign_key)) {
+        const sub = subMail(run.campaign_key, next.id);
+        if (sub === "stop") { db.prepare(`UPDATE promo_mail_recips SET status = 'skipped' WHERE run_id = ? AND status = 'pending'`).run(run.id); finish(); continue; }
+        if (!cust || sub === "skip") { setR("skipped"); db.prepare(`UPDATE promo_mail_runs SET total = total - 1 WHERE id = ?`).run(run.id); continue; }
+        setR("sending");
+        const ok = await sendEmail(cust.email, sub.subject, sub.html, { kind: "live_reminder", text: sub.text, headers: { "List-Unsubscribe": `<${sub.unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
+        setR(ok ? "sent" : "failed");
+        db.prepare(`UPDATE promo_mail_runs SET ${ok ? "sent = sent + 1" : "failed = failed + 1"} WHERE id = ?`).run(run.id);
+        await sleep(GAP_MS());
+        continue;
+      }
       const live = isLiveKey(run.campaign_key);
       const cur = live ? { items: [] as PromoEmailItem[], endsAt: null as string | null } : currentItems();
       // Se dio de baja o ya no hay promos: no se envía a este cliente.

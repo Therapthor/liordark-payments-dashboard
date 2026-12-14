@@ -1,4 +1,8 @@
-import { liveMailStatus, startLiveMail, livePreviewHtml, sendLiveTest } from "../services/promo-mail.service";
+import { liveMailStatus, startLiveMail, livePreviewHtml, sendLiveTest, onLiveStartedNotify } from "../services/promo-mail.service";
+import { getSchedule, publicSchedule, saveSchedule, cancelSchedule, addReminder, removeReminder, hasReminder, reminderCount, reminderUnsubUrl, limaLocalInput, limaLabel } from "../services/live-schedule.service";
+import { buildSchedEmail } from "../services/live-schedule-email.service";
+import { sendEmail } from "../services/email.service";
+import { db } from "../db/db";
 import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
@@ -139,9 +143,48 @@ liveRouter.get(/^\/hls\/(.+)$/, (req, res) => {
 
 liveRouter.get("/public", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  if (!liveActive()) { res.json({ active: false }); return; }
+  if (!liveActive()) {
+    const sc = publicSchedule();
+    res.json({ active: false, ...(sc ? { scheduled: { title: sc.title, description: sc.description, bannerUrl: sc.bannerUrl, startsAt: sc.startsAt, label: sc.label, now: Date.now() } } : {}) });
+    return;
+  }
   const c = getLiveConfig();
   res.json({ active: true, title: c.title, description: c.description, bannerUrl: c.bannerUrl });
+});
+
+// ── «🔔 Recordarme» del directo programado (cliente con sesión y correo verificado) ──
+
+function reminderState(customerId: number, emailVerified: boolean) {
+  const sc = publicSchedule();
+  return { scheduled: !!sc, subscribed: !!sc && hasReminder(customerId, sc.id), hasEmail: emailVerified };
+}
+liveRouter.get("/reminder", requireCustomerSession, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const c = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!c) { res.status(401).json({ message: "Sesión inválida." }); return; }
+  res.json(reminderState(c.id, !!c.emailVerified));
+});
+liveRouter.post("/reminder", requireCustomerSession, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const c = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!c) { res.status(401).json({ message: "Sesión inválida." }); return; }
+  if (!c.emailVerified) { res.status(409).json({ message: "Confirma tu correo para recibir el aviso.", needEmail: true }); return; }
+  const sc = publicSchedule();
+  if (!sc) { res.status(409).json({ message: "Ya no hay un directo programado." }); return; }
+  const was = hasReminder(c.id, sc.id);
+  addReminder(c.id);
+  if (!was && c.email) {
+    const mail = buildSchedEmail("confirm", sc, reminderUnsubUrl(c.id, sc.id));
+    void sendEmail(c.email, mail.subject, mail.html, { kind: "live_reminder", text: mail.text }).catch(() => {});
+  }
+  res.json(reminderState(c.id, true));
+});
+liveRouter.delete("/reminder", requireCustomerSession, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const c = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!c) { res.status(401).json({ message: "Sesión inválida." }); return; }
+  removeReminder(c.id);
+  res.json(reminderState(c.id, !!c.emailVerified));
 });
 
 // ── Cliente con sesión ──
@@ -284,10 +327,33 @@ liveRouter.post("/admin/mail/test", requireAuth, async (req, res) => {
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.json({ ok: true });
 });
+// Programar directo: un solo directo a la vez (el próximo).
+function scheduleAdminView() {
+  const s = getSchedule();
+  if (!s) return { schedule: null };
+  const run = (k: string) => {
+    const r = db.prepare(`SELECT total, sent, failed, status FROM promo_mail_runs WHERE campaign_key = ? ORDER BY id DESC LIMIT 1`).get(k) as { total: number; sent: number; failed: number; status: string } | undefined;
+    return r ?? null;
+  };
+  return { schedule: {
+    title: s.title, description: s.description, bannerUrl: s.bannerUrl, startsAt: s.startsAt, startsAtLocal: limaLocalInput(s.startsAt), label: limaLabel(s.startsAt),
+    started: !!s.startedAt, past: !s.startedAt && Date.now() > s.startsAt, reminders: reminderCount(s.id),
+    hourRun: run("rem:" + s.id), startRun: run("ini:" + s.id),
+  } };
+}
+liveRouter.get("/admin/schedule", requireAuth, (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(scheduleAdminView()); });
+liveRouter.put("/admin/schedule", requireAuth, (req, res) => {
+  const r = saveSchedule(req.body);
+  if (!r.ok) { res.status(400).json({ message: r.message }); return; }
+  res.json(scheduleAdminView());
+});
+liveRouter.delete("/admin/schedule", requireAuth, (_req, res) => { cancelSchedule(); res.json(scheduleAdminView()); });
+
 liveRouter.post("/admin/mode", requireAuth, (req, res) => {
   const m = String(req.body?.mode ?? "");
   if (m !== "off" && m !== "test" && m !== "all") { res.status(400).json({ message: "Modo no válido." }); return; }
   setLiveMode(m as LiveMode);
+  if (m === "all") onLiveStartedNotify();   // avisa a los suscritos del directo programado (una sola vez)
   res.json(adminView());
 });
 

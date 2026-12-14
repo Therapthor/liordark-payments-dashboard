@@ -84,6 +84,7 @@
   // copia para WhatsApp) llegan como #codigos / #soporte.
   const LINK_PAGES = { "#codigos": "codes", "#soporte": "support" };
   let pendingBuy = null;
+  let pendingRemind = location.hash === "#recordar-directo";   // viene de la página /directo: «🔔 Recordarme»
   try { const m = /^#comprar=(.{1,120})$/.exec(location.hash); if (m) pendingBuy = decodeURIComponent(m[1]); } catch { /* hash raro */ }
   const LINK_LOGIN_TEXTS = {
     codes: {
@@ -618,6 +619,7 @@
   async function onAuthenticated() {
     isAuthenticated = true;
     loadStockAlerts();
+    loadRemindState();
     closeAuthModal();
     setNavMode(true);
     try {
@@ -644,6 +646,12 @@
     initVisibilityResync();
     startStockPolling();
     await loadCatalog();
+    if (pendingRemind && customerHasEmail) {
+      pendingRemind = false;
+      try { history.replaceState(null, "", location.pathname + location.search); } catch { /* nada */ }
+      await loadRemindState();
+      toggleRemind(true);
+    }
 
     // Cliente antiguo (celular + PIN) sin correo verificado: antes de seguir
     // debe confirmar su correo con un código (ventana que no se puede cerrar).
@@ -653,7 +661,9 @@
       const buy = pendingAfterAuth;
       pendingSaleCode = null;
       pendingAfterAuth = null;
+      const wantRemind = pendingRemind; pendingRemind = false;
       afterEmailSaved = saleCode ? () => openSaleLink(saleCode)
+        : wantRemind ? () => { loadRemindState().then(() => toggleRemind(true)); }
         : buy ? () => { switchPage("catalog"); buy(); }
         : null;
       openEmailReminderModal(emailNeedsFix ? "fix" : "legacy");
@@ -715,6 +725,7 @@
   async function enterGuestMode() {
     isAuthenticated = false;
     stockAlertSet = new Set();
+    remindOn = false; emitRemind();
     currentPhone = "";
     customerHasEmail = false;
     soloEmail = false; soloNoAccounts = false;
@@ -737,6 +748,13 @@
       history.replaceState(null, "", location.pathname + location.search);
       pendingAfterAuth = () => location.assign("/manguito/");
       openAuthModal({ title: "Manguito Pro", subtitle: "Ingresa para usar Manguito Pro.", button: "Entrar" });
+      return;
+    }
+    if (pendingRemind) {
+      pendingRemind = false;
+      history.replaceState(null, "", location.pathname + location.search);
+      pendingAfterAuth = () => { loadRemindState().then(() => toggleRemind(true)); };
+      openAuthModal({ title: "Recordarme del directo", subtitle: "Entra gratis y te avisamos por correo cuando empiece.", button: "Entrar" });
       return;
     }
     if (location.hash === "#directo-login") {
@@ -1275,6 +1293,53 @@
       repaintStockAlertBtns();
     }, "stockalert");
   }
+
+  // ── «🔔 Recordarme» del directo programado (lo pinta js/directo-banner.js y la página /directo) ──
+  // Requiere sesión y correo verificado (mismo flujo de 4 dígitos). El estado vive en el servidor.
+  let remindOn = false, remindBusy = false;
+  const emitRemind = () => document.dispatchEvent(new CustomEvent("live-remind", { detail: { on: remindOn } }));
+  async function remindCall(method) {
+    const res = await fetch("/api/live/reminder", { method, credentials: "include", cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { const e = new Error(data.message || "No se pudo completar."); e.data = data; throw e; }
+    return data;
+  }
+  async function loadRemindState() {
+    try { remindOn = !!(await remindCall("GET")).subscribed; } catch { /* sin red: queda como estaba */ }
+    emitRemind();
+  }
+  function ringRemind() {
+    document.querySelectorAll("[data-remind]").forEach(b => {
+      b.classList.remove("is-ringing"); void b.offsetWidth; b.classList.add("is-ringing");
+      setTimeout(() => b.classList.remove("is-ringing"), 900);
+    });
+    playBellSound();
+  }
+  async function toggleRemind(want) {
+    if (!isAuthenticated) {
+      requireAuth(async () => { await loadRemindState(); toggleRemind(true); }, { title: "Recordarme del directo", subtitle: "Entra gratis y te avisamos por correo cuando empiece.", button: "Entrar" });
+      return;
+    }
+    if (remindBusy) return;
+    const on = want === undefined ? !remindOn : want;
+    if (on === remindOn) { emitRemind(); return; }
+    if (!on) {
+      remindBusy = true;
+      try { remindOn = !!(await remindCall("DELETE")).subscribed; showEmailToast("Recordatorio quitado"); } catch (err) { showEmailToast(err.message); }
+      remindBusy = false; emitRemind();
+      return;
+    }
+    withEmail(async () => {
+      remindBusy = true;
+      try {
+        remindOn = !!(await remindCall("POST")).subscribed;
+        emitRemind(); ringRemind();
+        showEmailToast("Te avisaremos por correo cuando empiece");
+      } catch (err) { showEmailToast(err.message); }
+      remindBusy = false; emitRemind();
+    }, "directo");
+  }
+  window.LiordarkRemind = { toggle: () => toggleRemind(), isOn: () => remindOn };
 
   function productCardHtml(p, kind, opts) {
     const annual     = isAnnual(p);
@@ -2032,6 +2097,7 @@
     required: { icon: "✉️", title: "Antes de pagar: confirma tu correo", text: "Te enviamos un código de 4 dígitos. Ahí te llegan tus datos de acceso, los cambios de tu cuenta y los recordatorios." },
     fix:      { icon: "✉️", title: "Revisa tu correo", text: "Tu correo estaba mal escrito. Escríbelo de nuevo para recibir tus avisos." },
     legacy:   { icon: "✉️", title: "Confirma tu correo", text: "Desde ahora entras con tu correo y un código de 4 dígitos, no con celular y PIN. Confirma tu correo para seguir; tu celular sigue uniendo tus cuentas." },
+    directo:  { icon: "🔔", title: "¿A dónde te avisamos?", text: "Escribe tu correo y confirma el código de 4 dígitos que te enviamos. Ahí te recordaremos el directo y te avisaremos cuando empiece." },
     stockalert: { icon: "🔔", title: "¿A dónde te avisamos?", text: "Escribe tu correo y confirma el código de 4 dígitos que te enviamos. Ahí te avisaremos apenas haya stock." },
     change:   { icon: "✉️", title: "Cambiar correo", text: "Escribe tu correo nuevo y te enviamos un código. Tu correo cambia cuando lo confirmes." },
   };
