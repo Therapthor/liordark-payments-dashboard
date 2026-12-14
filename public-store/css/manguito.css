@@ -987,3 +987,14 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
   .mg-mode-pill, .mg-files { animation: none !important; transition: none !important; }
   body.mg.mg-switching, body.mg.mg-switching * { transition-duration: 1ms !important; }
 }
+
+/* Saldo: barra suave con % (el monto, al tocar). Usa las variables del tema → sirve en Chat y en Manguito Code. */
+.mg-saldo { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 2px 0; cursor: pointer; color: var(--text); font: inherit; }
+.mg-saldo-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; }
+.mg-saldo-head b { font-weight: 700; color: var(--text-2); }
+.mg-saldo-pct { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mg-saldo-bar { display: block; height: 6px; margin-top: 7px; border-radius: 99px; background: var(--line-2); overflow: hidden; }
+.mg-saldo-bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: #FFC93C; transition: width .6s ease; }
+.mg-saldo-bar i.low { background: #E8A13A; }
+.mg-saldo-amt { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 700; color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .mg-saldo-bar i { transition: none; } }

@@ -279,6 +279,13 @@
   }
 
   // Copiar / compartir / planes (delegado)
+  // Barra de saldo: al tocarla muestra/oculta el monto.
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest(".mg-saldo");
+    if (!b) return;
+    const a = b.querySelector(".mg-saldo-amt");
+    if (a) a.hidden = !a.hidden;
+  });
   document.addEventListener("click", e => {
     const code = e.target.closest("[data-copy-code]");
     if (code) { copyText(codeText(code.closest(".mg-code"))); return; }
@@ -920,12 +927,14 @@
     if (m && m.credits) {
       const c = m.credits;
       name = "Créditos";
-      const speed = c.balance <= 0.003 ? `<div class="mg-meter-note warn">Sin créditos</div>`
-        : c.hoursLeft !== null && c.hoursLeft < 72
-        ? `<div class="mg-meter-note warn">⚡ A tu ritmo de hoy: ~${c.hoursLeft < 1 ? "menos de 1 h" : Math.round(c.hoursLeft) + " h"}</div>`
-        : `<div class="mg-meter-note">≈ ${c.estMessages} mensajes</div>`;
+      // Barra suave con el % de saldo (desde la última recarga); el monto, al tocarla.
+      const p = typeof c.pct === "number" ? c.pct : (c.balance > 0 ? 100 : 0);
+      const warn = c.balance <= 0.003 ? `<div class="mg-meter-note warn">Sin créditos</div>` : "";
       html +=
-        `<div class="mg-meter-head"><b>Créditos</b><span>sin límite de tiempo</span></div><div class="mg-meter-big">${usd(c.balance)}</div>` + speed;
+        `<button type="button" class="mg-saldo" title="Saldo: ${usd(c.balance)}" aria-label="Saldo ${p}%: ${usd(c.balance)}">` +
+        `<span class="mg-saldo-head"><b>Saldo</b><span class="mg-saldo-pct">${p}%</span></span>` +
+        `<span class="mg-saldo-bar"><i class="${p <= 15 ? "low" : ""}" data-w="${p}"></i></span>` +
+        `<span class="mg-saldo-amt" hidden>${usd(c.balance)}</span></button>` + warn;
     }
     if (m && !m.credits && m.free) {
       name = "Acceso de prueba";
@@ -955,7 +964,7 @@
       if (canBuy && m.block.code !== "free_limit") btn = m.block.code === "no_access" ? "Ver paquetes" : "Recargar";
       refreshTimer = setTimeout(refreshMeter, 60e3); // se revisa solo cada minuto
     } else if (m.credits && m.source === "credits" && m.credits.estMessages <= 20) {
-      text = `Te quedan ≈ ${m.credits.estMessages} mensajes de créditos.` + (state.keyUser ? " Pídele a quien te dio tu key que te recargue." : ""); if (canBuy) btn = "Recargar";
+      text = `Te queda poco saldo${typeof m.credits.pct === "number" ? ` (${m.credits.pct}%)` : ""}.` + (state.keyUser ? " Pídele a quien te dio tu key que te recargue." : ""); if (canBuy) btn = "Recargar";
     } else if (m.free && m.source === "free" && typeof m.free.burstLeft === "number" && m.free.burstLeft <= 5) {
       foot.textContent = `☕ Te ${m.free.burstLeft === 1 ? "queda 1 mensaje" : `quedan ${m.free.burstLeft} mensajes`} antes de una pausa de 1 hora.`;
       foot.classList.add("warn");
@@ -985,7 +994,7 @@
     if (m.credits) {
       const c = m.credits;
       html += `<div class="mg-usage-block"><h3>Créditos</h3><div class="mg-meter-big">${usd(c.balance)}</div>` +
-        `<p class="mg-muted mg-m0">≈ ${c.estMessages} mensajes más. En las últimas 24 h gastaste ${usd(c.spent24h)} (${c.messages24h} mensajes)` +
+        `<p class="mg-muted mg-m0">En las últimas 24 h gastaste ${usd(c.spent24h)}` +
         (c.hoursLeft !== null ? `: a ese ritmo te duran ~${c.hoursLeft < 1 ? "menos de 1 hora" : Math.round(c.hoursLeft) + " horas"}.` : ".") +
         ` Los créditos no tienen límite de tiempo.</p></div>`;
     }

@@ -1620,6 +1620,7 @@ export function customerMeter(customerId: number) {
   return {
     credits: (w.credits > 0 || (customerId > 0 && hasPaidAiPurchase(customerId))) ? {
       balance: Math.round(w.credits * 10000) / 10000,
+      pct: w.credits <= 0 ? 0 : Math.max(1, Math.min(100, Math.round(100 * w.credits / Math.max(w.ref || 0, w.credits)))),
       spent24h: Math.round(day.usd * 10000) / 10000,
       messages24h: day.messages,
       estMessages: Math.floor(w.credits / avg),

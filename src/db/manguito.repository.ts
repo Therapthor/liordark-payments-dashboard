@@ -173,6 +173,11 @@ export function saveModelPrefs(customerId: number, model: string, fableOk: boole
     if (!cols.includes(c)) db.exec(`ALTER TABLE ai_wallets ADD COLUMN ${c} INTEGER NOT NULL DEFAULT 0`);
   }
 }
+// Saldo justo después de la última recarga: referencia de la barra «% de saldo».
+if (!(db.prepare(`PRAGMA table_info(ai_wallets)`).all() as { name: string }[]).some(c => c.name === "credits_ref")) {
+  db.exec(`ALTER TABLE ai_wallets ADD COLUMN credits_ref REAL NOT NULL DEFAULT 0`);
+  db.exec(`UPDATE ai_wallets SET credits_ref = credits_usd`);
+}
 if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).some(c => c.name === "source")) {
   db.exec(`ALTER TABLE ai_usage ADD COLUMN source TEXT NOT NULL DEFAULT ''`);
 }
@@ -472,11 +477,11 @@ export function spentThisMonthByCustomer(customerId: number): number {
 
 // ── Saldo (plan mensual y créditos) ──
 
-export type AiWallet = { credits: number; planStart: number; planEnd: number; planUsd: number; windowStart: number };
+export type AiWallet = { credits: number; planStart: number; planEnd: number; planUsd: number; windowStart: number; ref?: number };
 
 export function wallet(customerId: number): AiWallet {
   const r = db.prepare(`
-    SELECT credits_usd AS credits, plan_start AS planStart, plan_end AS planEnd, plan_usd AS planUsd, window_start AS windowStart
+    SELECT credits_usd AS credits, plan_start AS planStart, plan_end AS planEnd, plan_usd AS planUsd, window_start AS windowStart, credits_ref AS ref
     FROM ai_wallets WHERE customer_id = ?
   `).get(customerId) as AiWallet | undefined;
   return r ?? { credits: 0, planStart: 0, planEnd: 0, planUsd: 0, windowStart: 0 };
@@ -490,7 +495,7 @@ function ensureWallet(customerId: number): void {
  *  pendiente de antes del cambio también se acredita como créditos. */
 function grant(customerId: number, usd: number): void {
   ensureWallet(customerId);
-  db.prepare(`UPDATE ai_wallets SET credits_usd = credits_usd + ?, notice_low = 0, notice_out = 0 WHERE customer_id = ?`).run(usd, customerId);
+  db.prepare(`UPDATE ai_wallets SET credits_usd = credits_usd + ?, credits_ref = credits_usd + ?, notice_low = 0, notice_out = 0 WHERE customer_id = ?`).run(usd, usd, customerId);
 }
 
 /** Migración mensual → créditos de UNA cartera. Idempotente: la fila de
