@@ -54,7 +54,7 @@ import { plansFor, planFor, savePlanOrder, money } from "../services/plans.servi
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { suspiciousReason, autoBlockCustomer, clientIp } from "../services/security.service";
 import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
-import { availableCredit, holdCredit, settleHold } from "../db/customer-credit.repository";
+import { availableCredit, creditBalance, holdCredit, settleHold } from "../db/customer-credit.repository";
 import { saleLinkStatus, saleLinkForCustomer } from "./sale-links.routes";
 import { findSaleLink, saleLinkState, isSaleLinkUsable, addSaleLinkOrder } from "../db/sale-links.repository";
 import { saveStoreWebOrder, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
@@ -878,7 +878,8 @@ router.get("/dashboard", (req, res) => {
   // Vencidas — sin password, ver listArchivedAccountsByPhone.
   const expiredAccounts = listArchivedAccountsByPhone(customer.phone);
 
-  res.json({ accounts, expiredAccounts, credit: { balance: availableCredit(customer.phone) } });
+  const avail = availableCredit(customer.phone);
+  res.json({ accounts, expiredAccounts, credit: { balance: avail, reserved: Math.max(0, Math.round((creditBalance(customer.phone) - avail) * 100) / 100) } });
 });
 
 // ─────────────────────────────────────────────────────────────

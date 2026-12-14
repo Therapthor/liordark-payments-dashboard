@@ -2448,7 +2448,7 @@
     try {
       const { accounts, expiredAccounts, credit } = await api("/dashboard");
       cachedDashboard = accounts || [];
-      showDashboardCredit(activeList, credit && credit.balance);
+      showDashboardCredit(activeList, credit && credit.balance, credit && credit.reserved);
 
       if (cachedDashboard.length === 0) {
         activeList.innerHTML = "";
@@ -3245,7 +3245,7 @@
     };
   }
   // Saldo a favor (prorrateos): aviso arriba de «Mis cuentas» y nota en la pantalla de pago.
-  function showDashboardCredit(activeList, balance) {
+  function showDashboardCredit(activeList, balance, reserved) {
     let el = document.getElementById("dashboard-credit-note");
     if (!el) {
       el = document.createElement("div");
@@ -3254,9 +3254,12 @@
       activeList.parentNode.insertBefore(el, activeList);
     }
     const n = Number(balance) || 0;
-    el.hidden = n <= 0;
+    const r = Number(reserved) || 0;
+    el.hidden = n <= 0 && r <= 0;
     el.innerHTML = n > 0
-      ? `<span class="credit-wallet-k">💰 Saldo a favor</span><b class="credit-wallet-amt">S/ ${n.toFixed(2)}</b><span class="credit-wallet-t">Se descuenta solo en tu próxima compra.</span>`
+      ? `<span class="credit-wallet-k">💰 Saldo a favor</span><b class="credit-wallet-amt">S/ ${n.toFixed(2)}</b><span class="credit-wallet-t">Se descuenta solo en tu próxima compra.${r > 0 ? ` (S/ ${r.toFixed(2)} apartado para tu pago en curso)` : ""}</span>`
+      : r > 0
+      ? `<span class="credit-wallet-k">💰 Saldo apartado</span><b class="credit-wallet-amt">S/ ${r.toFixed(2)}</b><span class="credit-wallet-t">Está reservado para tu pago en curso. Si no lo completas en 15 min, vuelve a tu saldo.</span>`
       : "";
     // El catálogo muestra el precio con saldo: se repinta si cambió.
     if (Math.abs(n - storeCredit) > 0.001) { storeCredit = n; if (cachedProducts.length) loadCatalog(); }
