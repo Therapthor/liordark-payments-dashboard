@@ -17,6 +17,7 @@
   }
 
   let toastTimer = null;
+  const bindSvg = () => { if (window.MangoSVG) window.MangoSVG.bind(msg => toast(msg)); };
   function toast(msg) {
     const el = $("mg-toast");
     el.textContent = msg; el.hidden = false;
@@ -105,5 +106,6 @@
       $("sh-main").innerHTML = `<div class="mg-lock"><div class="big">🥭</div><h1>Este chat ya no existe</h1><p class="mg-muted">${esc(err.message)}</p><a class="mg-btn-solid" href="/manguito/">Ir a Manguito Pro</a></div>`;
     }
   }
+  bindSvg();
   init();
 })();

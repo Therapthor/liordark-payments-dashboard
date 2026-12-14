@@ -69,6 +69,8 @@
         while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
         const closed = i < lines.length; // mientras escribe, el bloque aún no cierra
         i++;
+        const sv = /^svg(\s|$)/i.test(lang) || /^(?:archivo|file)\s*:\s*\S+\.svg$/i.test(lang) || /\btitle\s*=\s*\S+\.svg$/i.test(lang);
+        if (sv && window.MangoSVG && (!buf.length || /^\s*(<\?xml|<svg)/i.test(buf.join("\n")))) { out.push(window.MangoSVG.card(buf.join("\n"), closed)); continue; }
         const file = lang.match(/^(?:archivo|file)\s*:\s*(.+)$/i);
         if (file) { out.push(fileCard(file[1], buf.join("\n"), closed)); continue; }
         out.push(codeBlock(lang, buf, closed));

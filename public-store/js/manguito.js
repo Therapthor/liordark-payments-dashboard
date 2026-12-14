@@ -287,6 +287,7 @@
     const a = b.querySelector(".mg-saldo-amt");
     if (a) a.hidden = !a.hidden;
   });
+  if (window.MangoSVG) window.MangoSVG.bind(toast);
   document.addEventListener("click", e => {
     const code = e.target.closest("[data-copy-code]");
     if (code) { copyText(codeText(code.closest(".mg-code"))); return; }

@@ -136,6 +136,7 @@
     return { lang: lang.toLowerCase(), path };
   }
 
+  function svgHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36).slice(0, 6); }
   /** Recorre un texto Markdown y devuelve los archivos con ruta que contiene. */
   function extractFiles(text) {
     const out = [];
@@ -149,6 +150,7 @@
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
       const af = /^(?:archivo|file)\s*:\s*(.+)$/i.exec(info);
       const meta = af ? { lang: langFromPath(af[1]), path: cleanPath(af[1]) } : parseInfo(info, buf[0]);
+      if (!meta.path && meta.lang === "svg" && buf.length) meta.path = "disenos/diseno-" + svgHash(buf.join("\n")) + ".svg";
       if (!meta.path) continue;
       out.push({ path: meta.path, lang: meta.lang || langFromPath(meta.path), code: buf.join("\n") });
     }

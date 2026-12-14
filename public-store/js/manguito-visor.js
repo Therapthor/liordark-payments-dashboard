@@ -26,7 +26,7 @@
     return btoa(bin);
   }
   const cssLink = css => "data:text/css;charset=utf-8;base64," + b64(css);
-  const svgUri = code => "data:image/svg+xml;charset=utf-8;base64," + b64(code);
+  const svgUri = code => (window.MangoSVG && window.MangoSVG.safeUri(code)) || ("data:image/svg+xml;charset=utf-8;base64," + b64(String(code).replace(/<script[\s\S]*?<\/script>|\son\w+\s*=/gi, "")));
 
   // ── Rutas relativas dentro del proyecto ──
   function findFile(base, ref) {
@@ -132,7 +132,8 @@
     } else if (k === "md") {
       box.innerHTML = '<div class="mg-prev-md mg-answer">' + window.MangoMD.md(f.code) + "</div>";
     } else if (k === "svg") {
-      box.innerHTML = '<div class="mg-prev-img"><img alt="' + esc(f.path) + '" src="' + svgUri(f.code) + '"></div>';
+      const su = window.MangoSVG && window.MangoSVG.safeUri(f.code);
+      box.innerHTML = su ? '<div class="mg-prev-img mg-svg-stage"><img alt="' + esc(f.path) + '" src="' + su + '"></div>' : '<p class="mg-files-empty">El SVG tiene errores; mira la pestaña «Código».</p>';
     } else if (k === "json") {
       let txt = f.code, bad = false;
       try { txt = JSON.stringify(JSON.parse(f.code), null, 2); } catch { bad = true; }

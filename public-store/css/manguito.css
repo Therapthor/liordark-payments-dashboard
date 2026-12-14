@@ -1055,3 +1055,19 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
 .mg-saldo-bar i.low { background: #E8A13A; }
 .mg-saldo-amt { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 700; color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .mg-saldo-bar i { transition: none; } }
+
+/* ── Diseños (SVG como imagen) ── */
+.mg-svg { margin: 0 0 14px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; }
+.mg-svg-stage { display: grid; place-items: center; min-height: 120px; padding: 12px; background-color: #fff; background-image: linear-gradient(45deg, #e7e2da 25%, transparent 25%, transparent 75%, #e7e2da 75%), linear-gradient(45deg, #e7e2da 25%, transparent 25%, transparent 75%, #e7e2da 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.mg-svg-stage img { display: block; width: 100%; max-width: 560px; max-height: 70vh; object-fit: contain; }
+.mg-svg-wait .mg-svg-stage { min-height: 160px; background: var(--surface); color: var(--muted); font-weight: 700; }
+.mg-svg-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+.mg-svg-bar select { min-height: 40px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: inherit; padding: 0 8px; font-size: 13px; }
+.mg-svg-btn { min-height: 40px; padding: 0 14px; border: 0; border-radius: 11px; cursor: pointer; background: var(--primary); color: var(--primary-ink); font-weight: 800; font-size: 14px; }
+.mg-svg-btn:disabled { opacity: .5; cursor: default; }
+.mg-svg-btn[data-svg-dl] { background: transparent; color: inherit; border: 1px solid var(--line-2); }
+.mg-svg-note, .mg-svg-err { margin: 0; padding: 6px 12px; font-size: 12.5px; color: var(--muted); }
+.mg-svg-src { border-top: 1px solid var(--line); }
+.mg-svg-src summary { cursor: pointer; padding: 8px 12px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.mg-svg-src pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px 12px; background: var(--code-bg); color: #F4E3C8; font-size: 12.5px; }
+.mg-prev-img.mg-svg-stage { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
