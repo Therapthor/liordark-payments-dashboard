@@ -1088,6 +1088,7 @@ function systemPrompt(customerId: number, conv: AiConversation | null, hasConvMe
  *      para no pagar escritura de caché por algo que no se vuelve a leer)
  * y después solo los últimos mensajes (ver buildHistory).
  */
+const filesHash = new Map<number, string>();
 type ConvContext = { system: Anthropic.TextBlockParam[]; mem: ReturnType<typeof getConvMemory>; files: number; included: string[] };
 function buildContext(customerId: number, conv: AiConversation | null, conversationId: number, userText: string): ConvContext {
   const mem = getConvMemory(conversationId);
@@ -1101,7 +1102,15 @@ function buildContext(customerId: number, conv: AiConversation | null, conversat
   const fb = filesBlock(stored, sel);
   // Bloque estable (archivos ordenados por ruta, contenido idéntico si no cambiaron): va a caché
   // para que los turnos siguientes lo lean a ~10 %.
-  if (fb) blocks.push({ type: "text", text: fb, cache_control: { type: "ephemeral" } });
+  // Solo si es idéntico al del turno anterior de esta conversación (si cambió, escribirlo en
+  // caché costaría 1,25× sin que se lea después).
+  if (fb) {
+    const h = crypto.createHash("sha1").update(fb).digest("hex");
+    const same = filesHash.get(conversationId) === h;
+    filesHash.set(conversationId, h);
+    if (filesHash.size > 500) filesHash.delete(filesHash.keys().next().value!);
+    blocks.push(same ? { type: "text", text: fb, cache_control: { type: "ephemeral" } } : { type: "text", text: fb });
+  } else filesHash.delete(conversationId);
   if (hasMem) blocks.push({ type: "text", text: "MEMORIA DE ESTA CONVERSACIÓN (la mantiene el sistema; es lo que recuerdas de los mensajes anteriores, que ya no se te muestran salvo los últimos):\n" + mem!.memory.trim() });
   return { system: blocks, mem: hasMem ? mem : null, files: stored.length, included: sel.included.map(f => f.path) };
 }
