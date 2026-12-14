@@ -616,7 +616,7 @@
 
   let currentPhone = "";
 
-  async function onAuthenticated() {
+  async function onAuthenticated(silent) {
     isAuthenticated = true;
     loadStockAlerts();
     loadRemindState();
@@ -652,6 +652,8 @@
       await loadRemindState();
       toggleRemind(true);
     }
+    // Compra en 1 paso: la sesión se inició sola al pagar; no se interrumpe la pantalla de éxito.
+    if (silent) return;
 
     // Cliente antiguo (celular + PIN) sin correo verificado: antes de seguir
     // debe confirmar su correo con un código (ventana que no se puede cerrar).
@@ -2023,6 +2025,11 @@
       const promoNow = kind === "platform" && (!selectedPlan || selectedPlan.months === 1) ? promoLive(item) : null;
       const shownPrice = promoNow ? promoNow.price : (selectedPlan ? selectedPlan.price : item.price);
       adTrack("AddToCart", adContent(kind === "combo" ? "combo-" + id : id, label, shownPrice));
+      // Sin sesión y producto de catálogo normal: «Compra en 1 paso» (solo correo, en la misma ventana de pago).
+      if (!isAuthenticated && !clientEmail && !clientPassword && !months && !needsCanvaEmail && !needsPassword) {
+        startGuestCheckout({ kind, id, platformLabel: label, price: shownPrice });
+        return;
+      }
       requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label })),
         { label, price: shownPrice });
     };
@@ -2542,7 +2549,7 @@
   let cachedYapeText = "";
 
   function showCheckoutState(state) {
-    ["loading", "ready", "reserved", "success", "error"].forEach(s => {
+    ["loading", "guest", "ready", "reserved", "success", "error"].forEach(s => {
       document.getElementById("checkout-" + s).hidden = s !== state;
     });
   }
@@ -2625,6 +2632,164 @@
         showCheckoutReserved(reserveInfo);
         startPolling(beforeAccounts, targetNewAccounts, reserveInfo);
       }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // COMPRA EN 1 PASO — sin cuenta, solo con correo. Misma ventana de pago:
+  // correo → «Pagar» → QR de Yape → cuenta en pantalla y en el correo.
+  // El servidor decide el precio y qué hacer con el correo (cliente nuevo o
+  // existente); acá solo se pide el correo y se espera el pago.
+  // ─────────────────────────────────────────────────────────────
+
+  const GUEST_EMAIL_KEY = "lq_guest_email";
+  let guestCtx = null;       // { kind, id, platformLabel, price }
+  let guestTypoAsked = false;
+
+  function guestTypoFix(email) {
+    const v = String(email || "").trim().toLowerCase().replace(/\s+/g, "");
+    const at = v.lastIndexOf("@");
+    const fixed = at > 0 ? EMAIL_DOMAIN_FIXES[v.slice(at + 1)] : null;
+    return fixed ? v.slice(0, at + 1) + fixed : "";
+  }
+
+  function paintGuestConfirm() {
+    const input = document.getElementById("guest-email");
+    const v = input.value.trim().replace(/\s+/g, "");
+    const conf = document.getElementById("guest-confirm");
+    const fixBtn = document.getElementById("guest-fix");
+    const ok = isValidEmail(v);
+    conf.hidden = !ok;
+    if (ok) conf.innerHTML = "¿Es correcto? <b>" + escapeHtml(v) + "</b>";
+    const fix = ok ? guestTypoFix(v) : "";
+    fixBtn.hidden = !fix;
+    if (fix) { fixBtn.dataset.fix = fix; fixBtn.textContent = "¿Quisiste decir " + fix + "? Toca para corregir"; }
+    guestTypoAsked = false;
+  }
+
+  function startGuestCheckout(ctx) {
+    guestCtx = ctx;
+    stopPolling();
+    paidWithCreditFlow = false;
+    document.getElementById("checkout-modal").hidden = false;
+    document.getElementById("guest-product").textContent = ctx.platformLabel + (ctx.price ? " · S/ " + ctx.price : "");
+    document.getElementById("guest-pay").textContent = ctx.price ? "Pagar S/ " + ctx.price : "Pagar";
+    setFormError("guest-error", "");
+    const input = document.getElementById("guest-email");
+    let saved = "";
+    try { saved = localStorage.getItem(GUEST_EMAIL_KEY) || ""; } catch { /* sin almacenamiento */ }
+    input.value = saved;
+    paintGuestConfirm();
+    showCheckoutState("guest");
+    setTimeout(() => { if (!document.getElementById("checkout-guest").hidden && !input.value) input.focus(); }, 80);
+  }
+
+  async function submitGuestCheckout() {
+    if (!guestCtx) return;
+    const input = document.getElementById("guest-email");
+    const email = input.value.trim().replace(/\s+/g, "");
+    if (!isValidEmail(email)) { setFormError("guest-error", "Escribe tu correo para enviarte tu cuenta."); input.focus(); return; }
+    const fix = guestTypoFix(email);
+    if (fix && !guestTypoAsked) {
+      guestTypoAsked = true;
+      setFormError("guest-error", "Revisa tu correo: ¿quisiste decir " + fix + "? Si está bien, toca «Pagar» otra vez.");
+      return;
+    }
+    setFormError("guest-error", "");
+    const btn = document.getElementById("guest-pay");
+    btn.disabled = true;
+    const { kind, id, platformLabel } = guestCtx;
+    const lp0 = document.querySelector("#checkout-loading p");
+    if (lp0) lp0.textContent = "Preparando tu orden…";
+    showCheckoutState("loading");
+    try {
+      const body = kind === "combo" ? { email, comboId: id } : { email, platform: id };
+      const order = await api("/guest/checkout", { method: "POST", body });
+      try { localStorage.setItem(GUEST_EMAIL_KEY, email); } catch { /* sin almacenamiento */ }
+      adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.gid);
+      await ensureYapeInfo();
+      document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
+      document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
+      showCreditNote(0, order.amount);
+      const qrImg = document.getElementById("checkout-qr");
+      if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
+      renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
+      document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
+      showCheckoutState("ready");
+      startGuestPolling({ gid: order.gid, token: order.token, email, platformLabel: platformLabel || id });
+    } catch (err) {
+      const d = err.data || {};
+      if (d.hasSession || d.needLogin) {
+        // Ya tiene sesión (o el producto pide cuenta): se sigue por el camino de siempre.
+        closeCheckout();
+        if (d.hasSession) { try { await onAuthenticated(); } catch { /* nada */ } }
+        else guestLoginAndBuy(guestCtx);
+        return;
+      }
+      if (err.isBusinessError) {
+        setFormError("guest-error", err.message);
+        showCheckoutState("guest");
+      } else {
+        // Sin respuesta: el pedido pudo crearse. Se avisa tranquilo y se deja reintentar.
+        setFormError("guest-error", "No pudimos confirmar tu pedido. Revisa tu conexión y toca «Pagar» otra vez.");
+        showCheckoutState("guest");
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // «Ya tengo cuenta»: el camino de siempre (inicia sesión y retoma esta misma compra).
+  function guestLoginAndBuy(ctx) {
+    requireAuth(() => withEmail(() => startCheckout({ kind: ctx.kind, id: ctx.id, isReserve: false, platformLabel: ctx.platformLabel })),
+      { label: ctx.platformLabel, price: ctx.price });
+  }
+
+  function startGuestPolling(info) {
+    stopPolling();
+    pollExpiry = Date.now() + POLL_TIMEOUT_MS;
+    const generation = ++pollGeneration;
+    let paidAt = 0;
+    let busy = false;
+    pollTimer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const r = await api("/guest/status", { method: "POST", body: { gid: info.gid, token: info.token } });
+        if (generation !== pollGeneration || !pollTimer) return;
+        if (r.paid) {
+          if (!paidAt) paidAt = Date.now();
+          if ((r.accounts && r.accounts.length) || Date.now() - paidAt > 45_000) {
+            stopPolling();
+            showGuestSuccess(r, info);
+            return;
+          }
+          document.getElementById("checkout-waiting-text").textContent = "¡Pago recibido! Entregando tu cuenta…";
+        } else if (Date.now() > pollExpiry) {
+          document.getElementById("checkout-waiting-text").textContent = "Seguimos esperando tu pago…";
+        }
+      } catch (err) {
+        if (err.data && err.data.expired) { stopPolling(); closeCheckout(); }
+        /* red momentánea: sigue intentando */
+      } finally { busy = false; }
+    }, POLL_MS);
+  }
+
+  async function showGuestSuccess(r, info) {
+    // Correo nuevo: el servidor dejó la sesión iniciada en este navegador (correo sin verificar todavía).
+    if (r.loggedIn && !isAuthenticated) { try { await onAuthenticated(true); } catch { /* la compra ya está hecha */ } }
+    const accounts = r.accounts || [];
+    showCheckoutSuccess(accounts);
+    const sp = document.querySelector("#checkout-success .checkout-success-header p");
+    if (sp) sp.textContent = accounts.length ? "Copia tus datos — también te los enviamos por correo" : "Tu pago está confirmado";
+    const sent = document.getElementById("guest-sent");
+    sent.hidden = false;
+    sent.innerHTML = r.existing
+      ? "Listo, te enviamos tu cuenta a <b>" + escapeHtml(info.email) + "</b>. Inicia sesión para verla en «Mis cuentas»."
+      : "Te enviamos tu cuenta a <b>" + escapeHtml(info.email) + "</b>. Ya quedaste dentro: la tienes en «Mis cuentas».";
+    if (!accounts.length) {
+      document.getElementById("checkout-success-accounts").innerHTML =
+        '<p class="muted">Tu cuenta llegará a tu correo en unos minutos. Si no la ves, revisa spam o escríbenos desde Soporte.</p>';
     }
   }
 
@@ -2876,6 +3041,7 @@
     if (sh) sh.textContent = paidWithCreditFlow ? "¡Compra confirmada!" : "¡Listo!";
     if (sp) sp.textContent = (paidWithCreditFlow ? "Pagaste con tu saldo a favor. " : "") + "Copia tus datos — guárdalos, por si los necesitas después";
     paidWithCreditFlow = false;
+    const gs = document.getElementById("guest-sent"); if (gs) gs.hidden = true;
     const container = document.getElementById("checkout-success-accounts");
     container.innerHTML = newAccounts.map(successAccountHtml).join("");
     wireSuccessCopyButtons(container, newAccounts);
@@ -3056,6 +3222,16 @@
 
   function initCheckoutModal() {
     document.getElementById("checkout-close").addEventListener("click", closeCheckout);
+    document.getElementById("guest-form").addEventListener("submit", (e) => { e.preventDefault(); submitGuestCheckout(); });
+    document.getElementById("guest-email").addEventListener("input", paintGuestConfirm);
+    document.getElementById("guest-fix").addEventListener("click", () => {
+      const f = document.getElementById("guest-fix").dataset.fix;
+      if (f) { document.getElementById("guest-email").value = f; paintGuestConfirm(); setFormError("guest-error", ""); }
+    });
+    document.getElementById("guest-login").addEventListener("click", () => {
+      const ctx = guestCtx; closeCheckout();
+      if (ctx) guestLoginAndBuy(ctx); else openAuthModal();
+    });
     document.getElementById("checkout-retry").addEventListener("click", closeCheckout);
     document.getElementById("checkout-goto-dashboard").addEventListener("click", closeCheckout);
     document.getElementById("checkout-goto-codes").addEventListener("click", () => {

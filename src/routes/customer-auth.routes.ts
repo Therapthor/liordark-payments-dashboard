@@ -183,7 +183,7 @@ const MAX_ATTACH_PER_PHONE_HOUR = 3;
 
 /** Los que entran solo con correo no tienen celular: guardan uno interno que nunca coincide con uno real (empieza con 000). */
 const isPlaceholderPhone = isInternalPhone;
-function newPlaceholderPhone(): string {
+export function newPlaceholderPhone(): string {
   for (let i = 0; i < 20; i++) {
     const p = "000" + String(crypto.randomInt(0, 100_000_000)).padStart(8, "0");
     if (!findCustomerByPhone(p)) return p;

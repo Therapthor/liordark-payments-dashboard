@@ -1,4 +1,12 @@
 import { Router } from "express";
+import crypto from "crypto";
+import { createCustomer, isCustomerSuspended, type Customer } from "../db/customer.repository";
+import { hashPassword, issueCustomerSession } from "../services/customer-auth.service";
+import { isPhoneBlocked, isIpBlocked, countRegistrationsFromIp, logRegistration } from "../db/security.repository";
+import { isPublicIp } from "../services/security.service";
+import { newPlaceholderPhone } from "./customer-auth.routes";
+import { db } from "../db/db";
+import { createGuestCheckout, findGuestCheckout, countUnpaidGuestOrders } from "../db/guest-checkout.repository";
 import { paidRenewalRecently } from "../db/renewal-log.repository";
 import { isBrainPlatform } from "../db/brain-platforms";
 import { pickRenewalProfile, setRenewalTarget } from "../db/renewal-targets.repository";
@@ -10,7 +18,7 @@ import { supportAiPublicRoutes } from "./support-ai.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
 import { env } from "../config/env";
 import { isInternalPhone } from "../utils/phone.util";
-import { requireCustomerSession, type RequestWithCustomer } from "../services/customer-auth.service";
+import { requireCustomerSession, customerIdFromRequest, type RequestWithCustomer } from "../services/customer-auth.service";
 import { sendWelcomeEmail } from "../services/customer-update-email.service";
 import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
@@ -684,6 +692,94 @@ router.use("/support-ai", supportAiPublicRoutes);
 // quien tiene sesión de la tienda o una key de un mayorista.
 router.use("/ai", requireAiUser, manguitoRoutes);
 
+// ───────────────────────────────────────────────────────────
+// COMPRA EN 1 PASO — sin cuenta, solo con correo. PÚBLICO a propósito (va antes
+// de exigir sesión). Reglas de seguridad:
+//  · El precio lo calcula el servidor (mismo /checkout); promos igual; el saldo NO aplica.
+//  · Máx. 5 pedidos sin pagar por hora por IP y por correo.
+//  · Correo NUEVO: se crea el cliente solo-correo (celular interno 000…, correo sin verificar)
+//    y, al pagar, ESE navegador queda con sesión. Correo que YA existe: la compra se suma a ese
+//    cliente, nunca se inicia sesión ni se muestra nada de otras compras.
+//  · El navegador nunca ve el nombre del pedido (lleva el celular): usa un gid + secreto propio.
+// ───────────────────────────────────────────────────────────
+const GUEST_MAX_UNPAID_PER_HOUR = 5;
+const GUEST_MAX_NEW_CUSTOMERS_PER_IP_DAY = 5;
+const GUEST_TTL_HOURS = 48;
+
+/** Cliente creado por «1 paso» que nunca llegó a recibir una cuenta ni a verificar su correo: sigue siendo «nuevo». */
+function isUnclaimedGuestCustomer(c: Customer): boolean {
+  if (!isInternalPhone(c.phone) || c.emailVerified) return false;
+  const made = db.prepare(`SELECT 1 FROM guest_checkouts WHERE customer_id = ? AND created_new = 1 LIMIT 1`).get(c.id);
+  return !!made && listAccountsByClientPhone(c.phone).length === 0;
+}
+
+router.post("/guest/checkout", async (req, res) => {
+  if (customerIdFromRequest(req)) {
+    return res.status(409).json({ message: "Ya tienes sesión: compra desde tu cuenta.", hasSession: true });
+  }
+  const email = cleanEmail(req.body?.email)?.toLowerCase();
+  if (!email) return res.status(400).json({ message: "Escribe un correo válido para enviarte tu cuenta." });
+  const ip = clientIp(req);
+  const lim = countUnpaidGuestOrders(ip, email);
+  if (lim.byIp >= GUEST_MAX_UNPAID_PER_HOUR || lim.byEmail >= GUEST_MAX_UNPAID_PER_HOUR) {
+    return res.status(429).json({ message: "Tienes varios pedidos sin pagar. Espera un rato o escríbenos desde Soporte." });
+  }
+  const existing = findCustomerByEmail(email);
+  if (existing && (isCustomerSuspended(existing) || isPhoneBlocked(existing.phone))) {
+    return res.status(403).json({ message: "No pudimos procesar tu compra. Escríbenos desde Soporte en la tienda." });
+  }
+  const ctx: GuestCheckoutCtx = {
+    email, ip,
+    async ensureCustomer() {
+      if (existing) return { customer: existing, createdNew: isUnclaimedGuestCustomer(existing) };
+      if (isPublicIp(ip) && isIpBlocked(ip)) {
+        res.status(403).json({ message: "No se pueden crear cuentas nuevas desde esta conexión. Escríbenos desde Soporte en la tienda." });
+        return null;
+      }
+      if (isPublicIp(ip) && countRegistrationsFromIp(ip) >= GUEST_MAX_NEW_CUSTOMERS_PER_IP_DAY) {
+        res.status(429).json({ message: "Se hicieron demasiados pedidos nuevos desde esta conexión hoy. Inicia sesión o escríbenos desde Soporte." });
+        return null;
+      }
+      try {
+        const c = createCustomer(newPlaceholderPhone(), await hashPassword(crypto.randomBytes(18).toString("base64url")), "", true);
+        db.prepare(`UPDATE customers SET pin_recovery = 'not_found' WHERE id = ?`).run(c.id); // no hay PIN que buscar
+        const withEmail = setCustomerEmail(c.id, email) ?? c; // correo SIN verificar hasta que entre con código
+        logRegistration(ip);
+        emitDashboardEvent({ type: "customer_registered", phone: withEmail.phone, isGuest: true });
+        return { customer: withEmail, createdNew: true };
+      } catch (err) {
+        console.error("compra 1 paso (crear cliente):", err);
+        res.status(500).json({ message: "No pudimos preparar tu pedido ahora. Intenta de nuevo." });
+        return null;
+      }
+    },
+  };
+  return runCheckout(req, res, null, ctx);
+});
+
+// POST /api/store/guest/status { gid, token } — ¿ya pagó? Devuelve SOLO la(s) cuenta(s) de ESE pedido.
+// Para un correo nuevo, al pagar deja la sesión iniciada en este navegador (correo aún sin verificar).
+router.post("/guest/status", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const g = findGuestCheckout(String(req.body?.gid ?? ""), String(req.body?.token ?? ""));
+  if (!g) return res.status(404).json({ message: "Pedido no encontrado." });
+  const ageH = (Date.now() - new Date(g.createdAt.replace(" ", "T") + "Z").getTime()) / 3600_000;
+  if (!(ageH < GUEST_TTL_HOURS)) return res.status(410).json({ message: "Este pedido venció.", expired: true });
+  if (!storeOrderPaymentStatus(g.orderName, g.customerId).paid) return res.json({ paid: false });
+  const customer = findCustomerById(g.customerId);
+  if (!customer) return res.status(404).json({ message: "Pedido no encontrado." });
+  try { settleHold(g.orderName); } catch { /* sin saldo en este flujo */ }
+  const accounts = listAccountsByClientPhone(customer.phone, { retailOnly: true })
+    .filter(a => a.orderRef === g.orderName || a.orderRef === "combo:" + g.orderName)
+    .map(a => ({ platform: a.platform, email: a.email, password: a.password, profileName: a.profileName, pin: a.pin, expiresAt: a.expiresAt, link: a.link }));
+  let loggedIn = false;
+  if (g.createdNew && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
+    issueCustomerSession(req, res, customer.id);
+    loggedIn = true;
+  }
+  res.json({ paid: true, accounts, loggedIn, existing: !g.createdNew });
+});
+
 router.use(requireCustomerSession);
 
 // Reseña del cliente (una por cliente; solo con alguna compra). Queda
@@ -1075,12 +1171,21 @@ async function payCheckoutWithCredit(res: any, o: {
 // monto único en el bot (mismo mecanismo que ya usa WhatsApp) y lo devuelve.
 router.post("/checkout", async (req, res) => {
   const customerId = (req as RequestWithCustomer).customerId;
-  const customer   = findCustomerById(customerId);
-  if (!customer) {
+  const found      = findCustomerById(customerId);
+  if (!found) {
     return res.status(401).json({ message: "Sesión inválida." });
   }
-  // Desde ahora el correo es obligatorio para comprar.
-  if (!customer.emailVerified) {
+  return runCheckout(req, res, found, null);
+});
+
+/** «Compra en 1 paso»: el pedido de alguien SIN sesión. El cliente se resuelve (o se crea) recién al final, con todo validado. */
+type GuestCheckoutCtx = { email: string; ip: string; ensureCustomer: () => Promise<{ customer: Customer; createdNew: boolean } | null> };
+
+async function runCheckout(req: any, res: any, customerArg: Customer | null, guest: GuestCheckoutCtx | null) {
+  let customer: Customer = customerArg as Customer;
+  let customerId = customer?.id ?? 0;
+  // Desde ahora el correo es obligatorio para comprar (sin sesión, el correo se escribe en el mismo pago).
+  if (!guest && !customer.emailVerified) {
     return res.status(409).json({ message: NEED_EMAIL_MESSAGE, needEmail: true });
   }
 
@@ -1116,6 +1221,11 @@ router.post("/checkout", async (req, res) => {
 
   if (!platform && !comboId && !customComboPlatforms) {
     return res.status(400).json({ message: "Falta 'platform', 'comboId' o 'customComboPlatforms'." });
+  }
+  // Sin sesión solo se compra un producto o combo de catálogo con stock propio: lo que se activa a mano
+  // (CANVA, GEMINI, YOUTUBE), los planes por meses y el combo armado piden iniciar sesión.
+  if (guest && (customComboPlatforms || plan || planOptions || (platform && (isManualActivationPlatform(platform) || requiresPasswordPlatform(platform))))) {
+    return res.status(409).json({ message: "Para este producto inicia sesión y compra desde tu cuenta.", needLogin: true });
   }
 
   // CANVA, GEMINI AI PRO y YOUTUBE PREMIUM se activan a mano con el correo
@@ -1186,8 +1296,8 @@ router.post("/checkout", async (req, res) => {
   let fullCreditPrice: number | undefined;
   // Un pedido nuevo reemplaza a los anteriores sin pagar: su saldo apartado se
   // libera, así el cliente no pierde el saldo si vuelve a intentar la compra.
-  try { releaseCustomerHolds(customer.phone); } catch (err) { console.error("saldo (liberar):", err); }
-  const saldo = availableCredit(customer.phone);
+  if (!guest) { try { releaseCustomerHolds(customer.phone); } catch (err) { console.error("saldo (liberar):", err); } }
+  const saldo = guest ? 0 : availableCredit(customer.phone); // el saldo NO aplica sin sesión
   if (saldo > 0 && platform && !comboId && !customComboPlatforms) {
     let base = 0;
     if (platform) {
@@ -1219,6 +1329,13 @@ router.post("/checkout", async (req, res) => {
     } finally {
       creditCheckoutLocks.delete(customerId);
     }
+  }
+
+  let guestNew = false;
+  if (guest) {
+    const got = await guest.ensureCustomer();
+    if (!got) return; // ya respondió con su error
+    customer = got.customer; customerId = customer.id; guestNew = got.createdNew;
   }
 
   try {
@@ -1258,7 +1375,7 @@ router.post("/checkout", async (req, res) => {
     }
     // Compra que vino de un link de venta: la orden queda ligada al link
     // (el panel lo marca «Pagado» cuando llega el Yape de esa orden).
-    if (req.body?.saleLink && response.data?.orderName) {
+    if (!guest && req.body?.saleLink && response.data?.orderName) {
       const sl = findSaleLink(String(req.body.saleLink));
       if (sl && sl.customerId === customerId && isSaleLinkUsable(saleLinkState(sl))) {
         addSaleLinkOrder(sl.code, String(response.data.orderName));
@@ -1267,12 +1384,17 @@ router.post("/checkout", async (req, res) => {
     if (creditUsed > 0 && response.data?.orderName) {
       try { holdCredit(String(response.data.orderName), customer.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
     }
+    if (guest) {
+      // Sin nombre de pedido (lleva el celular del cliente): el navegador recibe un id propio y un secreto.
+      const g = createGuestCheckout({ orderName: String(response.data.orderName), customerId, createdNew: guestNew, email: guest.email, ip: guest.ip });
+      return res.json({ gid: g.gid, token: g.token, amount: response.data.amount, newCustomer: guestNew });
+    }
     res.json({ orderName: response.data.orderName, amount: response.data.amount, ...(creditUsed > 0 ? { creditUsed } : {}) });
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
     res.status(err?.response?.status || 502).json({ message });
   }
-});
+}
 
 // ─────────────────────────────────────────────────────────────
 // SOPORTE — el asistente de la tienda es solo botones y no guarda ninguna
