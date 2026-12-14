@@ -134,7 +134,7 @@ router.get("/conversations/:id", (req, res) => {
   if (!conv) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
   res.setHeader("Cache-Control", "no-store");
   res.json({
-    conversation: { id: conv.id, title: conv.title, summary: conv.summary, compacted: conv.compacted },
+    conversation: { id: conv.id, title: conv.title, summary: conv.summary, compacted: conv.compacted, mode: conv.mode },
     messages: listMessages(conv.id).map(m => ({
       id: m.id, role: m.role, text: m.text, images: m.images.map(imageUrl), status: m.status,
       files: m.files.map(f => f.kind === "video"
@@ -359,7 +359,7 @@ router.post("/chat", async (req, res) => {
 
   let conv = req.body?.conversationId ? getConversation(customer.id, Number(req.body.conversationId)) : null;
   if (req.body?.conversationId && !conv) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
-  if (!conv) conv = createConversation(customer.id, (text || files[0]?.name || "Imagen").replace(/\s+/g, " ").slice(0, 60));
+  if (!conv) conv = createConversation(customer.id, (text || files[0]?.name || "Imagen").replace(/\s+/g, " ").slice(0, 60), req.body?.mode === "code" ? "code" : "chat");
   const prev = listMessages(conv.id).filter(m => m.role === "assistant" && m.tier).pop();
   addMessage({ conversationId: conv.id, role: "user", text, images, files });
   touchConversation(conv.id);

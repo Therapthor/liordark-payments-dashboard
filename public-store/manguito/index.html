@@ -117,6 +117,19 @@
       </button>
     </header>
 
+    <!-- Interruptor Chat | Manguito Code -->
+    <div class="mg-modebar" id="mg-modebar">
+      <div class="mg-mode" role="tablist" aria-label="Modo">
+        <i class="mg-mode-pill" aria-hidden="true"></i>
+        <button type="button" role="tab" id="mg-mode-chat" data-mode="chat" aria-selected="true">💬 <span>Chat</span></button>
+        <button type="button" role="tab" id="mg-mode-code" data-mode="code" aria-selected="false">💻 <span>Manguito Code</span></button>
+      </div>
+      <div class="mg-code-tools" id="mg-code-tools" hidden>
+        <button type="button" class="mg-ctool" id="mg-files-btn" aria-expanded="false" aria-controls="mg-files">📁 <span>Archivos</span><b id="mg-files-n" hidden></b></button>
+        <button type="button" class="mg-ctool primary" id="mg-zip-btn" disabled title="Arma un .zip en tu navegador con todos los archivos de la conversación">📦 <span>Descargar proyecto</span></button>
+      </div>
+    </div>
+
     <!-- Sin sesión / sin conectar -->
     <section class="mg-gate" id="mg-gate" hidden>
       <img src="/assets/manguito-pro.svg" alt="" width="64" height="64">
@@ -145,7 +158,14 @@
         <div class="mg-hello-glow" aria-hidden="true"></div>
         <img src="/assets/manguito-pro.svg" alt="" width="52" height="52">
         <h2 id="mg-hello-title">¿En qué te ayudo hoy?</h2>
+        <p class="mg-hello-code" id="mg-hello-code" hidden>Describe tu proyecto y te entrego el plan, la estructura y los archivos listos para descargar en un .zip.</p>
         <p class="mg-private">🔒 Uso personal y privado: nadie más tiene acceso a tus chats.</p>
+        <div class="mg-sugg" id="mg-sugg-code" hidden>
+          <button type="button" data-prompt="Arma una landing page para mi negocio con HTML, CSS y JavaScript, separada en archivos, lista para descargar."><b>🌐 Landing page</b><span>HTML, CSS y JS en archivos</span></button>
+          <button type="button" data-prompt="Crea una API REST sencilla con Node.js y Express (CRUD de productos) con su estructura de carpetas y package.json."><b>🧩 API con Node</b><span>CRUD, carpetas y package.json</span></button>
+          <button type="button" data-prompt="Hazme un bot de WhatsApp básico en Python que responda por palabras clave. Incluye estructura y requirements.txt."><b>🤖 Bot en Python</b><span>Estructura y dependencias</span></button>
+          <button type="button" data-prompt="Planifica un proyecto de tienda online: etapas, estructura de archivos y qué construir primero. Pregúntame lo que falte."><b>🗺️ Plan de proyecto</b><span>Etapas y estructura</span></button>
+        </div>
         <div class="mg-sugg" id="mg-sugg">
           <button type="button" data-prompt="Explícame de forma sencilla cómo funciona la inteligencia artificial."><b>💡 Explícame algo</b><span>Un tema difícil, en simple</span></button>
           <button type="button" data-prompt="Corrige la ortografía y mejora este texto: "><b>✍️ Mejora un texto</b><span>Ortografía, tono y claridad</span></button>
@@ -178,6 +198,16 @@
       <p class="mg-foot" id="mg-foot">Manguito Pro puede equivocarse. Revisa la información importante.</p>
     </form>
 
+    <!-- Archivos del proyecto (Manguito Code) -->
+    <aside class="mg-files" id="mg-files" aria-label="Archivos del proyecto" hidden>
+      <div class="mg-files-head">
+        <b>📁 Archivos del proyecto</b>
+        <button class="mg-icon-btn" id="mg-files-close" type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="mg-files-tree" id="mg-files-tree" role="tree"></div>
+      <div class="mg-files-view" id="mg-files-view" hidden></div>
+    </aside>
+
     <div class="mg-drop" id="mg-drop" hidden><span>Suelta tu archivo aquí</span></div>
   </main>
 </div>
@@ -196,6 +226,7 @@
 
 <script src="/js/manguito-pdf.js"></script>
 <script src="/js/manguito-files.js"></script>
+<script src="/js/manguito-code.js"></script>
 <script src="/js/manguito-md.js"></script>
 <script src="/js/manguito.js"></script>
 </body>

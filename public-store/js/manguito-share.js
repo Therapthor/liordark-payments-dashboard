@@ -45,7 +45,7 @@
 
   $("sh-main").addEventListener("click", e => {
     const code = e.target.closest("[data-copy-code]");
-    if (code) { copyText(code.closest(".mg-code").querySelector("pre").textContent); return; }
+    if (code) { const box = code.closest(".mg-code"), ls = box.querySelectorAll("pre .ln"); copyText(ls.length ? [...ls].map(l => l.textContent).join("\n") : box.querySelector("pre").textContent); return; }
     const b = e.target.closest("[data-copy]");
     if (b) { const i = Number(b.closest(".mg-msg").dataset.i); copyText((($("sh-main")._msgs || [])[i] || {}).text || ""); }
   });

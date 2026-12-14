@@ -32,6 +32,7 @@
     meter: null,      // saldo del cliente
     view: "chat",
     keyUser: null,    // cliente de un mayorista (entró con key): no compra aquí
+    mode: "chat",     // «chat» o «code» (Manguito Code)
   };
 
   // ── Utilidades ──
@@ -235,7 +236,8 @@
     }
     const meta = el.querySelector(".mg-meta");
     meta.innerHTML = !m.typing && m.text
-      ? `<button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-share-msg>${IC.share}Compartir</button>`
+      ? `<button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-share-msg>${IC.share}Compartir</button>` +
+        (state.mode === "code" && window.MangoCode && window.MangoCode.extractFiles(m.text).length > 1 ? `<button class="mg-act" type="button" data-zip-msg>📦 Descargar proyecto</button>` : "")
       : "";
   }
 
@@ -257,6 +259,7 @@
     $("mg-hello").hidden = list.length > 0 || !!(conv && conv.compacted > 0);
     $("mg-share").hidden = !state.convId;
     scrollToEnd(true);
+    refreshFiles();
   }
 
   // Imagen que ya se borró (las imágenes duran 14 días): aviso en su lugar.
@@ -269,10 +272,24 @@
     (img.closest("a") || img).replaceWith(span);
   }, true);
 
+  // Texto real de un bloque de código (sin números de línea).
+  function codeText(box) {
+    const lines = box.querySelectorAll("pre .ln");
+    return lines.length ? [...lines].map(l => l.textContent).join("\n") : box.querySelector("pre").textContent;
+  }
+
   // Copiar / compartir / planes (delegado)
   document.addEventListener("click", e => {
     const code = e.target.closest("[data-copy-code]");
-    if (code) { copyText(code.closest(".mg-code").querySelector("pre").textContent); return; }
+    if (code) { copyText(codeText(code.closest(".mg-code"))); return; }
+    const dl = e.target.closest("[data-dl-code]");
+    if (dl) {
+      const box = dl.closest(".mg-code");
+      if (window.MangoCode && box && box.dataset.path) window.MangoCode.saveFile({ path: box.dataset.path, code: codeText(box) });
+      return;
+    }
+    const zm = e.target.closest("[data-zip-msg]");
+    if (zm) { downloadProject(window.MangoCode.latestFiles([zm.closest(".mg-msg")._raw || ""])); return; }
     const btn = e.target.closest("[data-copy]");
     if (btn) { copyText(btn.closest(".mg-msg")._raw || ""); return; }
     const sh = e.target.closest("[data-share-msg]");
@@ -293,7 +310,7 @@
 
   function renderConversations() {
     const q = $("mg-search").value.trim().toLowerCase();
-    const list = state.conversations.filter(c => !q || String(c.title || "").toLowerCase().includes(q));
+    const list = state.conversations.filter(c => (c.mode || "chat") === state.mode && (!q || String(c.title || "").toLowerCase().includes(q)));
     let html = "", last = "";
     for (const c of list) {
       const g = groupOf(sqlDate(c.updatedAt));
@@ -303,9 +320,10 @@
         `<button class="mg-conv-del" type="button" data-del="${c.id}" aria-label="Borrar">${IC.trash}</button></div>`;
     }
     $("mg-conv-nav").innerHTML = html;
-    $("mg-conv-empty").hidden = state.conversations.length > 0;
-    $("mg-conv-empty").textContent = "Aún no tienes conversaciones.";
-    if (state.conversations.length && !list.length) { $("mg-conv-empty").hidden = false; $("mg-conv-empty").textContent = "Sin resultados."; }
+    const mine = state.conversations.filter(c => (c.mode || "chat") === state.mode).length;
+    $("mg-conv-empty").hidden = mine > 0;
+    $("mg-conv-empty").textContent = state.mode === "code" ? "Aún no tienes proyectos de Manguito Code." : "Aún no tienes conversaciones.";
+    if (mine && !list.length) { $("mg-conv-empty").hidden = false; $("mg-conv-empty").textContent = "Sin resultados."; }
   }
   $("mg-search").addEventListener("input", renderConversations);
 
@@ -321,6 +339,7 @@
     try {
       const data = await api("/conversations/" + id);
       state.convId = data.conversation.id;
+      applyMode(data.conversation.mode === "code" ? "code" : "chat");
       $("mg-title").textContent = data.conversation.title || "Manguito Pro";
       renderMessages(data.messages || [], data.conversation);
       renderConversations();
@@ -332,7 +351,7 @@
     if (state.streaming) return;
     state.convId = null;
     showView("chat");
-    $("mg-title").textContent = "Manguito Pro";
+    $("mg-title").textContent = state.mode === "code" ? "Manguito Code" : "Manguito Pro";
     renderMessages([]);
     renderConversations();
     closeSide();
@@ -669,6 +688,127 @@
     if (b.dataset.attach) $("mg-file").click();
   });
 
+  // ═══ Manguito Code ═══
+  // Mismo chat, mismos modelos y créditos; cambia la ropa (tema oscuro) y las
+  // instrucciones del modelo (las pone el servidor según el modo de la
+  // conversación). Los archivos se juntan y se arman en este navegador.
+  const CODE_HELLO = { chat: "¿En qué te ayudo hoy?", code: "¿Qué construimos hoy?" };
+  let modeTimer = null;
+  function applyMode(mode, animate) {
+    mode = mode === "code" ? "code" : "chat";
+    const changed = state.mode !== mode;
+    state.mode = mode;
+    if (changed && animate) {
+      document.body.classList.add("mg-switching");
+      clearTimeout(modeTimer);
+      modeTimer = setTimeout(() => document.body.classList.remove("mg-switching"), 600);
+    }
+    const code = mode === "code";
+    document.body.classList.toggle("mg-dark", code);
+    const mm = $("mg-modebar").querySelector(".mg-mode");
+    mm.dataset.mode = mode;
+    for (const b of mm.querySelectorAll("[data-mode]")) b.setAttribute("aria-selected", b.dataset.mode === mode ? "true" : "false");
+    $("mg-code-tools").hidden = !code;
+    $("mg-hello-title").textContent = CODE_HELLO[mode];
+    $("mg-hello-code").hidden = !code;
+    $("mg-sugg").hidden = code;
+    $("mg-sugg-code").hidden = !code;
+    $("mg-input").placeholder = code ? "Describe tu proyecto…" : "Escribe tu mensaje…";
+    $("mg-foot").textContent = code ? "Manguito Code escribe el código; no lo ejecuta. Revísalo antes de usarlo." : "Manguito Pro puede equivocarse. Revisa la información importante.";
+    const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = code ? "#14110E" : "#FFFFFF";
+    const cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.content = code ? "dark" : "light";
+    if (!code) closeFiles();
+    if (!state.convId) $("mg-title").textContent = code ? "Manguito Code" : "Manguito Pro";
+    try { localStorage.setItem("mg_mode", mode); } catch { /* sin storage */ }
+    if (changed) { renderConversations(); refreshFiles(); }
+  }
+  function setMode(mode) {
+    if (state.streaming || mode === state.mode) return;
+    applyMode(mode, true);
+    // Un chat abierto es de un solo modo: al cambiar, se empieza uno nuevo.
+    const cur = state.conversations.find(c => c.id === state.convId);
+    if (state.convId && cur && (cur.mode || "chat") !== mode) newConversation();
+    else if (state.convId && !cur) newConversation();
+  }
+  $("mg-modebar").addEventListener("click", e => {
+    const b = e.target.closest("[data-mode]");
+    if (b) setMode(b.dataset.mode);
+  });
+
+  // Archivos con ruta detectados en la conversación (el último contenido de cada uno).
+  function projectFiles() {
+    if (!window.MangoCode) return [];
+    const texts = [...$("mg-messages").querySelectorAll(".mg-msg.assistant")].map(el => el._raw || "");
+    return window.MangoCode.latestFiles(texts);
+  }
+  let openedFile = null;
+  function refreshFiles() {
+    if (state.mode !== "code") return;
+    const files = projectFiles();
+    state.files = files;
+    $("mg-zip-btn").disabled = !files.length;
+    const n = $("mg-files-n"); n.hidden = !files.length; n.textContent = String(files.length);
+    if (!$("mg-files").hidden) renderFilesPanel();
+  }
+  const FILE_ICON = { js: "🟨", ts: "🟦", tsx: "🟦", jsx: "🟨", json: "🧾", html: "🌐", css: "🎨", py: "🐍", md: "📝", sh: "⌨️", sql: "🗄️", java: "☕", go: "🐹", rs: "🦀", php: "🐘", yml: "⚙️", yaml: "⚙️" };
+  function treeHtml(node, depth) {
+    return node.children.map(n => n.file
+      ? `<button type="button" class="mg-tf-file d${Math.min(depth, 8)}" role="treeitem" data-file="${esc(n.file.path)}"><span aria-hidden="true">${FILE_ICON[n.file.lang] || FILE_ICON[(n.name.split(".").pop() || "").toLowerCase()] || "📄"}</span><span>${esc(n.name)}</span></button>`
+      : `<div class="mg-tf-dir d${Math.min(depth, 8)}" role="group"><span aria-hidden="true">📂</span><span>${esc(n.name)}</span></div>${treeHtml(n, depth + 1)}`).join("");
+  }
+  function renderFilesPanel() {
+    const files = state.files || [], C = window.MangoCode;
+    const tree = $("mg-files-tree"), view = $("mg-files-view");
+    const f = openedFile && files.find(x => x.path === openedFile);
+    if (f) {
+      tree.hidden = true; view.hidden = false;
+      view.innerHTML = `<div class="mg-fv-head"><button type="button" class="mg-ctool" data-fv-back>← Archivos</button><span class="mg-fv-name" title="${esc(f.path)}">${esc(f.path)}</span>` +
+        `<button type="button" class="mg-ctool" data-fv-copy>Copiar</button><button type="button" class="mg-ctool" data-fv-dl>⬇</button></div>` +
+        `<div class="mg-code mg-code-n"><pre><code>${C.highlightHtml(f.code, f.lang)}</code></pre></div>`;
+    } else {
+      openedFile = null; view.hidden = true; tree.hidden = false;
+      tree.innerHTML = files.length ? treeHtml(C.buildTree(files), 0) : '<p class="mg-files-empty">Aún no hay archivos. Pídele a Manguito Code que cree un proyecto y aquí aparecerán sus archivos.</p>';
+    }
+  }
+  function openFiles() {
+    $("mg-files").hidden = false;
+    $("mg-files-btn").setAttribute("aria-expanded", "true");
+    renderFilesPanel();
+  }
+  function closeFiles() {
+    $("mg-files").hidden = true;
+    $("mg-files-btn").setAttribute("aria-expanded", "false");
+  }
+  $("mg-files-btn").addEventListener("click", () => { if ($("mg-files").hidden) { refreshFiles(); openFiles(); } else closeFiles(); });
+  $("mg-files-close").addEventListener("click", closeFiles);
+  $("mg-files").addEventListener("click", e => {
+    const f = e.target.closest("[data-file]");
+    if (f) { openedFile = f.dataset.file; renderFilesPanel(); return; }
+    if (e.target.closest("[data-fv-back]")) { openedFile = null; renderFilesPanel(); return; }
+    const file = (state.files || []).find(x => x.path === openedFile);
+    if (!file) return;
+    if (e.target.closest("[data-fv-copy]")) copyText(file.code);
+    else if (e.target.closest("[data-fv-dl]")) window.MangoCode.saveFile(file);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("mg-files").hidden) closeFiles(); });
+
+  function downloadProject(files) {
+    if (!files || !files.length) { toast("No hay archivos con ruta para descargar."); return; }
+    const conv = state.conversations.find(c => c.id === state.convId);
+    try {
+      window.MangoCode.saveZip(files, (conv && conv.title) || "proyecto");
+      toast("📦 Proyecto armado: " + files.length + " archivo" + (files.length === 1 ? "" : "s"));
+    } catch { toast("No se pudo armar el .zip."); }
+  }
+  $("mg-zip-btn").addEventListener("click", () => downloadProject(projectFiles()));
+
+  $("mg-sugg-code").addEventListener("click", e => {
+    const b = e.target.closest("[data-prompt]");
+    if (!b) return;
+    input.value = b.dataset.prompt;
+    autosize(); updateSend(); input.focus();
+  });
+
   function setStreaming(on) {
     state.streaming = on;
     $("mg-send").hidden = on;
@@ -712,7 +852,7 @@
       const res = await fetch(API + "/chat", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: state.convId, text, images, docs, pdfs, video }),
+        body: JSON.stringify({ conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode }),
         signal: state.controller.signal,
       });
       if (!res.ok) {
@@ -761,6 +901,7 @@
       setStreaming(false);
       if (frame) cancelAnimationFrame(frame);
       paint();
+      refreshFiles();
       loadConversations();
       refreshMeter();
     }
@@ -1213,6 +1354,7 @@
       return;
     }
     if (!access.configured) { gate("Casi listo", "Manguito Pro todavía no está conectado. Vuelve en un rato.", false); return; }
+    try { applyMode(localStorage.getItem("mg_mode") === "code" ? "code" : "chat"); } catch { /* sin storage */ }
     showView("chat");
     renderMeter(access.meter);
     state.models = access.models || null; renderModels();

@@ -1031,6 +1031,19 @@ const BLOCKED_TEXT = "El proveedor de la IA bloqueó este contenido (no es por e
 const TOO_LARGE_TEXT = "El archivo es muy pesado para enviarlo ahora. Prueba con uno más liviano o en un mensaje aparte.";
 const NOTICE_DROPPED = "⚠️ Algún archivo era muy pesado para enviarlo ahora y no pude leerlo. Prueba con uno más liviano o en un mensaje aparte.\n\n";
 
+// Modo «Manguito Code»: asistente de programación. Sigue sin herramientas:
+// solo escribe código; la página arma el .zip en el navegador del cliente.
+const CODE_MODE_PROMPT: string[] = [
+  "",
+  "MODO MANGUITO CODE (activo en esta conversación; estas reglas mandan sobre las de brevedad de arriba):",
+  "Eres un asistente de programación y desarrollo de proyectos: escribes código, planes de proyecto, estructura de carpetas y explicas con pocas palabras. No ejecutas nada: el cliente copia o descarga lo que le escribes.",
+  "Prioriza el código sobre la prosa: una o dos frases de contexto, el código completo y, si hace falta, una explicación breve de lo importante. El código nunca se acorta con «…resto igual»: entrega archivos completos y funcionales.",
+  "Para proyectos grandes empieza con un plan corto (pasos) y la estructura de archivos en un árbol; luego entrega los archivos.",
+  "CADA archivo va en su propio bloque de código con el lenguaje y la ruta relativa en la primera línea del bloque, así: ```js title=src/app.js (también ```html title=index.html, ```json title=package.json, ```py title=main.py). Así la página puede juntar los archivos y armar un .zip. Usa rutas relativas con «/», sin «..» ni rutas absolutas, y el mismo título para actualizar un archivo ya entregado.",
+  "Fragmentos o comandos sueltos que no son archivos (por ejemplo «npm install») van en bloques con solo el lenguaje (```bash), sin title=. En este modo NO uses bloques ```archivo:nombre.ext.",
+  "Código limpio, comentarios solo donde aporten, buenas prácticas y seguridad (nada de claves reales en el código; usa variables de entorno).",
+];
+
 function systemPrompt(customerId: number, conv: AiConversation | null): string {
   const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/");
   const memory = customerState(customerId).memory.trim();
@@ -1051,6 +1064,7 @@ function systemPrompt(customerId: number, conv: AiConversation | null): string {
     "- .csv, .txt, .md, .json, .html, .xml y código (.py, .js, .sql…): el texto tal cual.",
     "Nombre corto y claro, sin tildes ni espacios (ej. cotizacion-mayo.docx). Un bloque por archivo, sin otro bloque de código dentro. Fuera del bloque escribe solo una línea diciendo qué contiene. No digas que no puedes crear archivos: sí puedes, de esta forma.",
     `Fecha de hoy: ${today}.`,
+    ...(conv?.mode === "code" ? CODE_MODE_PROMPT : []),
     ...(memory ? ["", "Lo que recuerdas de este cliente (de conversaciones anteriores; úsalo con naturalidad, sin recitarlo):", memory] : []),
     ...(summary ? ["", "Resumen de la parte anterior de esta conversación (esos mensajes ya no se te muestran):", summary] : []),
   ].join("\n");

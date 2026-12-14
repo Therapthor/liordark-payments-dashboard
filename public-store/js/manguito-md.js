@@ -37,6 +37,25 @@
       '<details class="mg-file-src"><summary>Ver contenido</summary><pre><code>' + esc(content) + "</code></pre></details></div>";
   }
 
+  // Bloque de código: lenguaje, ruta, números de línea y color (resaltado
+  // propio, sin ejecutar nada: todo el texto se escapa antes).
+  function codeBlock(info, buf, closed) {
+    const C = window.MangoCode;
+    const code = buf.join("\n");
+    if (!C) {
+      return '<div class="mg-code"><div class="mg-code-head"><span>' + esc(info || "código") +
+        '</span><button type="button" data-copy-code>Copiar</button></div><pre><code>' + esc(code) + "</code></pre></div>";
+    }
+    const meta = C.parseInfo(info, buf[0]);
+    const label = C.langLabel(meta.lang);
+    const body = !closed && code.length > 20000 ? esc(code).split("\n").map(l => '<span class="ln">' + l + "</span>").join("") : C.highlightHtml(code, meta.lang);
+    return '<div class="mg-code' + (buf.length > 1 ? " mg-code-n" : "") + '"' + (meta.path ? ' data-path="' + esc(meta.path) + '"' : "") + ' data-lang="' + esc(meta.lang) + '">' +
+      '<div class="mg-code-head"><span class="mg-code-name">' + (meta.path ? "<b>" + esc(meta.path) + "</b>" : "") + "<em>" + esc(label) + "</em></span>" +
+      '<span class="mg-code-acts">' + (meta.path && closed ? '<button type="button" data-dl-code title="Descargar este archivo">⬇ Descargar</button>' : "") +
+      '<button type="button" data-copy-code>Copiar</button></span></div>' +
+      "<pre><code>" + body + "</code></pre></div>";
+  }
+
   function md(src) {
     const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
     const out = [];
@@ -52,8 +71,7 @@
         i++;
         const file = lang.match(/^(?:archivo|file)\s*:\s*(.+)$/i);
         if (file) { out.push(fileCard(file[1], buf.join("\n"), closed)); continue; }
-        out.push('<div class="mg-code"><div class="mg-code-head"><span>' + esc(lang || "código") +
-          '</span><button type="button" data-copy-code>Copiar</button></div><pre><code>' + esc(buf.join("\n")) + "</code></pre></div>");
+        out.push(codeBlock(lang, buf, closed));
         continue;
       }
       if (!line.trim()) { i++; continue; }

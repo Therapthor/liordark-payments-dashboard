@@ -98,6 +98,10 @@ db.exec(`
 }
 // Hasta qué mensaje cubre el resumen de cada conversación: lo anterior ya
 // no se vuelve a mandar a la API (se manda el resumen, mucho más corto).
+if (!(db.prepare(`PRAGMA table_info(ai_conversations)`).all() as { name: string }[]).some(c => c.name === "mode")) {
+  // Modo de la conversación: «chat» normal o «code» (Manguito Code).
+  db.exec(`ALTER TABLE ai_conversations ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat'`);
+}
 if (!(db.prepare(`PRAGMA table_info(ai_conversations)`).all() as { name: string }[]).some(c => c.name === "summary_upto")) {
   db.exec(`ALTER TABLE ai_conversations ADD COLUMN summary_upto INTEGER NOT NULL DEFAULT 0`);
 }
@@ -181,7 +185,7 @@ if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).som
   db.exec(`ALTER TABLE ai_usage ADD COLUMN cred_id TEXT NOT NULL DEFAULT ''`);
 }
 
-export type AiConversation = { id: number; title: string; createdAt: string; updatedAt: string; summary: string; compacted: number; summaryUpto: number };
+export type AiConversation = { id: number; title: string; createdAt: string; updatedAt: string; summary: string; compacted: number; summaryUpto: number; mode: "chat" | "code" };
 /** Adjunto que no es imagen: documento (pdf/texto) o video (sus cuadros). */
 export type AiFile =
   | { kind: "pdf" | "text"; id: string; name: string; bytes: number;
@@ -213,21 +217,21 @@ export function attachmentIds(m: AiMessage): string[] {
 
 export function listConversations(customerId: number, limit = 60): AiConversation[] {
   return db.prepare(`
-    SELECT id, title, created_at AS createdAt, updated_at AS updatedAt, summary, compacted
+    SELECT id, title, created_at AS createdAt, updated_at AS updatedAt, summary, compacted, mode
     FROM ai_conversations WHERE customer_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?
   `).all(customerId, limit) as AiConversation[];
 }
 
 export function getConversation(customerId: number, id: number): AiConversation | null {
   const row = db.prepare(`
-    SELECT id, title, created_at AS createdAt, updated_at AS updatedAt, summary, compacted, summary_upto AS summaryUpto
+    SELECT id, title, created_at AS createdAt, updated_at AS updatedAt, summary, compacted, summary_upto AS summaryUpto, mode
     FROM ai_conversations WHERE id = ? AND customer_id = ?
   `).get(id, customerId) as AiConversation | undefined;
   return row ?? null;
 }
 
-export function createConversation(customerId: number, title: string): AiConversation {
-  const r = db.prepare(`INSERT INTO ai_conversations (customer_id, title) VALUES (?, ?)`).run(customerId, title);
+export function createConversation(customerId: number, title: string, mode: "chat" | "code" = "chat"): AiConversation {
+  const r = db.prepare(`INSERT INTO ai_conversations (customer_id, title, mode) VALUES (?, ?, ?)`).run(customerId, title, mode === "code" ? "code" : "chat");
   return getConversation(customerId, Number(r.lastInsertRowid))!;
 }
 

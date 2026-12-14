@@ -875,5 +875,5 @@
     }
   });
 
-  window.MangoFiles = { readDocument, videoFrames, build, info, safeName, VIDEO_MAX_BYTES, _test: { docx, xlsx, pdf, parseCsv, zipEntries, rtfToText } };
+  window.MangoFiles = { readDocument, videoFrames, build, info, safeName, zip, VIDEO_MAX_BYTES, _test: { docx, xlsx, pdf, parseCsv, zipEntries, rtfToText } };
 })();
