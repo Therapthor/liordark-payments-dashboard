@@ -108,6 +108,16 @@ export function adjustCredit(phone: string, amount: number, note: string): numbe
   return run();
 }
 
+/** Libera las reservas de pedidos de este cliente aún sin pagar (se llama al
+ *  iniciar un pedido nuevo). Las ya pagadas no tienen reserva (pasan a 'uso'). */
+export function releaseCustomerHolds(phone: string): number {
+  const d = last9(phone);
+  if (!d) return 0;
+  // No se borran: se «envejecen» para que dejen de apartar saldo, pero si ese
+  // pedido viejo igual se paga, settleHold todavía descuenta lo que corresponda.
+  return db.prepare(`UPDATE customer_credit_holds SET created_at = datetime('now', '-1 day') WHERE substr(phone, -9) = ? AND created_at > datetime('now', '-1 day')`).run(d).changes;
+}
+
 /** Reserva `amount` del saldo para una orden (la que se está pagando). */
 export function holdCredit(orderName: string, phone: string, amount: number): void {
   if (!orderName || amount <= 0) return;

@@ -54,7 +54,7 @@ import { plansFor, planFor, savePlanOrder, money } from "../services/plans.servi
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { suspiciousReason, autoBlockCustomer, clientIp } from "../services/security.service";
 import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
-import { availableCredit, creditBalance, holdCredit, settleHold } from "../db/customer-credit.repository";
+import { availableCredit, creditBalance, holdCredit, settleHold, releaseCustomerHolds } from "../db/customer-credit.repository";
 import { saleLinkStatus, saleLinkForCustomer } from "./sale-links.routes";
 import { findSaleLink, saleLinkState, isSaleLinkUsable, addSaleLinkOrder } from "../db/sale-links.repository";
 import { saveStoreWebOrder, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
@@ -1109,6 +1109,9 @@ router.post("/checkout", async (req, res) => {
   // catálogo) ni en renovaciones. El Yape necesita al menos S/ 1.
   let creditUsed = 0;
   let finalPlatformPrice: number | undefined;
+  // Un pedido nuevo reemplaza a los anteriores sin pagar: su saldo apartado se
+  // libera, así el cliente no pierde el saldo si vuelve a intentar la compra.
+  try { releaseCustomerHolds(customer.phone); } catch (err) { console.error("saldo (liberar):", err); }
   const saldo = availableCredit(customer.phone);
   if (saldo > 0 && platform && !comboId && !customComboPlatforms) {
     let base = 0;
