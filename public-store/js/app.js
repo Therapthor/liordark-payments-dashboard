@@ -2530,15 +2530,45 @@
   async function startRenewalCheckout(platform, clientEmail, clientPassword, target) {
     const modal = document.getElementById("checkout-modal");
     modal.hidden = false;
+    paidWithCreditFlow = false;
+    showCheckoutState("loading");
+    // Con saldo a favor el cliente elige: usar su saldo o pagar todo con Yape (guardo mi saldo).
+    try {
+      const q = await api("/renewals/credit?platform=" + encodeURIComponent(platform));
+      if (q && Number(q.balance) > 0 && Number(q.base) > 0) {
+        storeCreditTotal = Number(q.balance);
+        openCreditChoice({ platformLabel: platform }, Number(q.base), { platform, clientEmail, clientPassword, target });
+        return;
+      }
+    } catch { /* sin saldo o sin respuesta: sigue con el pago normal */ }
+    return runRenewalOrder({ platform, clientEmail, clientPassword, target }, undefined);
+  }
+
+  async function runRenewalOrder({ platform, clientEmail, clientPassword, target }, useCredit) {
+    const modal = document.getElementById("checkout-modal");
+    modal.hidden = false;
     showCheckoutState("loading");
 
     try {
-      const order = await api("/renewals/checkout", {
-        method: "POST",
-        body: { phone: currentPhone, platform, clientEmail, clientPassword, accountEmail: target && target.email, profileName: target && target.profileName },
-      });
+      const body = { phone: currentPhone, platform, clientEmail, clientPassword, accountEmail: target && target.email, profileName: target && target.profileName };
+      if (useCredit !== undefined) body.useCredit = useCredit;
+      const order = await api("/renewals/checkout", { method: "POST", body });
+      // Pagada entera con saldo: sin QR ni Yape; el servidor ya descontó y aplicó la renovación.
+      if (order.paidWithCredit) {
+        storeCredit = Math.max(0, storeCredit - (Number(order.creditUsed) || 0));
+        document.getElementById("checkout-reserved").classList.add("is-paid");
+        document.getElementById("checkout-reserved-icon").textContent = "✓";
+        document.getElementById("checkout-reserved-title").textContent = order.processing ? "Renovación en proceso" : "¡Renovación pagada con tu saldo!";
+        document.getElementById("checkout-reserved-text").innerHTML = order.processing
+          ? "Tu pago con saldo se está procesando. En unos segundos se suman los días a tu cuenta; te avisamos por la campanita 🔔 y por correo."
+          : "Pagaste con tu saldo a favor. Tu cuenta de <b>" + escapeHtml(platform) + "</b> ya se está renovando: los días se suman a la misma cuenta. Te avisamos por la campanita 🔔 y por correo.";
+        document.getElementById("checkout-reserved-order").hidden = false;
+        document.getElementById("checkout-reserved-amount").textContent = platform + " · S/ " + Number(order.creditUsed || 0).toFixed(2) + " con saldo";
+        showCheckoutState("reserved");
+        return;
+      }
       await ensureYapeInfo();
-      showCreditNote(0);
+      showCreditNote(order.creditUsed, order.amount, useCredit === false);
 
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
@@ -2644,8 +2674,8 @@
     }
   }
 
-  function openCreditChoice(args, base) {
-    creditChoiceArgs = { args, base };
+  function openCreditChoice(args, base, renewal) {
+    creditChoiceArgs = { args, base, renewal };
     document.getElementById("choose-balance").textContent = "S/ " + storeCreditTotal.toFixed(2);
     document.getElementById("choose-product").textContent = args.platformLabel || "";
     document.querySelector('input[name="choose-pay"][value="credit"]').checked = true;
@@ -2659,6 +2689,7 @@
     if (!a) return;
     const useCredit = document.querySelector('input[name="choose-pay"]:checked').value === "credit";
     creditChoiceArgs = null;
+    if (a.renewal) { runRenewalOrder(a.renewal, useCredit); return; }
     runCheckout(a.args, useCredit);
   });
 

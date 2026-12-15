@@ -69,10 +69,26 @@
       </div>
     </div>
 
+    <div id="renew-choose" class="checkout-state checkout-choose" hidden>
+      <div class="credit-card"><span class="credit-card-k">💰 Tienes</span><b id="renew-choose-balance">S/ 0.00</b><span class="credit-card-k">de saldo</span></div>
+      <p class="choose-title">¿Cómo quieres pagar <b id="renew-choose-product"></b>?</p>
+      <label class="choose-opt is-on" id="renew-opt-credit">
+        <input type="radio" name="renew-pay" value="credit" checked>
+        <span class="choose-opt-body"><b>Usar mi saldo</b><span class="choose-opt-sub">Se descuenta de tu saldo</span></span>
+      </label>
+      <label class="choose-opt" id="renew-opt-yape">
+        <input type="radio" name="renew-pay" value="yape">
+        <span class="choose-opt-body"><b>Pagar todo con Yape</b><span class="choose-opt-sub">Guardo mi saldo para otra compra</span></span>
+      </label>
+      <div class="credit-breakdown choose-breakdown" id="renew-choose-breakdown"></div>
+      <button type="button" class="btn-primary btn-block" id="renew-choose-go">Continuar</button>
+    </div>
+
     <div id="renew-ready" class="checkout-state" hidden>
       <div class="checkout-ready-header">
         <h2 id="renew-platform-label">Renovación</h2>
         <p class="muted">Envía exactamente este monto por Yape:</p>
+        <div class="credit-breakdown" id="renew-credit-note" hidden></div>
         <div class="checkout-amount-row">
           <span class="checkout-amount" id="renew-amount">S/ 0.00</span>
           <button class="yape-copy-btn yape-copy-btn-amount" id="renew-amount-copy" type="button" aria-label="Copiar monto" title="Copiar monto">📋</button>

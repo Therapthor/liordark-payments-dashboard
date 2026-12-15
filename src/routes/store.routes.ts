@@ -181,6 +181,88 @@ router.get("/renewals", requireCustomerSession, (req, res) => {
 // ve una página que quedó abierta desde antes, que no tiene dónde escribirlo.
 const NEED_EMAIL_MESSAGE = "Confirma tu correo con el código de 4 dígitos para continuar: ahí te llegan tus datos de acceso y los avisos. Si no ves dónde escribirlo, recarga la página (↻).";
 
+
+// ── Saldo a favor en renovaciones ──
+// Precio base de renovar una plataforma (el mismo que cobra el bot por la orden).
+function renewalBasePrice(platform: string): number {
+  const p = listCatalogProducts(false).find(x => x.platform.trim().toUpperCase() === platform.trim().toUpperCase());
+  const n = Math.round(parseFloat(String(p?.price ?? "0").replace(",", ".")));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+const wantsCreditFlag = (v: unknown) => v !== false && v !== "false";
+const last9Of = (p: string) => String(p || "").replace(/\D/g, "").slice(-9);
+/** Cliente con sesión válida (o null). Para las páginas de link, que no exigen login. */
+function sessionCustomerOrNull(req: any) {
+  const id = customerIdFromRequest(req);
+  const c = id ? findCustomerById(id) : null;
+  if (!c || isCustomerSuspended(c) || isPhoneBlocked(c.phone)) return null;
+  return c;
+}
+/** Crea la orden de renovación. Con sesión del mismo celular y saldo, el servidor decide:
+ *  saldo ≥ precio → se paga entera con saldo; si no, saldo + Yape del resto. useCredit=false: todo Yape. */
+async function createRenewalOrder(o: {
+  phone: string; platform: string; clientEmail?: string | undefined; clientPassword?: string | undefined;
+  profileId: number; customer?: { id: number; phone: string } | null | undefined; useCredit?: boolean | undefined;
+}): Promise<{ status: number; body: any }> {
+  const headers = { "x-dashboard-key": env.DASHBOARD_API_KEY };
+  const mine = o.customer && last9Of(o.customer.phone) === last9Of(o.phone) ? o.customer : null;
+  let creditUsed = 0;
+  let planPrice: number | undefined;
+  if (mine) {
+    try { releaseCustomerHolds(mine.phone); } catch (err) { console.error("saldo (liberar):", err); }
+    const saldo = o.useCredit === false ? 0 : availableCredit(mine.phone);
+    const base = renewalBasePrice(o.platform);
+    if (saldo > 0 && base > 0) {
+      if (saldo + 0.001 >= base) {
+        if (creditCheckoutLocks.has(mine.id)) return { status: 409, body: { message: "Tu pago con saldo ya se está procesando. Espera unos segundos." } };
+        creditCheckoutLocks.add(mine.id);
+        try {
+          let out: { status: number; body: any } = { status: 500, body: {} };
+          const fakeRes: any = {
+            status(c: number) { out.status = c; return this; },
+            json(b: any) { out.body = b; if (out.status === 500) out.status = 200; return this; },
+          };
+          await payCheckoutWithCredit(fakeRes, {
+            customerId: mine.id, phone: mine.phone, platform: o.platform, plan: null, promoPrice: base,
+            price: base, clientEmail: o.clientEmail, clientPassword: o.clientPassword, renewalProfileId: o.profileId,
+          });
+          return out;
+        } finally { creditCheckoutLocks.delete(mine.id); }
+      }
+      const total = Math.max(Math.round((base - saldo) * 100) / 100, 1);
+      creditUsed = Math.round((base - total) * 100) / 100;
+      planPrice = total;
+    }
+  }
+  try {
+    const response = await axios.post(
+      env.BOT_BASE_URL + "/api/web-orders",
+      { phone: o.phone, platform: o.platform, clientEmail: o.clientEmail, clientPassword: o.clientPassword, isRenewal: true, ...emailOnlyFlag(o.phone),
+        ...(planPrice !== undefined ? { planPrice } : {}) },
+      { headers, timeout: 15_000 }
+    );
+    const orderName = String(response.data.orderName);
+    setRenewalTarget(orderName, o.profileId);
+    if (creditUsed > 0 && mine) {
+      try { holdCredit(orderName, mine.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
+      try { saveStoreWebOrder(orderName, mine.id); } catch (err) { console.error("store_web_orders:", err); }
+    }
+    return { status: 200, body: { orderName, amount: response.data.amount, ...(creditUsed > 0 ? { creditUsed } : {}) } };
+  } catch (err: any) {
+    const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
+    return { status: err?.response?.status || 502, body: { message } };
+  }
+}
+
+// Mis cuentas: saldo y precio para elegir cómo pagar una renovación.
+router.get("/renewals/credit", requireCustomerSession, (req, res) => {
+  const c = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!c) return res.status(401).json({ message: "Sesión inválida." });
+  res.setHeader("Cache-Control", "no-store");
+  const platform = String(req.query.platform ?? "").trim();
+  res.json({ balance: Math.round(creditBalance(c.phone) * 100) / 100, base: platform ? renewalBasePrice(platform) : 0 });
+});
+
 router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
   // Normalizado ACÁ (con el "51" si hace falta) antes de mandarlo al bot —
   // si no, un cliente que tipeó su celular sin el prefijo terminaría con
@@ -235,18 +317,11 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
     return res.status(400).json({ message: "Esta cuenta ya venció — compra una cuenta nueva." });
   }
 
-  try {
-    const response = await axios.post(
-      env.BOT_BASE_URL + "/api/web-orders",
-      { phone, platform, clientEmail, clientPassword, isRenewal: true, ...emailOnlyFlag(phone) },
-      { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
-    );
-    setRenewalTarget(String(response.data.orderName), target.profileId);
-    res.json({ orderName: response.data.orderName, amount: response.data.amount });
-  } catch (err: any) {
-    const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
-    res.status(err?.response?.status || 502).json({ message });
-  }
+  const r = await createRenewalOrder({
+    phone, platform, clientEmail, clientPassword, profileId: target.profileId,
+    customer: findCustomerById((req as RequestWithCustomer).customerId), useCredit: wantsCreditFlag(req.body?.useCredit),
+  });
+  res.status(r.status).json(r.body);
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -264,7 +339,16 @@ function renewableToday(left: number | null, platform: string): boolean {
   return left > 0 || isBrainPlatform(platform);
 }
 
-function renewalAccountInfo(phone: string, platform: string): any {
+// Saldo a favor del cliente con sesión (solo si es el dueño de esa cuenta): lo ve la página del link.
+function renewalCreditInfo(req: any, phone: string, platform: string): { creditBalance?: number; creditBase?: number } {
+  const c = req ? sessionCustomerOrNull(req) : null;
+  if (!c || last9Of(c.phone) !== last9Of(phone)) return {};
+  const bal = Math.round(creditBalance(c.phone) * 100) / 100;
+  const base = renewalBasePrice(platform);
+  return bal > 0 && base > 0 ? { creditBalance: bal, creditBase: base } : {};
+}
+
+function renewalAccountInfo(phone: string, platform: string, req?: any): any {
   const account = listRenewalAccountsByPhone(phone)
     .find(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase());
   if (!account) return null;
@@ -281,11 +365,13 @@ function renewalAccountInfo(phone: string, platform: string): any {
     // se puede renovar — el frontend muestra "comprar cuenta nueva" en vez
     // del formulario de renovación.
     canRenew: renewableToday(left, account.platform),
+    ...renewalCreditInfo(req, phone, account.platform),
   };
 }
 
 async function renewalCheckout(
-  phone: string, platform: string, clientEmail: string | undefined, clientPassword: string | undefined
+  phone: string, platform: string, clientEmail: string | undefined, clientPassword: string | undefined,
+  credit?: { customer: { id: number; phone: string } | null; useCredit: boolean }
 ): Promise<{ status: number; body: any }> {
   if (isNonRenewablePlatform(platform)) {
     return { status: 400, body: { message: platform + " no es renovable — se compra nuevamente." } };
@@ -316,27 +402,17 @@ async function renewalCheckout(
     return { status: 409, body: { message: "Ya pagaste la renovación de esta cuenta. Se aplica al vencer; no tienes que pagar otra vez. 🥭" } };
   }
 
-  try {
-    const response = await axios.post(
-      env.BOT_BASE_URL + "/api/web-orders",
-      { phone, platform, clientEmail, clientPassword, isRenewal: true, ...emailOnlyFlag(phone) },
-      { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
-    );
-    setRenewalTarget(String(response.data.orderName), target.profileId);
-    return { status: 200, body: { orderName: response.data.orderName, amount: response.data.amount } };
-  } catch (err: any) {
-    const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
-    return { status: err?.response?.status || 502, body: { message } };
-  }
+  return createRenewalOrder({ phone, platform, clientEmail, clientPassword, profileId: target.profileId, customer: credit?.customer ?? null, useCredit: credit?.useCredit });
 }
 
 router.get("/renew/:token", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const payload = verifyRenewalToken(req.params.token);
   if (!payload) {
     return res.status(410).json({ message: "Este link ya venció. Entra a liordark.com para renovar." });
   }
 
-  const info = renewalAccountInfo(payload.phone, payload.platform);
+  const info = renewalAccountInfo(payload.phone, payload.platform, req);
   if (!info) {
     return res.status(404).json({ message: "Esa cuenta ya no está pendiente de renovar." });
   }
@@ -354,7 +430,8 @@ router.post("/renew/:token/checkout", async (req, res) => {
     return res.status(400).json({ message: BAD_CLIENT_PASSWORD });
   }
   const clientPassword = req.body?.clientPassword ? String(req.body.clientPassword) : undefined;
-  const { status, body } = await renewalCheckout(payload.phone, payload.platform, clientEmail, clientPassword);
+  const { status, body } = await renewalCheckout(payload.phone, payload.platform, clientEmail, clientPassword,
+    { customer: sessionCustomerOrNull(req), useCredit: wantsCreditFlag(req.body?.useCredit) });
   res.status(status).json(body);
 });
 
@@ -365,13 +442,14 @@ router.post("/renew/:token/checkout", async (req, res) => {
 // plataforma en el mismo código — el cliente elige cuál renovar
 // (respuesta con multi:true y la lista, en vez de una sola cuenta).
 router.get("/renew-code/:code", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const link = findSmsRenewalLink(req.params.code);
   if (!link) {
     return res.status(410).json({ message: "Este link ya venció. Entra a liordark.com para renovar." });
   }
 
   if (link.platforms.length === 1) {
-    const info = renewalAccountInfo(link.phone, link.platforms[0]!);
+    const info = renewalAccountInfo(link.phone, link.platforms[0]!, req);
     if (!info) {
       return res.status(404).json({ message: "Esa cuenta ya no está pendiente de renovar." });
     }
@@ -379,7 +457,7 @@ router.get("/renew-code/:code", (req, res) => {
   }
 
   const accounts = link.platforms
-    .map(p => renewalAccountInfo(link.phone, p))
+    .map(p => renewalAccountInfo(link.phone, p, req))
     .filter((a): a is NonNullable<typeof a> => !!a);
   if (accounts.length === 0) {
     return res.status(404).json({ message: "Esas cuentas ya no están pendientes de renovar." });
@@ -410,7 +488,8 @@ router.post("/renew-code/:code/checkout", async (req, res) => {
     return res.status(400).json({ message: BAD_CLIENT_PASSWORD });
   }
   const clientPassword = req.body?.clientPassword ? String(req.body.clientPassword) : undefined;
-  const { status, body } = await renewalCheckout(link.phone, platform, clientEmail, clientPassword);
+  const { status, body } = await renewalCheckout(link.phone, platform, clientEmail, clientPassword,
+    { customer: sessionCustomerOrNull(req), useCredit: wantsCreditFlag(req.body?.useCredit) });
   res.status(status).json(body);
 });
 
@@ -1122,6 +1201,7 @@ const creditCheckoutLocks = new Set<number>(); // un solo pago con saldo a la ve
 async function payCheckoutWithCredit(res: any, o: {
   customerId: number; phone: string; platform: string; plan: ReturnType<typeof planFor> | null;
   unitPlanPrice?: number | undefined; promoPrice?: number | undefined; price: number; clientEmail?: string | undefined; clientPassword?: string | undefined;
+  renewalProfileId?: number | undefined; // renovación: cuenta exacta a la que se suman los días
 }) {
   const headers = { "x-dashboard-key": env.DASHBOARD_API_KEY };
   // 1) El pedido se crea igual que para Yape (el bot calcula/valida).
@@ -1130,6 +1210,7 @@ async function payCheckoutWithCredit(res: any, o: {
     const created = await axios.post(env.BOT_BASE_URL + "/api/web-orders", {
       phone: normalizePeruPhone(o.phone), ...emailOnlyFlag(o.phone),
       platform: o.platform, clientEmail: o.clientEmail, clientPassword: o.clientPassword,
+      ...(o.renewalProfileId !== undefined ? { isRenewal: true } : {}),
       ...(o.plan ? { planPrice: o.unitPlanPrice, planMonths: o.plan.months } : o.promoPrice !== undefined ? { planPrice: o.promoPrice } : {}),
     }, { headers, timeout: 15_000 });
     orderName = String(created.data?.orderName || "");
@@ -1137,6 +1218,7 @@ async function payCheckoutWithCredit(res: any, o: {
     return res.status(err?.response?.status || 502).json({ message: err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo." });
   }
   if (!orderName) return res.status(502).json({ message: "No se pudo crear la orden. Intenta de nuevo." });
+  if (o.renewalProfileId !== undefined) setRenewalTarget(orderName, o.renewalProfileId);
   const clearOrder = () => axios.post(env.BOT_BASE_URL + "/api/dashboard/orders/" + encodeURIComponent(orderName) + "/clear", {}, { headers, timeout: 10_000 }).catch(() => {});
 
   // 2) Descuento atómico (una sola vez por orden; revisa el saldo dentro de la transacción).
@@ -1169,7 +1251,7 @@ async function payCheckoutWithCredit(res: any, o: {
   }
 
   if (status === "delivered" || status === "queued" || status === "unknown" || status === "duplicate") {
-    try { recordStoreSale([{ platform: o.platform }]); } catch (err) { console.error("promos stock:", err); }
+    if (o.renewalProfileId === undefined) { try { recordStoreSale([{ platform: o.platform }]); } catch (err) { console.error("promos stock:", err); } }
     return res.json({ orderName, amount: o.price.toFixed(2), paidWithCredit: true, creditUsed: o.price, ...(status === "unknown" ? { processing: true } : {}) });
   }
 
@@ -1179,13 +1261,13 @@ async function payCheckoutWithCredit(res: any, o: {
   if (back > 0) {
     try {
       createCustomerNotification(o.phone, "support_update", o.platform, "",
-        "💰 No pudimos entregar tu compra de " + o.platform + " con saldo (" + (status === "no_stock" ? "sin stock por ahora" : "hubo un problema") + "). Te devolvimos S/ " + back.toFixed(2) + " a tu saldo.");
+        "💰 No pudimos entregar tu " + (o.renewalProfileId !== undefined ? "renovación" : "compra") + " de " + o.platform + " con saldo (" + (status === "no_stock" ? "sin stock por ahora" : "hubo un problema") + "). Te devolvimos S/ " + back.toFixed(2) + " a tu saldo.");
     } catch (err) { console.error("saldo (aviso):", err); }
   }
   return res.status(409).json({
     message: status === "no_stock"
       ? "Este producto se quedó sin stock justo ahora. Te devolvimos tu saldo (S/ " + o.price.toFixed(2) + ")."
-      : "No pudimos entregar tu compra. Tu saldo fue devuelto.",
+      : "No pudimos " + (o.renewalProfileId !== undefined ? "aplicar tu renovación" : "entregar tu compra") + ". Tu saldo fue devuelto.",
     noStock: status === "no_stock", creditRefunded: back,
   });
 }
@@ -1313,7 +1395,7 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
 
   // Saldo a favor (prorrateos): se descuenta SOLO del precio de una plataforma suelta.
   // Regla del dueño (dic-2026): el saldo NUNCA aplica en combos (armados o de
-  // catálogo) ni en renovaciones. Si el saldo cubre todo se paga sin Yape; si no, el Yape necesita al menos S/ 1.
+  // catálogo); en renovaciones de una cuenta sí (ver createRenewalOrder). Si el saldo cubre todo se paga sin Yape; si no, el Yape necesita al menos S/ 1.
   let creditUsed = 0;
   let finalPlatformPrice: number | undefined;
   let fullCreditPrice: number | undefined;
