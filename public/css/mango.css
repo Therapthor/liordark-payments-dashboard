@@ -2851,3 +2851,7 @@ button.mp-kpi:active { transform: scale(0.98); }
 .promos-card .promos-master input { width: auto; }
 .promos-card .promos-master { justify-content: flex-start; text-align: left; background: #fff; border: 1px solid var(--mp-soft, #F3E2C4); border-radius: 14px; padding: 12px 14px; }
 .promos-card .promos-form button[type="submit"], .promos-card .promos-form .btn-primary { width: 100%; }
+
+/* Foto del panel admin (gato mango) */
+.mp-brand-logo { overflow: hidden; background: var(--mp-mango); }
+.mp-brand-logo img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
