@@ -40,7 +40,7 @@ const server = http.createServer((req, res) => {
         path: path.join(ROOT, name + ".pdf"), format: "A4", printBackground: true,
         displayHeaderFooter: true,
         headerTemplate: "<span></span>",
-        footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#7a6650">${title} · Manguitope · RUC 10751975398 · Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>`,
+        footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#7a6650">${title} · Manguitope · Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>`,
         margin: { top: "16mm", bottom: "18mm", left: "14mm", right: "14mm" },
       });
       console.log("OK", name + ".pdf");

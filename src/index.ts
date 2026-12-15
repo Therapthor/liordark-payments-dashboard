@@ -191,7 +191,7 @@ apiRouter.use("/stock", stockRoutes);
 // separado del de arriba (requireAuth es el del panel de administración). ──
 apiRouter.use("/store/auth", customerAuthRoutes);
 // Libro de Reclamaciones: máx. 4 hojas por hora desde la misma conexión.
-apiRouter.use("/store/claim", loginRateLimit("reclamos", 4, 60 * 60_000), claimsPublicRoutes);
+// Libro de Reclamaciones retirado por el dueño (dic-2026): el formulario público ya no recibe hojas.
 apiRouter.use("/store", storeRoutes);
 apiRouter.use("/customers", requireAuth, pinLinkAdminRoutes);
 apiRouter.use("/sale-links", requireAuth, saleLinksAdminRoutes);
@@ -343,9 +343,9 @@ app.get(/^\/codigo\/[A-Za-z0-9]{6,20}\/?$/, (req, res, next) => {
 // liordark.com/terminos, /privacidad y /reclamaciones — páginas legales (los PDF
 // /terminos.pdf y /privacidad.pdf salen de public-store/ como archivos).
 const LEGAL_PAGES: Record<string, string> = {
-  terminos: "terminos.html", privacidad: "privacidad.html", reclamaciones: "reclamaciones.html",
+  terminos: "terminos.html", privacidad: "privacidad.html",
 };
-app.get(/^\/(terminos|privacidad|reclamaciones)\/?$/, (req, res, next) => {
+app.get(/^\/(terminos|privacidad)\/?$/, (req, res, next) => {
   if (req.hostname === "mayorista.liordark.com" || req.hostname === "panel.liordark.com") return next();
   const page = LEGAL_PAGES[req.path.replace(/\//g, "")];
   if (!page) return next();
