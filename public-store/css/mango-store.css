@@ -1495,9 +1495,11 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
 @media (prefers-reduced-motion: reduce) { .sa-bell.is-ringing svg { animation: none; } .sa-bell { transition: none; } }
 
 /* ─── Aviso legal: pie de la tienda y «Al continuar aceptas…» ─── */
-.store-legal { max-width: 720px; margin: 8px auto 0; padding: 18px 16px calc(110px + env(safe-area-inset-bottom, 0px)); text-align: center; font-size: 12.5px; line-height: 1.7; color: #8A6E4B; }
-.store-legal a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.store-legal-id { display: block; }
+.store-legal { clear: both; width: 100%; max-width: 720px; margin: 36px auto 0; padding: 22px 16px calc(110px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border, #F3E2C4); text-align: center; font-family: var(--font-display); font-size: 13.5px; line-height: 1.7; color: #8A6E4B; }
+.store-legal-links { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 10px; font-weight: 700; }
+.store-legal a { color: var(--ink, #2B1B0E); text-decoration: none; border-bottom: 2px solid transparent; transition: border-color .2s, color .2s; }
+.store-legal a:hover, .store-legal a:focus-visible { color: var(--leaf, #1F6B44); border-bottom-color: var(--mango, #FFC93C); }
+.store-legal-id { display: block; margin-top: 6px; font-family: var(--font-body); font-size: 12.5px; color: #8A6E4B; }
 .legal-accept { margin: 8px 0 0; font-size: 12px; line-height: 1.4; color: #8A6E4B; text-align: center; }
 .legal-accept a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 @media (min-width: 900px) { .store-legal { padding-bottom: 28px; } }
