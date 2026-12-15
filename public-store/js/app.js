@@ -1116,8 +1116,9 @@
   // Saldo a favor del cliente (prorrateos): se ve en cada producto como
   // precio tachado → precio con saldo (diseño «billetera mango»).
   let storeCredit = 0;
+  let storeCreditTotal = 0; // incluye lo apartado por un pago sin terminar (se libera al iniciar otro pedido)
   async function refreshStoreCredit() {
-    try { const r = await api("/credit"); storeCredit = Math.max(0, Number(r && r.balance) || 0); } catch { storeCredit = 0; }
+    try { const r = await api("/credit"); storeCredit = Math.max(0, Number(r && r.balance) || 0); storeCreditTotal = Math.max(storeCredit, Number(r && r.total) || 0); } catch { storeCredit = 0; storeCreditTotal = 0; }
     return storeCredit;
   }
   function creditPrice(price) {
@@ -2030,7 +2031,7 @@
         startGuestCheckout({ kind, id, platformLabel: label, price: shownPrice });
         return;
       }
-      requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label })),
+      requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label, price: shownPrice })),
         { label, price: shownPrice });
     };
 
@@ -2573,7 +2574,7 @@
   let cachedYapeText = "";
 
   function showCheckoutState(state) {
-    ["loading", "guest", "ready", "reserved", "success", "error"].forEach(s => {
+    ["loading", "choose", "guest", "ready", "reserved", "success", "error"].forEach(s => {
       document.getElementById("checkout-" + s).hidden = s !== state;
     });
   }
@@ -2596,7 +2597,72 @@
   }
 
   let paidWithCreditFlow = false;
-  async function startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve, platformLabel }) {
+  // Con saldo a favor y un producto suelto, primero el cliente ELIGE: usar su saldo
+  // o pagar todo con Yape. El monto final lo calcula siempre el servidor.
+  let creditChoiceArgs = null;
+  async function startCheckout(args) {
+    const { kind, price, isReserve } = args;
+    const modal = document.getElementById("checkout-modal");
+    modal.hidden = false;
+    paidWithCreditFlow = false;
+    const base = parseFloat(String(price || "").replace(",", ".")) || 0;
+    if (kind === "platform" && base > 0 && !isReserve) {
+      await refreshStoreCredit();
+      if (storeCreditTotal > 0) { openCreditChoice(args, base); return; }
+    }
+    return runCheckout(args, undefined);
+  }
+
+  function paintCreditChoice() {
+    const a = creditChoiceArgs;
+    if (!a) return;
+    const useCredit = document.querySelector('input[name="choose-pay"]:checked').value === "credit";
+    document.getElementById("choose-opt-credit").classList.toggle("is-on", useCredit);
+    document.getElementById("choose-opt-yape").classList.toggle("is-on", !useCredit);
+    const bal = storeCreditTotal, base = a.base;
+    const full = bal + 0.001 >= base;
+    const rest = Math.max(Math.round((base - bal) * 100) / 100, 1);
+    const used = full ? base : Math.round((base - rest) * 100) / 100;
+    const el = document.getElementById("choose-breakdown");
+    const go = document.getElementById("choose-go");
+    if (!useCredit) {
+      el.innerHTML = `<div><span>Precio</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-used-line">Tu saldo queda intacto: S/ ${bal.toFixed(2)}</div>`;
+      go.textContent = "Continuar al Yape (S/ " + base.toFixed(2) + ")";
+    } else if (full) {
+      el.innerHTML = `<div><span>Precio</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-tot"><span>No pagas nada</span><b>S/ 0.00</b></div>
+        <div class="credit-used-line">Se paga completo con tu saldo</div>`;
+      go.textContent = "Pagar con mi saldo";
+    } else {
+      el.innerHTML = `<div><span>Precio</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${used.toFixed(2)}</b></div>
+        <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${rest.toFixed(2)}</b></div>`;
+      go.textContent = "Continuar al Yape (S/ " + rest.toFixed(2) + ")";
+    }
+  }
+
+  function openCreditChoice(args, base) {
+    creditChoiceArgs = { args, base };
+    document.getElementById("choose-balance").textContent = "S/ " + storeCreditTotal.toFixed(2);
+    document.getElementById("choose-product").textContent = args.platformLabel || "";
+    document.querySelector('input[name="choose-pay"][value="credit"]').checked = true;
+    paintCreditChoice();
+    showCheckoutState("choose");
+  }
+
+  document.querySelectorAll('input[name="choose-pay"]').forEach(r => r.addEventListener("change", paintCreditChoice));
+  document.getElementById("choose-go").addEventListener("click", () => {
+    const a = creditChoiceArgs;
+    if (!a) return;
+    const useCredit = document.querySelector('input[name="choose-pay"]:checked').value === "credit";
+    creditChoiceArgs = null;
+    runCheckout(a.args, useCredit);
+  });
+
+  async function runCheckout({ kind, id, clientEmail, clientPassword, months, isReserve, platformLabel }, useCredit) {
     const modal = document.getElementById("checkout-modal");
     modal.hidden = false;
     paidWithCreditFlow = false;
@@ -2615,6 +2681,7 @@
       beforeAccounts = cachedDashboard.length ? cachedDashboard : (await api("/dashboard")).accounts || [];
       const body = kind === "combo" ? { comboId: id } : { platform: id, clientEmail, clientPassword, months };
       if (activeSaleCode) body.saleLink = activeSaleCode;
+      if (useCredit !== undefined && kind !== "combo") body.useCredit = useCredit;
       const order = await api("/checkout", { method: "POST", body });
       activeSaleCode = null;
       adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.orderName);
@@ -2639,7 +2706,7 @@
 
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
-      showCreditNote(order.creditUsed, order.amount);
+      showCreditNote(order.creditUsed, order.amount, useCredit === false);
       const qrImg = document.getElementById("checkout-qr");
       if (cachedYapeQr) { qrImg.src = cachedYapeQr; qrImg.hidden = false; } else { qrImg.hidden = true; }
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
@@ -2765,7 +2832,7 @@
 
   // «Ya tengo cuenta»: el camino de siempre (inicia sesión y retoma esta misma compra).
   function guestLoginAndBuy(ctx) {
-    requireAuth(() => withEmail(() => startCheckout({ kind: ctx.kind, id: ctx.id, isReserve: false, platformLabel: ctx.platformLabel })),
+    requireAuth(() => withEmail(() => startCheckout({ kind: ctx.kind, id: ctx.id, isReserve: false, platformLabel: ctx.platformLabel, price: ctx.price })),
       { label: ctx.platformLabel, price: ctx.price });
   }
 
@@ -3501,7 +3568,7 @@
     // El catálogo muestra el precio con saldo: se repinta si cambió.
     if (Math.abs(n - storeCredit) > 0.001) { storeCredit = n; if (cachedProducts.length) loadCatalog(); }
   }
-  function showCreditNote(used, amount) {
+  function showCreditNote(used, amount, keptCredit) {
     let el = document.getElementById("checkout-credit-note");
     if (!el) {
       el = document.createElement("div");
@@ -3511,12 +3578,15 @@
     }
     const n = Number(used) || 0;
     const pay = parseFloat(String(amount || "").replace(",", ".")) || 0;
-    el.hidden = n <= 0;
+    el.hidden = !(n > 0 || keptCredit);
     el.innerHTML = n > 0
       ? `<div><span>Precio</span><b>S/ ${(pay + n).toFixed(2)}</b></div>
          <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${n.toFixed(2)}</b></div>
-         <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${pay.toFixed(2)}</b></div>`
-      : "";
+         <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${pay.toFixed(2)}</b></div>
+         <div class="credit-used-line">Tu saldo usado: S/ ${n.toFixed(2)}</div>`
+      : keptCredit ? `<div class="credit-used-line">Tu saldo usado: S/ 0.00 (lo guardaste)</div>` : "";
+    const ex = document.getElementById("checkout-exact");
+    if (ex) { ex.textContent = pay > 0 ? "Paga EXACTAMENTE S/ " + pay.toFixed(2) + " por Yape" : "Paga EXACTAMENTE este monto por Yape:"; ex.classList.add("checkout-exact-big"); }
     if (n > 0) { storeCredit = Math.max(0, storeCredit - n); }
   }
 

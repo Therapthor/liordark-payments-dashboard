@@ -937,7 +937,7 @@ router.get("/credit", (req, res) => {
   const customer = findCustomerById((req as RequestWithCustomer).customerId);
   if (!customer) return res.status(401).json({ message: "Sesión inválida." });
   res.setHeader("Cache-Control", "no-store");
-  res.json({ balance: availableCredit(customer.phone) });
+  res.json({ balance: availableCredit(customer.phone), total: Math.max(0, Math.round(creditBalance(customer.phone) * 100) / 100) });
 });
 
 router.get("/dashboard", (req, res) => {
@@ -1320,7 +1320,9 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
   // Un pedido nuevo reemplaza a los anteriores sin pagar: su saldo apartado se
   // libera, así el cliente no pierde el saldo si vuelve a intentar la compra.
   if (!guest) { try { releaseCustomerHolds(customer.phone); } catch (err) { console.error("saldo (liberar):", err); } }
-  const saldo = guest ? 0 : availableCredit(customer.phone); // el saldo NO aplica sin sesión
+  // El cliente elige: useCredit === false = «Pagar todo con Yape» (el saldo no se toca ni se aparta).
+  const wantsCredit = req.body?.useCredit !== false && req.body?.useCredit !== "false";
+  const saldo = guest || !wantsCredit ? 0 : availableCredit(customer.phone); // el saldo NO aplica sin sesión
   if (saldo > 0 && platform && !comboId && !customComboPlatforms) {
     let base = 0;
     if (platform) {
