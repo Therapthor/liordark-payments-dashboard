@@ -1493,3 +1493,22 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
   45% { transform: rotate(14deg); } 60% { transform: rotate(-10deg); } 75% { transform: rotate(5deg); }
 }
 @media (prefers-reduced-motion: reduce) { .sa-bell.is-ringing svg { animation: none; } .sa-bell { transition: none; } }
+
+/* Elegir cómo pagar con saldo a favor */
+.checkout-choose { padding: 22px; display: flex; flex-direction: column; gap: 10px; }
+.credit-card { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 14px 16px; border-radius: 18px; background: #FFF3CC; color: #7a4b00; font-weight: 800; }
+.credit-card b { font-family: var(--font-display); font-size: 26px; color: #5c3800; }
+.credit-card-k { font-size: 15px; }
+.choose-title { margin: 4px 0 0; font-weight: 800; color: var(--ink); font-size: 15px; }
+.choose-opt { display: flex; align-items: center; gap: 14px; padding: 16px; border: 2px solid var(--border); border-radius: 18px; background: #fff; cursor: pointer; }
+.choose-opt.is-on { border-color: var(--leaf); background: var(--leaf-soft); }
+.choose-opt input { width: 24px; height: 24px; accent-color: var(--leaf); flex-shrink: 0; margin: 0; }
+.choose-opt-body { display: flex; flex-direction: column; gap: 2px; }
+.choose-opt-body b { font-size: 16px; color: var(--ink); }
+.choose-opt-sub { font-size: 13px; color: var(--muted); font-weight: 600; }
+.choose-breakdown { margin: 2px 0 4px; border: 1px solid var(--border); }
+.credit-used-line { font-weight: 800; color: #a86a00; font-size: 14px; }
+.checkout-exact-big { color: var(--coral-ink) !important; font-size: 15px !important; }
+.checkout-choose > * { width: 100%; box-sizing: border-box; }
+.choose-opt, .choose-opt-body { text-align: left; }
+.choose-breakdown { max-width: none; }
