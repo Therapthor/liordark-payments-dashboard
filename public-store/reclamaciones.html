@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Libro de Reclamaciones · Manguitope</title>
+<meta name="theme-color" content="#FFC93C">
+<meta name="description" content="Libro de Reclamaciones virtual de Manguitope (Ley 29571).">
+<link rel="icon" href="/assets/logo.webp">
+<link rel="preload" href="/fonts/outfit-800.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/mango-base.css">
+<link rel="stylesheet" href="/css/legal.css">
+</head><body class="legal">
+<header class="legal-bar"><div class="legal-bar-in">
+<a class="legal-brand" href="/"><img src="/assets/logo.webp" alt="" width="34" height="34">Manguitope</a>
+<a class="legal-back" href="/">← Volver a la tienda</a>
+</div></header>
+<main class="legal-main">
+<h1>Libro de Reclamaciones</h1>
+<p class="sub">Manguitope · RUC 10751975398 · liordark.com · WhatsApp oficial +51 963 081 436</p>
+<p>Conforme a la <b>Ley N.º 29571, Código de Protección y Defensa del Consumidor</b>, y su reglamento, este es nuestro Libro de Reclamaciones virtual. Al enviarlo recibirás un <b>número de hoja</b> y una copia en tu correo. Responderemos en un plazo máximo de <b>15 días hábiles</b>.</p>
+
+<div id="rc-done" class="rc-ok" hidden>
+<p><b>¡Listo! Recibimos tu hoja de reclamación.</b></p>
+<p class="num" id="rc-number"></p>
+<p>Te enviamos una copia a tu correo (revisa también Spam). Te responderemos en un plazo máximo de <b>15 días hábiles</b>.</p>
+<p><a href="/">Volver a la tienda</a></p>
+</div>
+
+<form id="rc-form" class="rc-form" novalidate autocomplete="on">
+<fieldset><legend>1. Fecha</legend>
+<p style="margin:6px 0 0"><b id="rc-date"></b></p>
+</fieldset>
+
+<fieldset><legend>2. Identificación del consumidor</legend>
+<label for="rc-name">Nombres y apellidos</label>
+<input type="text" id="rc-name" name="name" maxlength="120" autocomplete="name" required>
+<div class="rc-row">
+<div><label for="rc-doctype">Documento</label>
+<select id="rc-doctype" name="docType"><option value="DNI">DNI</option><option value="CE">Carné de extranjería (CE)</option></select></div>
+<div><label for="rc-docnum">Número</label>
+<input type="text" id="rc-docnum" name="docNumber" maxlength="15" inputmode="text" autocomplete="off" required></div>
+</div>
+<label for="rc-address">Domicilio</label>
+<input type="text" id="rc-address" name="address" maxlength="200" autocomplete="street-address" required>
+<div class="rc-row">
+<div><label for="rc-email">Correo electrónico</label>
+<input type="email" id="rc-email" name="email" maxlength="120" autocomplete="email" inputmode="email" autocapitalize="off" required></div>
+<div><label for="rc-phone">Teléfono</label>
+<input type="tel" id="rc-phone" name="phone" maxlength="18" autocomplete="tel" inputmode="tel" required></div>
+</div>
+<label class="rc-check"><input type="checkbox" id="rc-minor"> Soy menor de edad</label>
+<div id="rc-guardian" hidden>
+<p class="rc-note">Si eres menor de edad, completa los datos de tu padre, madre o apoderado.</p>
+<label for="rc-gname">Nombres y apellidos del apoderado</label>
+<input type="text" id="rc-gname" maxlength="120">
+<div class="rc-row">
+<div><label for="rc-gdoctype">Documento</label>
+<select id="rc-gdoctype"><option value="DNI">DNI</option><option value="CE">Carné de extranjería (CE)</option></select></div>
+<div><label for="rc-gdocnum">Número</label>
+<input type="text" id="rc-gdocnum" maxlength="15" autocomplete="off"></div>
+</div>
+</div>
+</fieldset>
+
+<fieldset><legend>3. Bien contratado</legend>
+<label for="rc-itemkind">Tipo</label>
+<select id="rc-itemkind" name="itemKind"><option value="producto">Producto</option><option value="servicio">Servicio</option></select>
+<label for="rc-item">Descripción (ej. Netflix 1 mes, pedido del 10/12)</label>
+<input type="text" id="rc-item" name="itemDesc" maxlength="200" required>
+<label for="rc-amount">Monto reclamado (S/, opcional)</label>
+<input type="text" id="rc-amount" name="amount" maxlength="10" inputmode="decimal" placeholder="15.90">
+</fieldset>
+
+<fieldset><legend>4. Detalle de la reclamación</legend>
+<label class="rc-radio"><input type="radio" name="kind" value="reclamo" checked><span><b>Reclamo</b><small>Disconformidad con el producto o servicio.</small></span></label>
+<label class="rc-radio"><input type="radio" name="kind" value="queja"><span><b>Queja</b><small>Malestar por la atención al público, sin relación con el producto o servicio.</small></span></label>
+<label for="rc-detail">Detalle de lo ocurrido</label>
+<textarea id="rc-detail" name="detail" maxlength="2000" required></textarea>
+<label for="rc-request">Pedido del consumidor (qué solicitas)</label>
+<textarea id="rc-request" name="request" maxlength="1000" required></textarea>
+</fieldset>
+
+<p class="rc-note">La formulación del reclamo no impide acudir a otras vías de solución de controversias ni es requisito previo para interponer una denuncia ante el INDECOPI. El proveedor debe dar respuesta al reclamo en un plazo no mayor a quince (15) días hábiles.</p>
+<p class="rc-note">Al enviar aceptas el tratamiento de tus datos para atender este reclamo, según nuestra <a href="/privacidad">Política de privacidad</a>.</p>
+<p class="rc-error" id="rc-error" role="alert" hidden></p>
+<button type="submit" class="rc-submit" id="rc-submit">Enviar hoja de reclamación</button>
+</form>
+<script src="/js/reclamaciones.js"></script>
+</main>
+<footer class="legal-foot"><a href="/terminos">Términos y condiciones</a> · <a href="/privacidad">Privacidad</a> · <a href="/reclamaciones">Libro de Reclamaciones</a><br>Manguitope · RUC 10751975398</footer>
+</body></html>

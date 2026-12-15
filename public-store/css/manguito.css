@@ -1071,3 +1071,8 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
 .mg-svg-src summary { cursor: pointer; padding: 8px 12px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .mg-svg-src pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px 12px; background: var(--code-bg); color: #F4E3C8; font-size: 12.5px; }
 .mg-prev-img.mg-svg-stage { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+
+/* Aviso legal en la portada de Manguito Pro */
+.mg-legal-accept, .mg-legal-foot { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-2, #6E5638); text-align: center; }
+.mg-legal-accept a, .mg-legal-foot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.mg-legal-foot { margin-top: 18px; }

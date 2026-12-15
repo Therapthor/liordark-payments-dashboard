@@ -34,6 +34,7 @@ import { settlePaidHolds } from "./db/customer-credit.repository";
 import { sweepCreditReviews } from "./services/credit-review.service";
 import avisosRoutes, { storeAvisoHandler, wholesaleAvisoHandler, avisoImageHandler } from "./routes/avisos.routes";
 import reviewsRoutes from "./routes/reviews.routes";
+import claimsAdminRoutes, { claimsPublicRoutes } from "./routes/claims.routes";
 import mailConnectionsRoutes from "./routes/mail-connections.routes";
 import { resendWebhookHandler } from "./routes/resend-webhook.routes";
 import masivoRoutes from "./routes/masivo.routes";
@@ -158,6 +159,7 @@ apiRouter.use("/avisos", requireAuth, avisosRoutes);
 apiRouter.use("/temporadas", requireAuth, temporadasRoutes);
 apiRouter.use("/prorrateo", requireAuth, prorrateoRoutes);
 apiRouter.use("/reviews", requireAuth, reviewsRoutes);
+apiRouter.use("/claims", requireAuth, claimsAdminRoutes);
 apiRouter.use("/mail", requireAuth, mailConnectionsRoutes);
 apiRouter.use("/masivo", requireAuth, masivoRoutes);
 apiRouter.use("/backup", requireAuth, backupRoutes);
@@ -188,6 +190,8 @@ apiRouter.use("/stock", stockRoutes);
 // ─── Tienda web (liordark.com) — clientes, no admins. Login propio,
 // separado del de arriba (requireAuth es el del panel de administración). ──
 apiRouter.use("/store/auth", customerAuthRoutes);
+// Libro de Reclamaciones: máx. 4 hojas por hora desde la misma conexión.
+apiRouter.use("/store/claim", loginRateLimit("reclamos", 4, 60 * 60_000), claimsPublicRoutes);
 apiRouter.use("/store", storeRoutes);
 apiRouter.use("/customers", requireAuth, pinLinkAdminRoutes);
 apiRouter.use("/sale-links", requireAuth, saleLinksAdminRoutes);
@@ -334,6 +338,19 @@ app.get(/^\/codigo\/[A-Za-z0-9]{6,20}\/?$/, (req, res, next) => {
   if (host === "mayorista.liordark.com") return next();
   res.setHeader("Cache-Control", "no-cache");
   res.sendFile(CODE_LINK_PAGE);
+});
+
+// liordark.com/terminos, /privacidad y /reclamaciones — páginas legales (los PDF
+// /terminos.pdf y /privacidad.pdf salen de public-store/ como archivos).
+const LEGAL_PAGES: Record<string, string> = {
+  terminos: "terminos.html", privacidad: "privacidad.html", reclamaciones: "reclamaciones.html",
+};
+app.get(/^\/(terminos|privacidad|reclamaciones)\/?$/, (req, res, next) => {
+  if (req.hostname === "mayorista.liordark.com" || req.hostname === "panel.liordark.com") return next();
+  const page = LEGAL_PAGES[req.path.replace(/\//g, "")];
+  if (!page) return next();
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.resolve(process.cwd(), "public-store", page));
 });
 
 // liordark.com/renovar — el mismo link de renovación para todos (el cliente

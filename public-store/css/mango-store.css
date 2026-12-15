@@ -1493,3 +1493,11 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
   45% { transform: rotate(14deg); } 60% { transform: rotate(-10deg); } 75% { transform: rotate(5deg); }
 }
 @media (prefers-reduced-motion: reduce) { .sa-bell.is-ringing svg { animation: none; } .sa-bell { transition: none; } }
+
+/* ─── Aviso legal: pie de la tienda y «Al continuar aceptas…» ─── */
+.store-legal { max-width: 720px; margin: 8px auto 0; padding: 18px 16px calc(110px + env(safe-area-inset-bottom, 0px)); text-align: center; font-size: 12.5px; line-height: 1.7; color: #8A6E4B; }
+.store-legal a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.store-legal-id { display: block; }
+.legal-accept { margin: 8px 0 0; font-size: 12px; line-height: 1.4; color: #8A6E4B; text-align: center; }
+.legal-accept a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+@media (min-width: 900px) { .store-legal { padding-bottom: 28px; } }

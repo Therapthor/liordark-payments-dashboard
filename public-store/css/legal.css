@@ -1,0 +1,55 @@
+/* Páginas legales (liordark.com/terminos, /privacidad, /reclamaciones): estilo Mango Pro,
+   legible en celular. Se imprime/PDF con las reglas @media print del final. */
+:root{--ink:#2B1B0E;--muted:#7a6650;--mango:#FFC93C;--mango-deep:#FFB21A;--leaf:#1F6B44;--cream:#FFF8EC;--line:#F0E2C8;--prop:#E8F3EC}
+*{box-sizing:border-box}
+body.legal{margin:0;background:var(--cream);color:var(--ink);font:16px/1.65 "Nunito Sans",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+.legal-bar{background:linear-gradient(135deg,var(--mango),var(--mango-deep));padding:10px 16px}
+.legal-bar-in{max-width:780px;margin:0 auto;display:flex;align-items:center;gap:10px;justify-content:space-between}
+.legal-brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font:800 18px/1 Outfit,system-ui,sans-serif}
+.legal-brand img{width:34px;height:34px;border-radius:50%;border:2px solid #fff;background:#fff}
+.legal-back{color:var(--ink);font-weight:700;font-size:14px;text-decoration:none;background:rgba(255,255,255,.55);padding:7px 12px;border-radius:999px;white-space:nowrap}
+main.legal-main{max-width:780px;margin:0 auto;padding:28px 18px 40px}
+.legal h1{font:800 30px/1.2 Outfit,system-ui,sans-serif;margin:0 0 4px}
+.legal .sub{color:var(--muted);margin:0 0 14px}
+.legal h2{font:800 20px/1.3 Outfit,system-ui,sans-serif;margin:30px 0 8px;padding-top:14px;border-top:1px solid var(--line)}
+.legal li{margin:4px 0}
+.legal a{color:var(--leaf)}
+.legal .box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:14px 0}
+.legal .key{background:#FFF1C9;border-color:#F3D27A}
+.legal .prop{background:var(--prop);border:1px dashed #7fb894;border-radius:12px;padding:10px 14px;margin:12px 0;font-size:14.5px}
+.legal-actions{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}
+.btn-pdf{display:inline-flex;align-items:center;gap:8px;background:var(--ink);color:#fff!important;text-decoration:none;font:700 15px/1 "Nunito Sans",system-ui,sans-serif;padding:12px 18px;border-radius:999px}
+.btn-pdf:active{transform:scale(.97)}
+.legal-foot{max-width:780px;margin:0 auto;padding:0 18px 36px;color:var(--muted);font-size:13px;text-align:center}
+.legal-foot a{color:var(--muted)}
+/* Formulario del Libro de Reclamaciones */
+.rc-form{display:flex;flex-direction:column;gap:12px}
+.rc-form fieldset{border:1px solid var(--line);background:#fff;border-radius:16px;padding:14px 16px 16px;margin:0;min-width:0}
+.rc-form legend{font:800 16px/1.3 Outfit,system-ui,sans-serif;padding:0 6px}
+.rc-form label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
+.rc-form input[type=text],.rc-form input[type=email],.rc-form input[type=tel],.rc-form select,.rc-form textarea{width:100%;font:inherit;font-size:16px;color:inherit;background:#fff;border:2px solid #F3E2C4;border-radius:12px;padding:10px 12px}
+.rc-form textarea{min-height:96px;resize:vertical}
+.rc-form input:focus,.rc-form select:focus,.rc-form textarea:focus{outline:none;border-color:var(--mango-deep);box-shadow:0 0 0 4px rgba(255,201,60,.28)}
+.rc-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rc-radio{display:flex;gap:10px;align-items:flex-start;background:#FFFBF2;border:2px solid #F3E2C4;border-radius:12px;padding:10px 12px;margin:8px 0;cursor:pointer}
+.rc-radio input{margin-top:5px;accent-color:var(--leaf)}
+.rc-radio small{display:block;color:var(--muted);font-weight:400}
+.rc-check{display:flex;gap:10px;align-items:center;font-weight:700;margin-top:10px}
+.rc-error{color:#B3361A;font-weight:700;margin:0}
+.rc-submit{background:var(--mango);color:var(--ink);border:0;border-radius:999px;font:800 17px/1 Outfit,system-ui,sans-serif;padding:15px 22px;cursor:pointer}
+.rc-submit:disabled{opacity:.6}
+.rc-ok{background:var(--prop);border:1px solid #7fb894;border-radius:16px;padding:18px}
+.rc-ok .num{font:800 28px/1.2 Outfit,system-ui,sans-serif;color:var(--leaf)}
+.rc-note{font-size:13.5px;color:var(--muted)}
+[hidden]{display:none!important}
+@media (max-width:520px){.legal h1{font-size:25px}.rc-row{grid-template-columns:1fr}}
+@media print{
+  @page{size:A4;margin:16mm 14mm}
+  body.legal{background:#fff;font-size:11.5px;line-height:1.5}
+  .legal-bar,.legal-actions,.legal-back{display:none!important}
+  main.legal-main{max-width:none;padding:0}
+  .legal h1{font-size:22px}.legal h2{font-size:14.5px;margin:16px 0 5px;padding-top:8px;break-after:avoid}
+  .legal .box,.legal .prop{break-inside:avoid}
+  .legal a{color:inherit;text-decoration:none}
+  .legal-foot{display:none}
+}

@@ -436,7 +436,7 @@
   // "Configuración" tiene su propio sub-menú (Catálogo / Métodos de pago /
   // Proveedores) — se maneja aparte del menú principal de arriba.
   const ADMIN_CONFIG_SECTION_KEY = "ldp_admin_config_section";
-  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "mail", "backup", "soporte-ia", "telegram", "ozark", "directos", "temporadas", "prorrateo"];
+  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "claims", "mail", "backup", "soporte-ia", "telegram", "ozark", "directos", "temporadas", "prorrateo"];
 
   function switchConfigSection(section) {
     try { localStorage.setItem(ADMIN_CONFIG_SECTION_KEY, section); } catch { /* localStorage bloqueado */ }
@@ -447,6 +447,7 @@
     document.getElementById("config-section-security").hidden        = section !== "security";
     document.getElementById("config-section-avisos").hidden          = section !== "avisos";
     document.getElementById("config-section-reviews").hidden         = section !== "reviews";
+    document.getElementById("config-section-claims").hidden         = section !== "claims";
     document.getElementById("config-section-mail").hidden            = section !== "mail";
     document.getElementById("config-section-backup").hidden          = section !== "backup";
     document.getElementById("config-section-marketing").hidden       = section !== "marketing";
@@ -469,6 +470,7 @@
     if (section === "temporadas" && window.LiordarkTemporadas) window.LiordarkTemporadas.load();
     if (section === "prorrateo" && window.LiordarkProrrateo) window.LiordarkProrrateo.load();
     if (section === "reviews" && window.LiordarkReviews) window.LiordarkReviews.load();
+    if (section === "claims" && window.LiordarkClaims) window.LiordarkClaims.load();
     if (section === "mail" && window.LiordarkMail) window.LiordarkMail.load();
     if (section === "backup" && window.LiordarkBackup) window.LiordarkBackup.load();
     if (section === "marketing" && window.LiordarkMarketing) window.LiordarkMarketing.load();
@@ -881,6 +883,11 @@
 
       // Un cliente dejó (o cambió) su reseña: sube el contador de pendientes.
       if (evt.type === "review_pending" && window.LiordarkReviews) window.LiordarkReviews.refresh();
+      // Llegó una hoja al Libro de Reclamaciones: sube el contador y suena el aviso.
+      if (evt.type === "claim_pending") {
+        playSound("customer");
+        if (window.LiordarkClaims) window.LiordarkClaims.refresh();
+      }
 
       if (evt.type === "customer_registered") {
         playSound("customer");

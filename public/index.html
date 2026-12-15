@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="css/temporadas-admin.css" />
 <link rel="stylesheet" href="css/directos-admin.css" />
 <link rel="stylesheet" href="css/reviews-admin.css" />
+<link rel="stylesheet" href="css/claims-admin.css" />
 <link rel="stylesheet" href="css/mail-admin.css" />
 </head>
 <body>
@@ -829,6 +830,7 @@
           <button class="config-subnav-item" data-config-section="avisos">📣 Avisos</button>
           <button class="config-subnav-item" data-config-section="temporadas">🎨 Banners</button>
           <button class="config-subnav-item" data-config-section="reviews">⭐ Reseñas <span class="rvw-badge" id="reviews-pending-badge" hidden></span></button>
+          <button class="config-subnav-item" data-config-section="claims">📒 Reclamaciones <span class="rvw-badge" id="claims-pending-badge" hidden></span></button>
           <button class="config-subnav-item" data-config-section="mail">📧 Correos</button>
           <button class="config-subnav-item" data-config-section="marketing">📈 Publicidad</button>
           <button class="config-subnav-item" data-config-section="manguito">🥭 Manguito Pro</button>
@@ -1491,6 +1493,14 @@
 
           <div id="rvw-list" class="rvw-list"><p class="panel-hint">Cargando…</p></div>
 
+        </div>
+
+        <div id="config-section-claims" class="config-section" hidden>
+          <div class="panel-header standalone">
+            <h2>Libro de Reclamaciones</h2>
+          </div>
+          <p class="panel-hint">Las hojas que llegan desde liordark.com/reclamaciones. Por ley tienes <b>15 días hábiles</b> para responder; tu respuesta le llega al consumidor por correo.</p>
+          <div id="clm-list" class="clm-list"><p class="panel-hint">Cargando…</p></div>
         </div>
 
         <div id="config-section-providers" class="config-section" hidden>
@@ -2720,6 +2730,7 @@
   <script src="js/settings.js"></script>
   <script src="js/avisos-admin.js"></script>
   <script src="js/reviews-admin.js"></script>
+  <script src="js/claims-admin.js"></script>
   <script src="js/mail-admin.js"></script>
   <script src="js/web-customers.js"></script>
   <script src="js/sale-links.js"></script>

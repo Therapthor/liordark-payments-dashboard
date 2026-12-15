@@ -1,0 +1,18 @@
+/* Configuración › Reclamaciones (Libro de Reclamaciones) */
+.clm-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.clm-item { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 20px; background: #fff; box-shadow: 0 10px 24px -20px rgba(43,27,14,.6); border: 2px solid transparent; min-width: 0; }
+.clm-item.clm-pend { border-color: #FFD866; }
+.clm-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.clm-num { font-weight: 800; font-size: 15px; }
+.clm-chip { font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; }
+.clm-chip-pend { background: #FFF1D0; color: #6B4A10; }
+.clm-chip-ok { background: #E3F3E9; color: #1F6B44; }
+.clm-meta { font-size: 12.5px; color: #8A6E4B; word-break: break-word; }
+.clm-txt { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-line; word-break: break-word; }
+.clm-txt b { display: block; font-size: 11.5px; letter-spacing: .4px; text-transform: uppercase; color: #8A6E4B; }
+.clm-reply { display: flex; flex-direction: column; gap: 8px; }
+.clm-reply textarea { box-sizing: border-box; width: 100%; border-radius: 12px; border: 2px solid #F3E2C4; font: inherit; font-size: 15px; padding: 10px 12px; min-height: 90px; resize: vertical; }
+.clm-reply textarea:focus { outline: none; border-color: #FFB21A; box-shadow: 0 0 0 4px rgba(255,201,60,.28); }
+.clm-reply .btn-primary { align-self: flex-start; }
+.clm-done { background: #E3F3E9; border-radius: 12px; padding: 10px 12px; font-size: 14px; white-space: pre-line; word-break: break-word; }
+@media (max-width: 640px) { .clm-list { grid-template-columns: 1fr; } }
