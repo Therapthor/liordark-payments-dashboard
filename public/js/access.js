@@ -671,7 +671,7 @@
               ${renderRenewControls(account)}
               ${canGiveFullAccount(account) ? `<button class="btn-secondary btn-sm access-full-client" data-account-id="${account.id}" title="Dar la cuenta entera (todos los perfiles) a un cliente">👤 Cuenta completa</button>` : ""}
               ${account.hasProfiles ? `<button class="btn-secondary btn-sm access-pin-mode" data-account-id="${account.id}" data-on="${account.pinMode ? 1 : 0}" title="Cada perfil con su PIN: el cliente solo entra al suyo">${account.pinMode ? "🔓 Quitar PIN" : "🔒 Perfiles con PIN"}</button>` : ""}
-              ${account.chatgptGroup ? `<button class="btn-secondary btn-sm access-replace-all" data-account-id="${account.id}" title="ChatGPT cayó: cambia el correo y la contraseña de todas las cuentas con este mismo correo">🔁 Reemplazar en todas (${account.chatgptGroup})</button>` : ""}
+              ${account.chatgptGroup ? `<button class="btn-secondary btn-sm access-replace-all" data-account-id="${account.id}" title="La cuenta cayó: cambia el correo y la contraseña de todas las cuentas con este mismo correo">🔁 Reemplazar en todas (${account.chatgptGroup})</button>` : ""}
               <button class="btn-secondary btn-sm access-edit-account" data-account-id="${account.id}">✏️ Editar cuenta</button>
               <button class="btn-secondary btn-sm access-delete-account" data-account-id="${account.id}">🗑 Eliminar cuenta</button>
             </div>
@@ -1790,7 +1790,7 @@
     document.getElementById("replace-all-form").reset();
     document.getElementById("replace-all-error").hidden = true;
     document.getElementById("replace-all-intro").textContent =
-      `Se cambian las ${n} cuenta(s) de ChatGPT que usan ${account.email}. Sus clientes, perfiles y fechas se quedan igual.`;
+      `Se cambian las ${n} cuenta(s) de ${account.platform} que usan ${account.email}. Sus clientes, perfiles y fechas se quedan igual.`;
     document.getElementById("replace-all-notify-text").textContent = activeClientCount > 0
       ? "Avisar a los clientes con suscripción vigente (una sola vez a cada uno)"
       : "Avisar a los clientes (ahora no hay ninguno con suscripción vigente)";

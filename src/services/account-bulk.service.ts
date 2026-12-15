@@ -20,8 +20,10 @@ export class BulkError extends Error {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Plataformas donde varias cuentas comparten el mismo login y, si cae, se
+ *  reemplazan todas juntas («🔁 Reemplazar en todas»): ChatGPT y pHub. */
 export function isChatgptPlatform(platform: string | null | undefined): boolean {
-  return /chatgpt/i.test(String(platform ?? ""));
+  return /chatgpt|prnhub|pornhub|phub/i.test(String(platform ?? ""));
 }
 
 /** Cuántas filas de ChatGPT comparten este correo (incluida esta). null = no es ChatGPT. */
@@ -36,7 +38,7 @@ export function replaceChatgptGroup(accountId: number, input: {
 }): ReplaceAllResult {
   const base = getAccountById(accountId);
   if (!base) throw new BulkError("Cuenta no encontrada.", 404);
-  if (!isChatgptPlatform(base.platform)) throw new BulkError("«Reemplazar en todas» solo existe para ChatGPT.");
+  if (!isChatgptPlatform(base.platform)) throw new BulkError("«Reemplazar en todas» solo existe para ChatGPT y pHub.");
 
   const email = typeof input.email === "string" ? input.email.trim() : "";
   const password = typeof input.password === "string" ? input.password : "";
@@ -50,7 +52,7 @@ export function replaceChatgptGroup(accountId: number, input: {
 
   const ids = [...sameEmailGroupIds(accountId)];
   const groupRows = ids.map(id => getAccountById(id)!).filter(Boolean);
-  if (groupRows.some(a => !isChatgptPlatform(a.platform))) throw new BulkError("El grupo incluye cuentas que no son de ChatGPT.");
+  if (groupRows.some(a => !isChatgptPlatform(a.platform))) throw new BulkError("El grupo incluye cuentas de otra plataforma.");
 
   // Si el correo nuevo ya lo usan otras cuentas de ChatGPT, los dos grupos se
   // juntan (pedido del dueño): esas cuentas quedan con la misma contraseña,
