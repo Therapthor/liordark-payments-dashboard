@@ -31,7 +31,7 @@ import {
   listAccountsByClientPhone, listPlatforms, listRenewalAccountsByPhone,
   listUnnotifiedExpiringClientsForCustomer, listAllUnnotifiedExpiringRetailClients, markExpiryNotified,
 } from "../db/access.repository";
-import { listArchivedAccountsByPhone } from "../db/access-history.repository";
+import { listArchivedAccountsByPhone, listComboMembersByPhone } from "../db/access-history.repository";
 import { daysLeft } from "../services/access.service";
 import { normalizePeruPhone } from "../utils/phone.util";
 import {
@@ -951,14 +951,31 @@ router.get("/dashboard", (req, res) => {
   // combo: las cuentas compradas juntas en un combo — se ven como combo y se
   // renuevan completas el día que vencen (compra nueva, credenciales nuevas).
   const all = listAccountsByClientPhone(customer.phone, { retailOnly: true });
-  const combos = new Map<string, { platforms: string[]; daysLeft: number | null }>();
+  // Los productos del combo salen de combo_members (sobreviven al vencimiento):
+  // los que ya no tienen cuenta activa se marcan vencidos.
+  const norm = (x: string) => x.trim().toUpperCase();
+  const members = listComboMembersByPhone(customer.phone);
+  const combos = new Map<string, { platforms: string[]; expired: string[]; daysLeft: number | null }>();
+  const activeByRef = new Map<string, Map<string, { name: string; left: number | null }>>();
   for (const a of all) {
     if (!a.orderRef || !a.orderRef.startsWith("combo:")) continue;
-    const c = combos.get(a.orderRef) ?? { platforms: [], daysLeft: null };
-    c.platforms.push(a.platform);
+    const m = activeByRef.get(a.orderRef) ?? new Map();
     const left = daysLeft(a.expiresAt);
-    if (left !== null && (c.daysLeft === null || left < c.daysLeft)) c.daysLeft = left;
-    combos.set(a.orderRef, c);
+    const prev = m.get(norm(a.platform));
+    if (!prev || (left !== null && (prev.left === null || left < prev.left))) m.set(norm(a.platform), { name: a.platform, left });
+    activeByRef.set(a.orderRef, m);
+  }
+  for (const ref of new Set([...members.keys(), ...activeByRef.keys()])) {
+    const act = activeByRef.get(ref) ?? new Map<string, { name: string; left: number | null }>();
+    const keys = [...new Set([...(members.get(ref) ?? []), ...act.keys()])];
+    const c = { platforms: [] as string[], expired: [] as string[], daysLeft: null as number | null };
+    for (const k of keys) {
+      const hit = act.get(k);
+      c.platforms.push(hit ? hit.name : k);
+      if (!hit) { c.expired.push(k); c.daysLeft = Math.min(c.daysLeft ?? 0, 0); continue; }
+      if (hit.left !== null && (c.daysLeft === null || hit.left < c.daysLeft)) c.daysLeft = hit.left;
+    }
+    combos.set(ref, c);
   }
   const accounts = all.map(({ orderRef, ...a }) => {
     const open = findOpenTicketForAccount(customer.phone, a.platform, a.email);
@@ -967,15 +984,21 @@ router.get("/dashboard", (req, res) => {
       ...a,
       daysLeft: daysLeft(a.expiresAt),
       support: open ? { id: open.id, status: open.status, problem: open.problem } : null,
-      ...(combo && combo.platforms.length > 1 ? { combo: { key: orderRef!.slice(6), platforms: combo.platforms, daysLeft: combo.daysLeft } } : {}),
+      ...(combo && combo.platforms.length > 1 ? { combo: { key: orderRef!.slice(6), platforms: combo.platforms, expired: combo.expired, daysLeft: combo.daysLeft } } : {}),
     };
   });
+  // Combos con TODOS sus productos vencidos: salen en «Vencidas» con «Renovar combo».
+  const expiredCombos = [...combos.entries()]
+    .filter(([ref, c]) => !activeByRef.has(ref) && c.platforms.length > 1
+      // ya renovado: otro combo vigente cubre todos sus productos
+      && ![...activeByRef.keys()].some(r2 => c.platforms.every(pl => (combos.get(r2)?.platforms ?? []).some(q => norm(q) === norm(pl)))))
+    .map(([ref, c]) => ({ key: ref.slice(6), platforms: c.platforms }));
 
   // Vencidas — sin password, ver listArchivedAccountsByPhone.
   const expiredAccounts = listArchivedAccountsByPhone(customer.phone);
 
   const avail = availableCredit(customer.phone);
-  res.json({ accounts, expiredAccounts, credit: { balance: avail, reserved: Math.max(0, Math.round((creditBalance(customer.phone) - avail) * 100) / 100) } });
+  res.json({ accounts, expiredAccounts, expiredCombos, credit: { balance: avail, reserved: Math.max(0, Math.round((creditBalance(customer.phone) - avail) * 100) / 100) } });
 });
 
 // ─────────────────────────────────────────────────────────────

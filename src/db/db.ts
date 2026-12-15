@@ -44,6 +44,42 @@ ensureColumn("catalog_products", "active", "active INTEGER NOT NULL DEFAULT 1");
 ensureColumn("payment_methods", "image_url", "image_url TEXT NOT NULL DEFAULT ''");
 ensureColumn("catalog_products", "keywords", "keywords TEXT NOT NULL DEFAULT ''");
 ensureColumn("access_profiles", "order_ref", "order_ref TEXT NOT NULL DEFAULT ''");
+
+// Miembros de cada combo (order_ref «combo:<orden>»): sobreviven al vencimiento
+// y archivo de cada cuenta (el archivo no guarda order_ref y las liberaciones lo
+// borran), así el combo siempre muestra y renueva TODOS sus productos. Se
+// escribe con triggers para cubrir todos los caminos de asignación (venta,
+// pendientes, combos, arreglos, reemplazos, cerebro).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS combo_members (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_ref   TEXT NOT NULL,
+    phone_last9 TEXT NOT NULL,
+    platform    TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (order_ref, platform)
+  );
+  CREATE INDEX IF NOT EXISTS idx_combo_members_phone ON combo_members(phone_last9);
+  CREATE TRIGGER IF NOT EXISTS trg_combo_members_ins AFTER INSERT ON access_profiles
+  WHEN NEW.order_ref LIKE 'combo:%' AND NEW.client_phone != ''
+  BEGIN
+    INSERT OR IGNORE INTO combo_members (order_ref, phone_last9, platform)
+    SELECT NEW.order_ref, substr(NEW.client_phone, -9), UPPER(TRIM(a.platform))
+    FROM access_accounts a WHERE a.id = NEW.account_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_combo_members_upd AFTER UPDATE OF order_ref, client_phone, account_id ON access_profiles
+  WHEN NEW.order_ref LIKE 'combo:%' AND NEW.client_phone != ''
+  BEGIN
+    INSERT OR IGNORE INTO combo_members (order_ref, phone_last9, platform)
+    SELECT NEW.order_ref, substr(NEW.client_phone, -9), UPPER(TRIM(a.platform))
+    FROM access_accounts a WHERE a.id = NEW.account_id;
+  END;
+  -- Relleno al arrancar (idempotente) desde los perfiles activos de combos.
+  INSERT OR IGNORE INTO combo_members (order_ref, phone_last9, platform)
+  SELECT p.order_ref, substr(p.client_phone, -9), UPPER(TRIM(a.platform))
+  FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+  WHERE p.order_ref LIKE 'combo:%' AND p.client_phone != '';
+`);
 ensureColumn("access_profiles", "reminder_sent_at", "reminder_sent_at TEXT");
 ensureColumn("access_profiles", "sms_reminder_sent_at", "sms_reminder_sent_at TEXT"); // recordatorio SMS (ClickLab) — separado del de WhatsApp
 ensureColumn("access_accounts", "provider_renewal_enabled",   "provider_renewal_enabled INTEGER NOT NULL DEFAULT 0");

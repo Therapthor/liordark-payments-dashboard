@@ -16,6 +16,7 @@ export type ArchivedProfile = {
   profileName:   string;
   clientPhone:   string;
   renewalStatus: string;
+  orderRef?:     string;
 };
 
 export type ArchivedAccount = {
@@ -195,6 +196,7 @@ export function archiveExpiredAccounts(todayISO: string): number {
         profileName:   p.profile_name,
         clientPhone:   p.client_phone,
         renewalStatus: p.renewal_status,
+        orderRef:      p.order_ref || "",
       }));
       insertHistory.run(
         acc.id, acc.platform, acc.email, acc.password, acc.provider,
@@ -207,4 +209,18 @@ export function archiveExpiredAccounts(todayISO: string): number {
   run(expired);
 
   return expired.length;
+}
+
+/** Productos de combos del cliente (sobreviven al archivo): orderRef → plataformas. */
+export function listComboMembersByPhone(clientPhone: string): Map<string, string[]> {
+  const last9 = clientPhone.replace(/\D/g, "").slice(-9);
+  const out = new Map<string, string[]>();
+  if (!last9) return out;
+  const rows = db.prepare(`SELECT order_ref, platform FROM combo_members WHERE phone_last9 = ? ORDER BY id`).all(last9) as { order_ref: string; platform: string }[];
+  for (const r of rows) {
+    const l = out.get(r.order_ref) ?? [];
+    l.push(r.platform);
+    out.set(r.order_ref, l);
+  }
+  return out;
 }

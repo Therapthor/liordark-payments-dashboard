@@ -2074,6 +2074,14 @@
   function initDashboardExpiredToggle() {
     const btn  = document.getElementById("dashboard-expired-toggle");
     const list = document.getElementById("dashboard-expired-list");
+    list.addEventListener("click", (e) => {
+      const expComboBtn = e.target.closest(".expired-renew-combo-btn");
+      if (!expComboBtn) return;
+      const c = cachedExpiredCombos[Number(expComboBtn.dataset.cidx)];
+      if (!c) return;
+      const platforms = [...new Set(c.platforms.map(p => String(p).trim().toUpperCase()))];
+      withEmail(() => startCustomComboCheckout(platforms));
+    });
     btn.addEventListener("click", () => {
       list.hidden = !list.hidden;
       btn.textContent = list.hidden ? "👁" : "🙈";
@@ -2443,6 +2451,21 @@
     document.getElementById("email-banner-add").addEventListener("click", () => openEmailReminderModal("reminder"));
   }
 
+  function expiredComboCardHtml(c, idx) {
+    return `
+      <div class="renewal-account-card">
+        <div class="renewal-account-head">
+          <span class="renewal-account-platform">🎁 Combo</span>
+          <span class="renewal-account-status">Venció</span>
+        </div>
+        <div class="renewal-account-email">${c.platforms.map(escapeHtml).join(" + ")}</div>
+        <button class="btn-primary btn-sm expired-renew-combo-btn" data-cidx="${idx}" type="button">🎁 Renovar combo</button>
+      </div>
+    `;
+  }
+
+  let cachedExpiredCombos = [];
+
   function expiredAccountCardHtml(a) {
     return `
       <div class="renewal-account-card">
@@ -2463,7 +2486,8 @@
     const expiredList = document.getElementById("dashboard-expired-list");
 
     try {
-      const { accounts, expiredAccounts, credit } = await api("/dashboard");
+      const { accounts, expiredAccounts, expiredCombos, credit } = await api("/dashboard");
+      cachedExpiredCombos = expiredCombos || [];
       cachedDashboard = accounts || [];
       showDashboardCredit(activeList, credit && credit.balance, credit && credit.reserved);
 
@@ -2476,9 +2500,9 @@
         wireSuccessCopyButtons(activeList, cachedDashboard);
       }
 
-      if (expiredAccounts && expiredAccounts.length > 0) {
+      if ((expiredAccounts && expiredAccounts.length > 0) || cachedExpiredCombos.length > 0) {
         expiredSection.hidden = false;
-        expiredList.innerHTML = expiredAccounts.map(expiredAccountCardHtml).join("");
+        expiredList.innerHTML = cachedExpiredCombos.map(expiredComboCardHtml).join("") + (expiredAccounts || []).map(expiredAccountCardHtml).join("");
       } else {
         expiredSection.hidden = true;
       }
@@ -2882,8 +2906,10 @@
     // Cuenta de un combo: no se renueva sola. El combo completo se renueva
     // el día que vence (compra nueva del mismo combo, credenciales nuevas).
     const combo = a.combo && Array.isArray(a.combo.platforms) && a.combo.platforms.length > 1 ? a.combo : null;
-    const comboToday = !!combo && combo.daysLeft === 0;
+    // Algún producto vence hoy o ya venció → se renueva el combo completo.
+    const comboToday = !!combo && combo.daysLeft !== null && combo.daysLeft <= 0;
     const comboSoon = !!combo && !comboToday && combo.daysLeft !== null && combo.daysLeft > 0 && combo.daysLeft <= RENEW_WINDOW_DAYS;
+    const comboLabels = combo ? combo.platforms.map(p => escapeHtml(p) + (Array.isArray(combo.expired) && combo.expired.includes(String(p).trim().toUpperCase()) ? " (vencido)" : "")) : [];
     const canRenew = !combo && renewOpen && !expired && !nonRenewable;
     const needsNewAccount = !combo && dueSoon && (expired || nonRenewable);
     const needsCanvaEmail = canRenew && isManualActivationPlatform(a.platform);
@@ -2910,7 +2936,7 @@
             <button class="btn-secondary btn-sm success-copy-btn" data-idx="${idx}" type="button">📋 Copiar</button>
           </div>
         </div>
-        ${combo ? `<div class="success-account-combo">🎁 <b>Parte de tu combo:</b> ${combo.platforms.map(escapeHtml).join(" + ")}</div>` : ""}
+        ${combo ? `<div class="success-account-combo">🎁 <b>Parte de tu combo:</b> ${comboLabels.join(" + ")}</div>` : ""}
         ${a.support ? `<div class="success-account-support">🛠 En soporte · ${sup} — ${escapeHtml(a.support.problem || "")}<button type="button" class="success-support-go">Ver reporte</button></div>` : ""}
         <div class="success-account-body">
           ${expiryLabel ? `<div class="success-account-expiry">${escapeHtml(expiryLabel)}</div>` : ""}
@@ -2932,7 +2958,7 @@
           ` : ""}
           ${comboToday ? `
             <div class="success-account-renew-box">
-              <p class="muted" style="margin:0;">Hoy vence tu combo. Renuévalo hoy y te damos <b>credenciales nuevas</b> de todo el combo (${combo.platforms.map(escapeHtml).join(" + ")}).</p>
+              <p class="muted" style="margin:0;">${combo.daysLeft < 0 || (combo.expired && combo.expired.length) ? "Tu combo tiene productos vencidos." : "Hoy vence tu combo."} Renuévalo y te damos <b>credenciales nuevas</b> de todo el combo (${combo.platforms.map(escapeHtml).join(" + ")}).</p>
               <button class="btn-primary btn-sm success-renew-combo-btn" data-idx="${idx}" type="button">🎁 Renovar combo</button>
             </div>
           ` : ""}
