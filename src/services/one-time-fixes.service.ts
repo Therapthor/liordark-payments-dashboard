@@ -163,6 +163,12 @@ function completasMayorista3(): string {
   return "perfiles pasados al mayorista 3: " + r.changes;
 }
 
+/** Directos gratuitos (pedido del dueño, dic-2026): ingreso prioritario a S/ 0. */
+function directosGratis(): string {
+  db.prepare(`INSERT INTO admin_settings (key, value) VALUES ('live_pass_price', '0') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run();
+  return "directos: entrada libre";
+}
+
 const FIXES: Record<string, () => string> = {
   "2026-12-combo-pago-3472": combo3472,
   "2026-12-renovaciones-891": fixRenewals891,
@@ -173,6 +179,7 @@ const FIXES: Record<string, () => string> = {
   "2026-12-movistar-2-perfiles": movistar2Perfiles,
   "2026-12-orden-original-tienda": ordenOriginal,
   "2026-12-completas-mayorista-3": completasMayorista3,
+  "2026-12-directos-gratis": directosGratis,
 };
 
 export function runOneTimeFixes(): void {
