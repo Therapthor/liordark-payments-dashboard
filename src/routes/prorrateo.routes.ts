@@ -1,7 +1,8 @@
 import { Router } from "express";
-import { searchClient, applyProrrateo, applyManguitoProrrateo, resolveClientKey, waUrlFor, balanceOf, DEFAULT_REASON } from "../services/prorrateo.service";
-import { listProrrateos, markProrrateoWaSent, adjustCredit, listCreditUses } from "../db/customer-credit.repository";
+import { searchClient, applyProrrateo, listPlatforms, previewPlatform, applyPlatformProrrateo, applyManguitoProrrateo, resolveClientKey, waUrlFor, balanceOf, DEFAULT_REASON } from "../services/prorrateo.service";
+import { listProrrateos, markProrrateoWaSent, adjustCredit, listCreditUses, creditSummary, listCreditBalances } from "../db/customer-credit.repository";
 import { findWholesalerById } from "../db/wholesaler.repository";
+import { isInternalPhone } from "../utils/phone.util";
 
 // Configuración › 💸 Prorrateo. Se monta con requireAuth (src/index.ts).
 const router = Router();
@@ -37,9 +38,53 @@ router.post("/aplicar", (req, res) => {
   }
 });
 
+const tailOf = (phone: string) => String(phone ?? "").replace(/\D/g, "").slice(-3);
+
 router.get("/historial", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ usos: listCreditUses(100), items: listProrrateos(200).map(p => ({ ...p, waUrl: waUrlFor(p), balance: balanceOf(p), wholesalerName: p.wholesalerId != null ? (findWholesalerById(p.wholesalerId)?.displayName || "Mayorista") : "" })) });
+  res.json({
+    usos: listCreditUses(200).map(({ phone, ...u }) => ({ ...u, tail: tailOf(phone), internal: isInternalPhone(phone) })),
+    items: listProrrateos(300).map(({ phone, ...p }) => ({
+      ...p, tail: tailOf(phone), internal: isInternalPhone(phone),
+      waUrl: waUrlFor({ ...p, phone }), balance: balanceOf({ phone, wholesalerId: p.wholesalerId }),
+      wholesalerName: p.wholesalerId != null ? (findWholesalerById(p.wholesalerId)?.displayName || "Mayorista") : "",
+    })),
+  });
+});
+
+router.get("/resumen", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(creditSummary());
+});
+
+router.get("/saldos", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: listCreditBalances(100).map(b => ({ tail: tailOf(b.phone), internal: isInternalPhone(b.phone), balance: b.balance, ref: b.phone })) });
+});
+
+router.get("/plataformas", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ items: listPlatforms() });
+});
+
+router.get("/plataforma", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const name = String(req.query.name ?? "").trim();
+  if (!name) return res.status(400).json({ message: "Elige una plataforma." });
+  res.json(previewPlatform(name));
+});
+
+router.post("/plataforma/aplicar", (req, res) => {
+  const b = req.body ?? {};
+  if (!Array.isArray(b.profileIds) || b.profileIds.length === 0 || b.profileIds.length > 2000) return res.status(400).json({ message: "No hay clientes para prorratear." });
+  try {
+    res.json(applyPlatformProrrateo({
+      platform: String(b.platform ?? ""), profileIds: b.profileIds, batchId: String(b.batchId ?? ""),
+      pause: b.pause !== false, confirm: String(b.confirm ?? ""),
+    }));
+  } catch (err: any) {
+    res.status(400).json({ message: err?.message || "No se pudo aplicar." });
+  }
 });
 
 router.post("/:id/whatsapp-enviado", (req, res) => {

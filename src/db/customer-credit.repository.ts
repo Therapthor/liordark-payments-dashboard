@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS customer_credit_holds (
 // Prorrateo de perfiles de mayorista: el saldo va al mayorista (wholesaler_credit_ledger).
 ensureColumn("prorrateos", "wholesaler_id", "wholesaler_id INTEGER");
 ensureColumn("prorrateos", "client_suffix", "client_suffix TEXT NOT NULL DEFAULT ''"); // últimos 3 dígitos del cliente final
+ensureColumn("prorrateos", "batch_id", "batch_id TEXT"); // prorrateo masivo por plataforma («Plataforma retirada»)
+db.exec(`CREATE TABLE IF NOT EXISTS prorrateo_batches (
+  batch_id   TEXT PRIMARY KEY,
+  platform   TEXT NOT NULL,
+  result     TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS credit_reviews (
@@ -69,7 +76,7 @@ export type Prorrateo = {
   id: number; phone: string; platform: string; accountEmail: string; profileName: string;
   expiresAt: string | null; daysLeft: number; priceBase: number; periodDays: number;
   amount: number; reason: string; createdAt: string; waSentAt: string | null;
-  wholesalerId: number | null; clientSuffix: string;
+  wholesalerId: number | null; clientSuffix: string; batchId: string | null;
 };
 
 function mapProrrateo(r: any): Prorrateo {
@@ -77,7 +84,7 @@ function mapProrrateo(r: any): Prorrateo {
     id: r.id, phone: r.phone, platform: r.platform, accountEmail: r.account_email, profileName: r.profile_name,
     expiresAt: r.expires_at, daysLeft: r.days_left, priceBase: r.price_base, periodDays: r.period_days,
     amount: r.amount, reason: r.reason, createdAt: r.created_at, waSentAt: r.wa_sent_at,
-    wholesalerId: r.wholesaler_id ?? null, clientSuffix: r.client_suffix ?? "",
+    wholesalerId: r.wholesaler_id ?? null, clientSuffix: r.client_suffix ?? "", batchId: r.batch_id ?? null,
   };
 }
 
@@ -180,7 +187,7 @@ export function refundCreditForOrder(orderName: string, note = "Devolución: la 
 }
 
 /** Usos del saldo y devoluciones recientes (historial del panel), el más nuevo primero. */
-export function listCreditUses(limit = 100): { id: number; phone: string; amount: number; kind: string; orderName: string; note: string; createdAt: string }[] {
+export function listCreditUses(limit = 200): { id: number; phone: string; amount: number; kind: string; orderName: string; note: string; createdAt: string }[] {
   return (db.prepare(`
     SELECT id, phone, amount, kind, COALESCE(order_name,'') AS orderName, note, created_at AS createdAt
     FROM customer_credit_ledger WHERE kind = 'uso' OR (kind = 'ajuste' AND order_name IS NOT NULL)
@@ -213,11 +220,11 @@ export function settlePaidHolds(): number {
   return n;
 }
 
-export function insertProrrateo(p: Omit<Prorrateo, "id" | "createdAt" | "waSentAt" | "wholesalerId" | "clientSuffix"> & { wholesalerId?: number | null; clientSuffix?: string }): number {
+export function insertProrrateo(p: Omit<Prorrateo, "id" | "createdAt" | "waSentAt" | "wholesalerId" | "clientSuffix" | "batchId"> & { wholesalerId?: number | null; clientSuffix?: string; batchId?: string | null }): number {
   const info = db.prepare(`
-    INSERT INTO prorrateos (phone, platform, account_email, profile_name, expires_at, days_left, price_base, period_days, amount, reason, wholesaler_id, client_suffix)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(p.phone, p.platform, p.accountEmail, p.profileName, p.expiresAt, p.daysLeft, p.priceBase, p.periodDays, p.amount, p.reason, p.wholesalerId ?? null, p.clientSuffix ?? "");
+    INSERT INTO prorrateos (phone, platform, account_email, profile_name, expires_at, days_left, price_base, period_days, amount, reason, wholesaler_id, client_suffix, batch_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(p.phone, p.platform, p.accountEmail, p.profileName, p.expiresAt, p.daysLeft, p.priceBase, p.periodDays, p.amount, p.reason, p.wholesalerId ?? null, p.clientSuffix ?? "", p.batchId ?? null);
   return Number(info.lastInsertRowid);
 }
 
@@ -248,4 +255,30 @@ export function listCreditReviews(statuses: string[], olderThanMinutes = 0): Cre
   const q = statuses.map(() => "?").join(",");
   return (db.prepare(`SELECT order_name AS orderName, phone, platform, amount, status, created_at AS createdAt FROM credit_reviews
     WHERE status IN (${q}) AND created_at <= datetime('now', '-${Math.max(0, Math.floor(olderThanMinutes))} minutes') ORDER BY created_at`).all(...statuses) as CreditReview[]);
+}
+
+export function getProrrateoBatch(batchId: string): { platform: string; result: string } | null {
+  return (db.prepare(`SELECT platform, result FROM prorrateo_batches WHERE batch_id = ?`).get(batchId) as any) ?? null;
+}
+export function saveProrrateoBatch(batchId: string, platform: string, result: unknown): void {
+  db.prepare(`INSERT INTO prorrateo_batches (batch_id, platform, result) VALUES (?, ?, ?)`).run(batchId, platform, JSON.stringify(result));
+}
+
+/** Resumen del saldo de clientes de la tienda y de mayoristas por prorrateo (indicadores del panel). */
+export function creditSummary(): { delivered: number; used: number; pending: number } {
+  const g = (sql: string) => (db.prepare(sql).get() as { s: number }).s || 0;
+  const manual = g(`SELECT COALESCE(SUM(amount),0) AS s FROM customer_credit_ledger WHERE kind = 'ajuste' AND order_name IS NULL AND amount > 0`);
+  const tienda = g(`SELECT COALESCE(SUM(amount),0) AS s FROM customer_credit_ledger WHERE kind = 'prorrateo'`);
+  const mayor = g(`SELECT COALESCE(SUM(amount),0) AS s FROM prorrateos WHERE wholesaler_id IS NOT NULL`);
+  const used = g(`SELECT COALESCE(-SUM(amount),0) AS s FROM customer_credit_ledger WHERE kind = 'uso' OR (kind = 'ajuste' AND order_name IS NOT NULL)`);
+  const pending = g(`SELECT COALESCE(SUM(CASE WHEN t > 0 THEN t ELSE 0 END),0) AS s FROM (SELECT SUM(amount) AS t FROM customer_credit_ledger GROUP BY substr(phone, -9))`);
+  return { delivered: r2(manual + tienda + mayor), used: r2(used), pending: r2(pending) };
+}
+
+/** Clientes con saldo a favor (listado «Por cliente»), el mayor primero. */
+export function listCreditBalances(limit = 100): { phone: string; balance: number }[] {
+  return (db.prepare(`
+    SELECT MAX(phone) AS phone, ROUND(SUM(amount), 2) AS balance FROM customer_credit_ledger
+    GROUP BY substr(phone, -9) HAVING SUM(amount) > 0.004 ORDER BY balance DESC LIMIT ?
+  `).all(limit) as any[]);
 }

@@ -1,6 +1,6 @@
 import { db } from "../db/db";
 import { limaToday } from "../db/brain-platforms";
-import { getCatalogProductByPlatform } from "../db/catalog.repository";
+import { getCatalogProductByPlatform, setCatalogProductActive } from "../db/catalog.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { planFor, wholesalePlansFor } from "./plans.service";
 import { findWholesalerById } from "../db/wholesaler.repository";
@@ -12,6 +12,7 @@ import { maskEmail } from "./email.service";
 import { wallet } from "../db/manguito.repository";
 import {
   availableCredit, addCreditMovement, creditBalance, insertProrrateo, getProrrateo, last9, type Prorrateo,
+  getProrrateoBatch, saveProrrateoBatch,
 } from "../db/customer-credit.repository";
 
 // ─────────────────────────────────────────────────────────────
@@ -114,47 +115,121 @@ export function balanceOf(p: Pick<Prorrateo, "phone" | "wholesalerId">): number 
   return creditBalance(p.phone);
 }
 
+/** Baja de un perfil + abono de saldo + aviso. Debe correr dentro de una transacción. */
+function prorrateoCore(profileId: number, amount: number, reason: string, batchId: string | null): number {
+  const pv = previewProrrateo(profileId); // valida cliente (tienda o mayorista)
+  const prof = loadProfile(profileId)!;
+  // Libera el perfil igual que cuando un cliente se va (brain.service › freeExpired).
+  db.prepare(`
+    UPDATE access_profiles
+    SET client_phone = '', order_ref = '', renewal_status = '', wholesaler_id = NULL, expires_override = NULL,
+        plan_months = NULL, moved_at = NULL, reminder_sent_at = NULL, sms_reminder_sent_at = NULL,
+        expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL,
+        pin_reset_pending = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(prof.pin_mode === 1 ? 1 : 0, profileId);
+
+  const id = insertProrrateo({
+    phone: pv.phone, platform: pv.platform, accountEmail: pv.accountEmail, profileName: pv.profileName,
+    expiresAt: pv.expiresAt, daysLeft: pv.daysLeft, priceBase: pv.priceBase, periodDays: pv.periodDays, amount, reason,
+    wholesalerId: pv.wholesalerId, clientSuffix: pv.wholesalerId != null ? pv.clientPhone.slice(-3) : "", batchId,
+  });
+  const name = getCatalogProductByPlatform(pv.platform)?.title || pv.platform;
+  if (pv.wholesalerId != null) {
+    if (amount > 0) {
+      const r = applyWholesalerCreditChange(pv.wholesalerId, Math.round(amount * 100), "prorrateo", `Prorrateo #${id}`, "system");
+      if (!r.ok) throw new Error(r.error);
+    }
+    createWholesalerNotification(pv.wholesalerId, "support_update", pv.platform, pv.accountEmail,
+      `Tuvimos un problema con la cuenta de ${name} (${pv.accountEmail})${ofClient(pv.clientPhone.slice(-3))} y por ahora no hay reposición. Te sumamos S/ ${money(amount)} a tu saldo por los ${days(pv.daysLeft)} no usados.`);
+    return id;
+  }
+  if (amount > 0) addCreditMovement(pv.phone, amount, "prorrateo", { prorrateoId: id, note: `${pv.platform} · ${days(pv.daysLeft)}` });
+  createCustomerNotification(pv.phone, "support_update", pv.platform, pv.accountEmail,
+    `Tuvimos un problema con tu cuenta de ${name} y por ahora no tenemos reposición. Te dimos S/ ${money(amount)} de saldo por los ${days(pv.daysLeft)} que no usaste: se descuenta solo en tu próxima compra en liordark.com.`);
+  return id;
+}
+
 export function applyProrrateo(profileId: number, opts: { amount: number; reason?: string }): { prorrateo: Prorrateo; waUrl: string; balance: number } {
   const amount = Math.round(Number(opts.amount) * 100) / 100;
   if (!Number.isFinite(amount) || amount < 0 || amount > 1000) throw new Error("Monto inválido.");
   const reason = (opts.reason ?? "").trim().slice(0, 300) || DEFAULT_REASON;
-
-  const run = db.transaction(() => {
-    const pv = previewProrrateo(profileId); // valida cliente (tienda o mayorista)
-    const prof = loadProfile(profileId)!;
-    // Libera el perfil igual que cuando un cliente se va (brain.service › freeExpired).
-    db.prepare(`
-      UPDATE access_profiles
-      SET client_phone = '', order_ref = '', renewal_status = '', wholesaler_id = NULL, expires_override = NULL,
-          plan_months = NULL, moved_at = NULL, reminder_sent_at = NULL, sms_reminder_sent_at = NULL,
-          expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL,
-          pin_reset_pending = ?, updated_at = datetime('now')
-      WHERE id = ?
-    `).run(prof.pin_mode === 1 ? 1 : 0, profileId);
-
-    const id = insertProrrateo({
-      phone: pv.phone, platform: pv.platform, accountEmail: pv.accountEmail, profileName: pv.profileName,
-      expiresAt: pv.expiresAt, daysLeft: pv.daysLeft, priceBase: pv.priceBase, periodDays: pv.periodDays, amount, reason,
-      wholesalerId: pv.wholesalerId, clientSuffix: pv.wholesalerId != null ? pv.clientPhone.slice(-3) : "",
-    });
-    const name = getCatalogProductByPlatform(pv.platform)?.title || pv.platform;
-    if (pv.wholesalerId != null) {
-      if (amount > 0) {
-        const r = applyWholesalerCreditChange(pv.wholesalerId, Math.round(amount * 100), "prorrateo", `Prorrateo #${id}`, "system");
-        if (!r.ok) throw new Error(r.error);
-      }
-      createWholesalerNotification(pv.wholesalerId, "support_update", pv.platform, pv.accountEmail,
-        `Tuvimos un problema con la cuenta de ${name} (${pv.accountEmail})${ofClient(pv.clientPhone.slice(-3))} y por ahora no hay reposición. Te sumamos S/ ${money(amount)} a tu saldo por los ${days(pv.daysLeft)} no usados.`);
-      return id;
-    }
-    if (amount > 0) addCreditMovement(pv.phone, amount, "prorrateo", { prorrateoId: id, note: `${pv.platform} · ${days(pv.daysLeft)}` });
-    createCustomerNotification(pv.phone, "support_update", pv.platform, pv.accountEmail,
-      `Tuvimos un problema con tu cuenta de ${name} y por ahora no tenemos reposición. Te dimos S/ ${money(amount)} de saldo por los ${days(pv.daysLeft)} que no usaste: se descuenta solo en tu próxima compra en liordark.com.`);
-    return id;
-  });
-  const id = run();
+  const id = db.transaction(() => prorrateoCore(profileId, amount, reason, null))();
   const prorrateo = getProrrateo(id)!;
   return { prorrateo, waUrl: waUrlFor(prorrateo), balance: balanceOf(prorrateo) };
+}
+
+// ── Prorrateo masivo por plataforma ──
+export type PlatformRow = ProrrateoPreview & { tail: string; internal: boolean; channel: "campanita" | "whatsapp" | "mayorista" };
+const PLATFORM_SQL = `
+  FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+  WHERE p.client_phone != '' AND UPPER(TRIM(a.platform)) = UPPER(TRIM(?))`;
+
+/** Plataformas con clientes activos (tienda y mayoristas). */
+export function listPlatforms(): { platform: string; title: string; clients: number; active: boolean }[] {
+  const rows = db.prepare(`
+    SELECT MIN(a.platform) AS platform, COUNT(*) AS n
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+    WHERE p.client_phone != '' GROUP BY UPPER(TRIM(a.platform)) ORDER BY MIN(a.platform)
+  `).all() as { platform: string; n: number }[];
+  return rows.map(r => {
+    const c = getCatalogProductByPlatform(r.platform);
+    return { platform: r.platform, title: c?.title || r.platform, clients: r.n, active: c ? !!c.active : true };
+  });
+}
+
+export function previewPlatform(platform: string): { platform: string; title: string; saleActive: boolean; rows: PlatformRow[]; total: number } {
+  const ids = db.prepare(`SELECT p.id ${PLATFORM_SQL} ORDER BY COALESCE(p.expires_override, a.expires_at), p.id`).all(platform) as { id: number }[];
+  const rows: PlatformRow[] = [];
+  for (const i of ids) {
+    let pv: ProrrateoPreview;
+    try { pv = previewProrrateo(i.id); } catch { continue; }
+    const internal = isInternalPhone(pv.clientPhone);
+    rows.push({ ...pv, tail: pv.clientPhone.slice(-3), internal, channel: pv.wholesalerId != null ? "mayorista" : internal ? "campanita" : "whatsapp" });
+  }
+  const c = getCatalogProductByPlatform(platform);
+  return {
+    platform: rows[0]?.platform ?? platform, title: c?.title || platform, saleActive: c ? !!c.active : true,
+    rows: rows.map(r => ({ ...r, phone: "", clientPhone: "", accountEmail: r.accountEmail })),
+    total: r2(rows.reduce((a, r) => a + r.suggested, 0)),
+  };
+}
+
+export type PlatformResult = { batchId: string; platform: string; count: number; total: number; paused: boolean; repeated: boolean };
+
+/** Da de baja a los perfiles elegidos de una plataforma y abona a cada cliente su reembolso proporcional.
+ *  Una sola transacción; el `batchId` hace la operación idempotente (repetirla no duplica nada). */
+export function applyPlatformProrrateo(opts: { platform: string; profileIds: number[]; batchId: string; pause: boolean; confirm: string }): PlatformResult {
+  const platform = String(opts.platform ?? "").trim();
+  const batchId = String(opts.batchId ?? "");
+  if (!platform) throw new Error("Falta la plataforma.");
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(batchId)) throw new Error("Operación inválida (recarga la lista).");
+  const title = getCatalogProductByPlatform(platform)?.title || platform;
+  const norm = (x: string) => x.trim().toUpperCase();
+  if (![platform, title].some(n => norm(n) === norm(String(opts.confirm ?? "")))) throw new Error("Escribe el nombre de la plataforma para confirmar.");
+  const ids = [...new Set((opts.profileIds ?? []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
+
+  const run = db.transaction((): PlatformResult => {
+    const prev = getProrrateoBatch(batchId);
+    if (prev) return { ...(JSON.parse(prev.result) as PlatformResult), repeated: true };
+    let count = 0, total = 0;
+    for (const id of ids) {
+      const prof = loadProfile(id);
+      if (!prof || !prof.phone || norm(prof.platform) !== norm(platform)) continue; // ya dado de baja u otra plataforma
+      const pv = previewProrrateo(id);
+      const amount = pv.suggested;
+      if (amount > 1000) throw new Error("Monto inválido en un perfil; no se aplicó nada.");
+      prorrateoCore(id, amount, `Plataforma retirada: ${title}`, batchId);
+      count++; total = r2(total + amount);
+    }
+    const cat = getCatalogProductByPlatform(platform);
+    let paused = false;
+    if (opts.pause && cat) { setCatalogProductActive(cat.id, false); paused = true; }
+    const result: PlatformResult = { batchId, platform, count, total, paused, repeated: false };
+    saveProrrateoBatch(batchId, platform, result);
+    return result;
+  });
+  return run();
 }
 
 // ── Manguito Pro ──

@@ -1176,29 +1176,67 @@
 
         <!-- PRORRATEO — baja de una cuenta con saldo a favor del cliente. Ver js/prorrateo-admin.js y routes/prorrateo.routes.ts -->
         <div id="config-section-prorrateo" class="config-section" hidden>
-          <div class="panel" style="margin-bottom:16px">
-            <div class="panel-header"><h2>💸 Prorrateo y saldo</h2></div>
-            <p class="panel-hint">Cuando una cuenta se da de baja porque el proveedor ya no puede pagarla, el cliente recibe un saldo por los días que no usó. Nunca es dinero: se descuenta solo en su próxima compra en liordark.com. Solo para clientes de la tienda (no mayoristas).</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-              <input type="search" id="pr-phone" placeholder="Celular, celular interno 000… o correo exacto" style="flex:1;min-width:200px" />
-              <button type="button" class="btn-primary" id="pr-search">Buscar</button>
-            </div>
-            <p class="form-error" id="pr-msg" hidden></p>
-            <div id="pr-result"></div>
+          <div class="pr-head">
+            <h2>💸 Prorrateo y saldo</h2>
+            <p>Cuando una cuenta se da de baja, el cliente recibe <b>saldo</b> (nunca dinero) por los días que no usó. Se descuenta solo en su próxima compra.</p>
           </div>
-          <div class="panel" style="margin-bottom:16px">
-            <div class="panel-header"><h2>Ajuste manual de saldo</h2></div>
-            <p class="panel-hint">Suma o resta saldo a un cliente (usa un número negativo para restar). El saldo nunca queda por debajo de 0.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-              <input type="text" id="pr-adj-phone" placeholder="Celular, 000… o correo exacto" style="min-width:150px" />
-              <input type="number" id="pr-adj-amount" step="0.1" placeholder="Monto S/ (ej. 5 o -5)" style="min-width:150px" />
-              <input type="text" id="pr-adj-note" placeholder="Motivo" style="flex:1;min-width:150px" />
-              <button type="button" class="btn-secondary" id="pr-adj-go">Aplicar ajuste</button>
+          <div class="pr-kpis" id="pr-kpis">
+            <div class="pr-kpi"><small>Saldo total entregado</small><b id="pr-k-del">S/ 0.00</b></div>
+            <div class="pr-kpi"><small>Saldo usado en compras</small><b id="pr-k-used">S/ 0.00</b></div>
+            <div class="pr-kpi pr-kpi-hot"><small>Saldo pendiente de usar</small><b id="pr-k-pend">S/ 0.00</b></div>
+          </div>
+          <div class="pr-tabs" role="tablist">
+            <button type="button" class="pr-tab active" data-pr-tab="cliente">Por cliente</button>
+            <button type="button" class="pr-tab" data-pr-tab="plataforma">Por plataforma</button>
+            <button type="button" class="pr-tab" data-pr-tab="ajuste">Ajuste manual</button>
+            <button type="button" class="pr-tab" data-pr-tab="historial">Historial</button>
+          </div>
+          <p class="form-error" id="pr-msg" hidden></p>
+
+          <div class="pr-pane" data-pr-pane="cliente">
+            <div class="pr-card">
+              <div class="pr-row-form">
+                <input type="search" id="pr-phone" placeholder="Celular, celular interno 000… o correo exacto" />
+                <button type="button" class="btn-primary" id="pr-search">Buscar</button>
+              </div>
+              <div id="pr-result"></div>
+            </div>
+            <h3 class="pr-sub">Clientes con saldo</h3>
+            <div id="pr-balances" class="pr-list"><p class="panel-hint">Cargando…</p></div>
+          </div>
+
+          <div class="pr-pane" data-pr-pane="plataforma" hidden>
+            <div class="pr-card">
+              <label class="pr-label" for="pr-plat">Plataforma que se retira</label>
+              <select id="pr-plat"><option value="">Elige una plataforma…</option></select>
+              <p class="panel-hint">Se listan todos los clientes activos de la plataforma (tienda y mayoristas). El reembolso se calcula igual que el prorrateo individual.</p>
+            </div>
+            <div id="pr-plat-body"></div>
+          </div>
+
+          <div class="pr-pane" data-pr-pane="ajuste" hidden>
+            <div class="pr-card">
+              <p class="panel-hint">Suma o resta saldo a un cliente (usa un número negativo para restar). El saldo nunca queda por debajo de 0.</p>
+              <div class="pr-row-form">
+                <input type="text" id="pr-adj-phone" placeholder="Celular, 000… o correo exacto" />
+                <input type="number" id="pr-adj-amount" step="0.1" placeholder="Monto S/ (ej. 5 o -5)" />
+                <input type="text" id="pr-adj-note" placeholder="Motivo" />
+                <button type="button" class="btn-secondary" id="pr-adj-go">Aplicar ajuste</button>
+              </div>
             </div>
           </div>
-          <div class="panel">
-            <div class="panel-header"><h2>Historial</h2></div>
-            <div id="pr-history"><p class="panel-hint">Cargando…</p></div>
+
+          <div class="pr-pane" data-pr-pane="historial" hidden>
+            <div class="pr-filters">
+              <input type="search" id="pr-h-q" placeholder="Buscar: últimos 3 dígitos, plataforma…" />
+              <select id="pr-h-type">
+                <option value="">Todos los tipos</option><option>Tienda</option><option>Mayorista</option><option>Manguito Pro</option>
+                <option>Plataforma retirada</option><option>Uso</option><option>Devolución</option>
+              </select>
+              <input type="date" id="pr-h-from" aria-label="Desde" />
+              <input type="date" id="pr-h-to" aria-label="Hasta" />
+            </div>
+            <div id="pr-history" class="pr-list"><p class="panel-hint">Cargando…</p></div>
           </div>
         </div>
 

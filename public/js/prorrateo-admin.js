@@ -1,11 +1,13 @@
 // Configuración › 💸 Prorrateo. Servidor: routes/prorrateo.routes.ts (/api/prorrateo).
+// Pestañas: Por cliente · Por plataforma (prorrateo masivo) · Ajuste manual · Historial.
 // Da de baja una cuenta de un cliente de la tienda y le deja SALDO a favor (nunca dinero).
 (function () {
   "use strict";
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const soles = n => "S/ " + Number(n || 0).toFixed(2);
-  let wired = false, found = null, defaultReason = "";
+  let wired = false, found = null, defaultReason = "", platData = null, platBatch = "", histData = null;
+  const newId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2, 12)).replace(/[^A-Za-z0-9_-]/g, "");
 
   async function call(method, path, body) {
     const res = await fetch("/api/prorrateo" + path, {
@@ -77,7 +79,7 @@
         <p><b>Listo.</b> Se dio de baja la cuenta y se sumaron ${soles(r.prorrateo.amount)}. Saldo nuevo ${a.wholesalerId != null ? "del mayorista" : "del cliente"}: <b>${soles(r.balance)}</b>.</p>
         <button type="button" class="btn-primary" id="pr-wa-now">💬 Avisar por WhatsApp</button></div>`;
       $("pr-wa-now").addEventListener("click", () => openWa(r.prorrateo.id, r.waUrl));
-      found = null; msg(""); loadHistory();
+      found = null; msg(""); refreshAll();
     } catch (e) { msg(e.message); }
   }
 
@@ -90,34 +92,151 @@
         <p><b>Listo.</b> Manguito Pro terminado y se sumaron ${soles(r.prorrateo.amount)}. Saldo nuevo del cliente: <b>${soles(r.balance)}</b>.</p>
         ${r.waUrl ? `<button type="button" class="btn-primary" id="pr-wa-now">💬 Avisar por WhatsApp</button>` : `<p class="panel-hint">Cliente solo-correo: se le avisó por la campanita.</p>`}</div>`;
       if (r.waUrl) $("pr-wa-now").addEventListener("click", () => openWa(r.prorrateo.id, r.waUrl));
-      found = null; msg(""); loadHistory();
+      found = null; msg(""); refreshAll();
     } catch (e) { msg(e.message); }
   }
 
   async function openWa(id, url) {
     window.open(url, "_blank", "noopener");
-    try { await call("POST", "/" + id + "/whatsapp-enviado"); loadHistory(); } catch (e) { msg(e.message); }
+    try { await call("POST", "/" + id + "/whatsapp-enviado"); refreshAll(); } catch (e) { msg(e.message); }
   }
 
+  const TAGS = { Tienda: "t-tienda", Mayorista: "t-mayorista", "Manguito Pro": "t-manguito", "Plataforma retirada": "t-plataforma", Uso: "t-uso", "Devolución": "t-devolucion" };
+  const tag = t => `<span class="pr-tag ${TAGS[t] || ""}">${esc(t)}</span>`;
+  const tailTxt = (tail, internal) => internal ? "solo-correo" : "…" + esc(tail);
+
+  async function loadKpis() {
+    try {
+      const k = await call("GET", "/resumen");
+      $("pr-k-del").textContent = soles(k.delivered); $("pr-k-used").textContent = soles(k.used); $("pr-k-pend").textContent = soles(k.pending);
+    } catch (e) { /* los indicadores no bloquean */ }
+  }
+
+  async function loadBalances() {
+    const box = $("pr-balances");
+    try {
+      const { items } = await call("GET", "/saldos");
+      box.innerHTML = items.length ? items.map(b => `<div class="pr-item">
+        <div class="pr-main"><b>${tailTxt(b.tail, b.internal)}</b><small>${b.internal ? "🔔 Campanita y correo" : "Cliente de la tienda"}</small></div>
+        <div class="pr-meta">Saldo a favor</div><div class="pr-amt">${soles(b.balance)}</div>
+        <div class="pr-act"><button type="button" class="btn-secondary btn-sm" data-act="ver" data-ref="${esc(b.ref)}">Ver cuentas</button></div></div>`).join("")
+        : `<p class="panel-hint">Ningún cliente tiene saldo todavía.</p>`;
+    } catch (e) { box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+  }
+
+  // ── Por plataforma ──
+  async function loadPlatforms() {
+    try {
+      const { items } = await call("GET", "/plataformas");
+      const sel = $("pr-plat"), cur = sel.value;
+      sel.innerHTML = `<option value="">Elige una plataforma…</option>` + items.map(p => `<option value="${esc(p.platform)}">${esc(p.title)} · ${p.clients} cliente(s)${p.active ? "" : " · venta pausada"}</option>`).join("");
+      sel.value = cur;
+    } catch (e) { msg(e.message); }
+  }
+
+  const rowChannel = r => r.channel === "mayorista" ? `<span class="pr-tag t-mayorista">Mayorista</span> ${esc(r.wholesalerName)}` : r.channel === "campanita" ? `<span class="pr-tag t-tienda">Tienda</span> 🔔 solo-correo` : `<span class="pr-tag t-tienda">Tienda</span> 💬 WhatsApp manual`;
+
+  function platSelected() {
+    return platData ? platData.rows.filter(r => { const c = document.querySelector(`#pr-plat-body [data-pid="${r.profileId}"]`); return c && c.checked; }) : [];
+  }
+  function updatePlatTotal() {
+    if (!platData) return;
+    const sel = platSelected(), total = sel.reduce((a, r) => a + r.suggested, 0);
+    $("pr-plat-total").textContent = soles(total);
+    $("pr-plat-go").textContent = `Prorratear a todos (${sel.length} cliente${sel.length === 1 ? "" : "s"} · ${soles(total)})`;
+    $("pr-plat-go").disabled = !sel.length;
+    document.querySelectorAll("#pr-plat-body .pr-item").forEach(el => { const c = el.querySelector("[data-pid]"); el.classList.toggle("off", !!c && !c.checked); });
+  }
+
+  async function loadPlatform() {
+    const name = $("pr-plat").value, box = $("pr-plat-body");
+    platData = null; msg("");
+    if (!name) { box.innerHTML = ""; return; }
+    box.innerHTML = `<p class="panel-hint">Calculando…</p>`;
+    try {
+      platData = await call("GET", "/plataforma?name=" + encodeURIComponent(name));
+      platBatch = newId();
+      if (!platData.rows.length) { box.innerHTML = `<p class="panel-hint">Esta plataforma no tiene clientes activos.</p>`; return; }
+      box.innerHTML = `<div class="pr-total"><div><small>Total a devolver (${esc(platData.title)})</small><b id="pr-plat-total"></b></div>
+          <button type="button" class="btn-danger" id="pr-plat-go"></button></div>
+        <div class="pr-list">` + platData.rows.map(r => `<div class="pr-item pr-chk">
+          <input type="checkbox" data-pid="${r.profileId}" checked aria-label="Incluir" />
+          <div class="pr-main"><b>${esc(r.profileName || "Cuenta completa")} · ${esc(r.accountEmail)}</b><small>${rowChannel(r)} · …${esc(r.tail)}</small></div>
+          <div class="pr-meta">Vence ${esc(r.expiresAt || "sin fecha")} · ${r.daysLeft} día(s)</div>
+          <div class="pr-amt">${soles(r.suggested)}</div></div>`).join("") + `</div>`;
+      updatePlatTotal();
+    } catch (e) { box.innerHTML = ""; msg(e.message); }
+  }
+
+  function askPlatform() {
+    const sel = platSelected(); if (!sel.length) return;
+    const total = sel.reduce((a, r) => a + r.suggested, 0);
+    const back = document.createElement("div"); back.className = "pr-dlg-back";
+    back.innerHTML = `<div class="pr-dlg" role="dialog" aria-modal="true">
+      <h3>Retirar ${esc(platData.title)}</h3>
+      <p>Se dará de baja a <b>${sel.length}</b> cliente(s) y se les abonará <b>${soles(total)}</b> en total como saldo. No se puede deshacer. Les llegará aviso por campanita y correo.</p>
+      <label class="pr-check"><input type="checkbox" id="pr-dlg-pause" checked /> Pausar la venta de esta plataforma en la tienda</label>
+      <label class="pr-label" for="pr-dlg-name">Escribe «${esc(platData.title)}» para confirmar</label>
+      <input type="text" id="pr-dlg-name" autocomplete="off" />
+      <p class="form-error" id="pr-dlg-err" hidden></p>
+      <div class="pr-acts"><button type="button" class="btn-secondary" id="pr-dlg-no">Cancelar</button><button type="button" class="btn-danger" id="pr-dlg-ok">Confirmar y prorratear</button></div></div>`;
+    document.body.appendChild(back);
+    const close = () => back.remove();
+    back.querySelector("#pr-dlg-no").addEventListener("click", close);
+    back.querySelector("#pr-dlg-ok").addEventListener("click", async () => {
+      const err = back.querySelector("#pr-dlg-err"), typed = back.querySelector("#pr-dlg-name").value.trim();
+      if (typed.toUpperCase() !== platData.title.trim().toUpperCase() && typed.toUpperCase() !== platData.platform.trim().toUpperCase()) { err.hidden = false; err.textContent = "El nombre no coincide."; return; }
+      back.querySelector("#pr-dlg-ok").disabled = true;
+      try {
+        const r = await call("POST", "/plataforma/aplicar", { platform: platData.platform, profileIds: sel.map(x => x.profileId), batchId: platBatch, pause: back.querySelector("#pr-dlg-pause").checked, confirm: typed });
+        close();
+        $("pr-plat-body").innerHTML = `<div class="pr-card"><p><b>Listo.</b> ${r.repeated ? "Esta operación ya se había hecho (no se duplicó nada). " : ""}Se prorratearon ${r.count} cliente(s) por ${soles(r.total)}${r.paused ? " y la venta quedó pausada en la tienda" : ""}.</p>
+          <p class="panel-hint">Los clientes de WhatsApp quedan en el Historial con botón para avisarles.</p></div>`;
+        platData = null; platBatch = ""; loadPlatforms(); refreshAll();
+      } catch (e) { err.hidden = false; err.textContent = e.message; back.querySelector("#pr-dlg-ok").disabled = false; }
+    });
+  }
+
+  // ── Historial ──
   async function loadHistory() {
     const box = $("pr-history");
     try {
       const { items, usos = [] } = await call("GET", "/historial");
-      const usosHtml = usos.length ? `<h3 style="margin:16px 0 6px;font-size:14px">Uso del saldo en compras</h3><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="text-align:left"><th>Fecha</th><th>Celular</th><th>Detalle</th><th>Monto</th></tr></thead><tbody>` +
-        usos.map(u => `<tr style="border-top:1px solid var(--mp-line,#eee)"><td>${esc(String(u.createdAt).slice(0, 16))}</td>
-          <td>${/^000\d{8}$/.test(u.phone) ? "solo-correo" : esc(u.phone)}</td>
-          <td>${u.kind === "uso" ? (u.note === "Compra pagada con saldo" ? "💰 Compra pagada con saldo" : "🥭 Descuento en compra") : "↩️ " + esc(u.note)}${u.orderName ? ` <small>${esc(u.orderName)}</small>` : ""}</td>
-          <td>${soles(u.amount)}</td></tr>`).join("") + `</tbody></table></div>` : "";
-      if (!items.length) { box.innerHTML = `<p class="panel-hint">Todavía no hay prorrateos.</p>` + usosHtml; return; }
-      box.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="text-align:left"><th>Fecha</th><th>Tipo</th><th>Celular</th><th>Plataforma</th><th>Días</th><th>Monto</th><th>WhatsApp</th></tr></thead><tbody>` +
-        items.map(p => `<tr data-id="${p.id}" data-url="${esc(p.waUrl)}" style="border-top:1px solid var(--mp-line,#eee)">
-          <td>${esc(String(p.createdAt).slice(0, 10))}</td><td>${p.wholesalerId != null ? "Mayorista " + esc(p.wholesalerName) : p.platform === "Manguito Pro" ? "Manguito Pro" : "Tienda"}</td><td>${/^000\d{8}$/.test(p.phone) ? "solo-correo" : esc(p.phone)}</td>
-          <td>${esc(p.platform)}</td><td>${p.daysLeft}</td><td>${soles(p.amount)}</td>
-          <td>${p.waUrl ? `${p.waSentAt ? "✅ Enviado" : "⏳ Pendiente"} <button type="button" class="btn-secondary btn-sm" data-act="wa">💬</button>` : "🔔 Campanita"}</td></tr>`).join("") +
-        `</tbody></table></div>` + usosHtml;
+      const rows = [];
+      for (const p of items) {
+        const t = p.batchId ? "Plataforma retirada" : p.wholesalerId != null ? "Mayorista" : p.platform === "Manguito Pro" ? "Manguito Pro" : "Tienda";
+        rows.push({ kind: "p", t, date: String(p.createdAt).slice(0, 10), tail: p.tail, internal: p.internal, title: p.platform, sub: (p.wholesalerId != null ? p.wholesalerName + " · " : "") + p.daysLeft + " día(s)", amount: p.amount, p });
+      }
+      for (const u of usos) {
+        const dev = u.kind !== "uso";
+        rows.push({ kind: "u", t: dev ? "Devolución" : "Uso", date: String(u.createdAt).slice(0, 10), tail: u.tail, internal: u.internal, title: dev ? u.note : (u.note === "Compra pagada con saldo" ? "Compra pagada con saldo" : "Descuento en compra"), sub: u.orderName || "", amount: u.amount });
+      }
+      rows.sort((a, b) => b.date.localeCompare(a.date));
+      histData = rows; renderHistory();
     } catch (e) { box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+  }
+
+  function renderHistory() {
+    const box = $("pr-history"); if (!histData) return;
+    const q = $("pr-h-q").value.trim().toLowerCase(), ty = $("pr-h-type").value, f = $("pr-h-from").value, to = $("pr-h-to").value;
+    const rows = histData.filter(r => (!ty || r.t === ty) && (!f || r.date >= f) && (!to || r.date <= to) &&
+      (!q || (r.tail + " " + r.title + " " + r.sub + " " + r.t).toLowerCase().includes(q)));
+    if (!rows.length) { box.innerHTML = `<p class="panel-hint">No hay movimientos con esos filtros.</p>`; return; }
+    box.innerHTML = rows.slice(0, 300).map(r => {
+      const p = r.p;
+      const act = p ? (p.waUrl ? `<button type="button" class="btn-secondary btn-sm" data-act="wa" data-id="${p.id}" data-url="${esc(p.waUrl)}">💬 ${p.waSentAt ? "Enviado" : "Avisar"}</button>` : `<span class="pr-meta">🔔 Campanita</span>`) : "";
+      return `<div class="pr-item"><div class="pr-main"><b>${esc(r.title)}</b><small>${tag(r.t)} ${tailTxt(r.tail, r.internal)} · ${esc(r.sub)}</small></div>
+        <div class="pr-meta">${esc(r.date)}</div>
+        <div class="pr-amt ${r.kind === "u" && r.t === "Uso" ? "neg" : ""}">${r.t === "Uso" ? "−" : ""}${soles(Math.abs(r.amount))}</div><div class="pr-act">${act}</div></div>`;
+    }).join("");
+  }
+
+  function refreshAll() { loadKpis(); loadBalances(); loadHistory(); }
+
+  function showTab(name) {
+    document.querySelectorAll("[data-pr-tab]").forEach(b => b.classList.toggle("active", b.dataset.prTab === name));
+    document.querySelectorAll("[data-pr-pane]").forEach(p => { p.hidden = p.dataset.prPane !== name; });
+    if (name === "plataforma") loadPlatforms();
   }
 
   function wire() {
@@ -131,10 +250,19 @@
       if (btn.dataset.act === "pick") { card.querySelector("[data-form]").hidden = false; btn.hidden = true; }
       else if (btn.dataset.act === "apply") apply(Number(card.dataset.i), card);
     });
+    document.querySelectorAll("[data-pr-tab]").forEach(b => b.addEventListener("click", () => showTab(b.dataset.prTab)));
     $("pr-history").addEventListener("click", e => {
-      const btn = e.target.closest('[data-act="wa"]'); const tr = e.target.closest("tr[data-id]");
-      if (btn && tr) openWa(tr.dataset.id, tr.dataset.url);
+      const btn = e.target.closest('[data-act="wa"]');
+      if (btn) openWa(btn.dataset.id, btn.dataset.url);
     });
+    $("pr-balances").addEventListener("click", e => {
+      const btn = e.target.closest('[data-act="ver"]');
+      if (btn) { $("pr-phone").value = btn.dataset.ref; search(); $("pr-phone").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    });
+    ["pr-h-q", "pr-h-type", "pr-h-from", "pr-h-to"].forEach(id => $(id).addEventListener("input", renderHistory));
+    $("pr-plat").addEventListener("change", loadPlatform);
+    $("pr-plat-body").addEventListener("change", e => { if (e.target.matches("[data-pid]")) updatePlatTotal(); });
+    $("pr-plat-body").addEventListener("click", e => { if (e.target.closest("#pr-plat-go")) askPlatform(); });
     $("pr-adj-go").addEventListener("click", async () => {
       const phone = $("pr-adj-phone").value.trim(), amount = Number($("pr-adj-amount").value), note = $("pr-adj-note").value.trim();
       if (!phone || !Number.isFinite(amount) || amount === 0) return msg("Escribe el celular y un monto distinto de 0.");
@@ -142,11 +270,11 @@
       try {
         const r = await call("POST", "/ajuste", { phone, amount, note });
         msg("Listo. Saldo nuevo: " + soles(r.balance), true);
-        $("pr-adj-amount").value = ""; $("pr-adj-note").value = "";
+        $("pr-adj-amount").value = ""; $("pr-adj-note").value = ""; refreshAll();
       } catch (e) { msg(e.message); }
     });
   }
 
-  function load() { wire(); loadHistory(); }
+  function load() { wire(); refreshAll(); }
   window.LiordarkProrrateo = { load };
 })();
