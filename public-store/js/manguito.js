@@ -226,7 +226,7 @@
     tier.hidden = !m.label;
     tier.textContent = m.label || "";
     const answer = el.querySelector(".mg-answer");
-    if (m.typing && !m.text) answer.innerHTML = loaderHtml();
+    if (m.typing && !m.text) answer.innerHTML = loaderHtml() + (m.queued ? '<div class="mg-queued">⏳ En cola: empieza apenas termine tu respuesta anterior</div>' : "");
     else answer.innerHTML = md(m.text) || "";
     if (m.status === "stopped") answer.insertAdjacentHTML("beforeend", '<div class="mg-note">Respuesta detenida.</div>');
     if (m.status === "error") {
@@ -870,7 +870,7 @@
       const res = await fetch(API + "/chat", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode }),
+        body: JSON.stringify({ conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }),
         signal: state.controller.signal,
       });
       if (!res.ok) {
@@ -892,7 +892,7 @@
           if (!line.trim()) continue;
           let ev; try { ev = JSON.parse(line); } catch { continue; }
           if (ev.type === "meta") {
-            msg.label = ev.label;
+            msg.label = ev.label; msg.queued = false;
             if (!state.convId) {
               state.convId = ev.conversationId;
               try { localStorage.setItem("mg_conv", String(state.convId)); } catch { /* sin storage */ }
@@ -902,10 +902,12 @@
               $("mg-chatmem-btn").hidden = false;
             }
             schedule();
+          } else if (ev.type === "queued") {
+            msg.queued = true; schedule();
           } else if (ev.type === "text") {
-            msg.text += ev.text; msg.typing = false; schedule();
+            msg.text += ev.text; msg.typing = false; msg.queued = false; schedule();
           } else if (ev.type === "done") {
-            msg.typing = false; msg.status = ev.status; msg.id = ev.messageId;
+            msg.typing = false; msg.queued = false; msg.status = ev.status; msg.id = ev.messageId;
             if (ev.status === "error") msg.error = ev.message;
           }
         }
@@ -1302,17 +1304,21 @@
   }
 
   // ── Selector de modelo (la lista y la validación viven en el servidor) ──
+  function fastOn() {
+    try { return localStorage.getItem("mg_fast") === "1"; } catch { return false; }
+  }
+  function fastActive() { return !!(state.models && state.models.current === "opus" && fastOn()); }
   function renderModels() {
     const m = state.models;
     if (!m) return;
     const cur = m.options.find(o => o.id === m.current) || m.options[0];
-    $("mg-model-name").textContent = cur.name.replace("Claude ", "");
+    $("mg-model-name").textContent = cur.name.replace("Claude ", "") + (cur.id === "opus" && fastOn() ? " ⚡" : "");
     $("mg-model-btn").classList.toggle("danger", !!cur.danger);
     $("mg-model-menu").innerHTML = m.options.map(o => `
       <button type="button" class="mg-model-opt${o.id === m.current ? " on" : ""}${o.danger ? " danger" : ""}" role="option" aria-selected="${o.id === m.current}" data-model="${esc(o.id)}">
         <b>${esc(o.name)}${o.price ? `<em>US$ ${o.price.in}/${o.price.out} por M</em>` : ""}</b>
         <span>${esc(o.note)}</span>
-      </button>`).join("") + (cur.danger ? `<div class="mg-model-warn">${esc(m.warning)}</div>` : "");
+      </button>`).join("") + (cur.id === "opus" ? `<label class="mg-fast"><input type="checkbox" id="mg-fast-chk"${fastOn() ? " checked" : ""}><span><b>⚡ Modo rápido (2x costo)</b><small>Responde mucho más rápido y gasta el doble de créditos.</small></span></label>` : "") + (cur.danger ? `<div class="mg-model-warn">${esc(m.warning)}</div>` : "");
   }
   function setMenu(open) {
     $("mg-model-menu").hidden = !open;
@@ -1341,6 +1347,11 @@
     body.querySelector("#mg-fable-yes").addEventListener("click", () => { closeModal(); chooseModel("fable", true); });
   }
   $("mg-model-btn").addEventListener("click", e => { e.stopPropagation(); setMenu($("mg-model-menu").hidden); });
+  $("mg-model-menu").addEventListener("change", e => {
+    if (!e.target || e.target.id !== "mg-fast-chk") return;
+    try { localStorage.setItem("mg_fast", e.target.checked ? "1" : "0"); } catch { /* sin storage */ }
+    renderModels();
+  });
   $("mg-model-menu").addEventListener("click", e => {
     const b = e.target.closest("[data-model]");
     if (!b) return;

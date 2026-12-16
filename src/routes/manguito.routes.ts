@@ -8,7 +8,7 @@ import {
   recentUploadBytes, wallet, countConversations, getConvMemory, type AiFile, type UploadKind,
 } from "../db/manguito.repository";
 import {
-  TIERS, UPLOAD_DIR, chatGate, isAiConfigured, newUploadId, runChat, uploadPath,
+  TIERS, UPLOAD_DIR, chatGate, chatQueueFull, acquireChatSlot, isAiConfigured, newUploadId, runChat, uploadPath,
   getMemory, clearMemory, getConversationMemoryView, getConversationFiles, compactMemory, isChatBusy, friendlyApiError, modelChoicesView, setModelChoice, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
   type ChatEvent, type Tier,
 } from "../services/manguito.service";
@@ -379,15 +379,13 @@ router.post("/chat", async (req, res) => {
     files.push({ kind: "video", name: cleanName(v.name) || "video", bytes, duration: Math.max(0, Math.min(duration, 6 * 3600)), frames });
   }
   if (!text && !images.length && !files.length) { res.status(400).json({ message: "Escribe un mensaje." }); return; }
-  const gate = chatGate(customer.id, Number(req.body?.conversationId) || undefined);
-  if (!gate.ok) { res.status(gate.status).json({ message: gate.message, code: gate.code || "" }); return; }
+  const gate0 = chatGate(customer.id, Number(req.body?.conversationId) || undefined);
+  if (!gate0.ok) { res.status(gate0.status).json({ message: gate0.message, code: gate0.code || "" }); return; }
+  if (chatQueueFull(customer.id)) { res.status(429).json({ message: "Tienes varios mensajes en espera; espera a que terminen." }); return; }
 
   let conv = req.body?.conversationId ? getConversation(customer.id, Number(req.body.conversationId)) : null;
   if (req.body?.conversationId && !conv) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
   if (!conv) conv = createConversation(customer.id, (text || files[0]?.name || "Imagen").replace(/\s+/g, " ").slice(0, 60), req.body?.mode === "code" ? "code" : "chat");
-  const prev = listMessages(conv.id).filter(m => m.role === "assistant" && m.tier).pop();
-  addMessage({ conversationId: conv.id, role: "user", text, images, files });
-  touchConversation(conv.id);
 
   res.status(200);
   res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -404,11 +402,22 @@ router.post("/chat", async (req, res) => {
   res.on("close", () => clearInterval(beat));
   res.on("finish", () => clearInterval(beat));
 
-  await runChat({
-    customerId: customer.id, conversationId: conv.id, text, imageCount: images.length + files.length, source: gate.source,
-    prevTier: (prev?.tier as Tier) || null, signal: controller.signal, emit,
-  });
-  touchConversation(conv.id);
+  // Una respuesta a la vez por cliente: si hay otra en curso, este mensaje espera su turno.
+  const release = await acquireChatSlot(customer.id, controller.signal, position => emit({ type: "queued", position }));
+  if (!release) { clearInterval(beat); if (!res.writableEnded) res.end(); return; }
+  try {
+    // El saldo se revisa de nuevo: la respuesta anterior pudo gastar los créditos.
+    const gate = chatGate(customer.id, conv.id);
+    if (!gate.ok) { emit({ type: "done", status: "error", messageId: 0, message: gate.message }); clearInterval(beat); if (!res.writableEnded) res.end(); release(); return; }
+    const prev = listMessages(conv.id).filter(m => m.role === "assistant" && m.tier).pop();
+    addMessage({ conversationId: conv.id, role: "user", text, images, files });
+    touchConversation(conv.id);
+    await runChat({
+      customerId: customer.id, conversationId: conv.id, text, imageCount: images.length + files.length, source: gate.source,
+      prevTier: (prev?.tier as Tier) || null, signal: controller.signal, emit, fast: req.body?.fast === true, release,
+    });
+    touchConversation(conv.id);
+  } finally { release(); }
   if (!res.writableEnded) res.end();
 });
 

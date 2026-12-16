@@ -120,9 +120,10 @@ const PRICES: Record<string, { in: number; out: number; cacheRead: number }> = {
 
 export type Usage = { inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number };
 
-export function costUsd(model: string, u: Usage): number {
+// Modo rápido (Opus, parámetro speed:"fast"): todo cuesta el doble.
+export function costUsd(model: string, u: Usage, fast = false): number {
   const p = PRICES[model] ?? PRICES["claude-fable-5-2"]!;
-  return (u.inputTokens * p.in + u.cacheWrite * p.in * 1.25 + u.cacheRead * p.cacheRead + u.outputTokens * p.out) / 1e6;
+  return (fast ? 2 : 1) * (u.inputTokens * p.in + u.cacheWrite * p.in * 1.25 + u.cacheRead * p.cacheRead + u.outputTokens * p.out) / 1e6;
 }
 
 // El SDK se carga recién cuando se usa Manguito Pro: si algún día fallara al
@@ -1158,12 +1159,49 @@ function estimateContextTokens(system: Anthropic.TextBlockParam[], history: Anth
 
 // ── Chat (con streaming hacia el navegador) ──
 
-const activeChats = new Set<string>();   // «cliente:conversación»: en chats distintos puede trabajar a la vez
+const activeChats = new Set<string>();   // «cliente:conversación» (para compactar memoria)
+// Una respuesta a la vez por CLIENTE; las demás esperan en fila (FIFO), máx. 3.
+const MAX_WAITING = 3;
+const runningCustomers = new Set<number>();
+const waiting = new Map<number, { start: () => void }[]>();
+export function chatQueueFull(customerId: number): boolean {
+  return runningCustomers.has(customerId) && (waiting.get(customerId)?.length || 0) >= MAX_WAITING;
+}
+/** Pide el turno del cliente. Devuelve «release» (idempotente) o null si se canceló esperando. */
+export async function acquireChatSlot(customerId: number, signal: AbortSignal, onQueued: (position: number) => void): Promise<(() => void) | null> {
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const q = waiting.get(customerId);
+    const next = q?.shift();
+    if (q && !q.length) waiting.delete(customerId);
+    if (next) next.start();            // el turno pasa directo al siguiente
+    else runningCustomers.delete(customerId);
+  };
+  if (signal.aborted) return null;
+  if (!runningCustomers.has(customerId)) { runningCustomers.add(customerId); return release; }
+  const q = waiting.get(customerId) || [];
+  waiting.set(customerId, q);
+  onQueued(q.length + 1);
+  return await new Promise<(() => void) | null>(resolve => {
+    const w = { start: () => { signal.removeEventListener("abort", onAbort); resolve(release); } };
+    const onAbort = () => {
+      const i = q.indexOf(w);
+      if (i >= 0) q.splice(i, 1);
+      if (!q.length && waiting.get(customerId) === q) waiting.delete(customerId);
+      resolve(null);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    q.push(w);
+  });
+}
 const chatKey = (customerId: number, conversationId: number) => `${customerId}:${conversationId}`;
 const recentByCustomer = new Map<number, number[]>();
 const MAX_PER_MINUTE = 10;            // antispam (nadie escribe más rápido)
 
 export type ChatEvent =
+  | { type: "queued"; position: number }
   | { type: "meta"; conversationId: number; tier: Tier; label: string }
   | { type: "text"; text: string }
   | { type: "done"; status: "ok" | "stopped" | "refusal" | "error"; messageId: number; message?: string };
@@ -1181,7 +1219,6 @@ export function chatGate(customerId: number, conversationId?: number): ChatGate 
   if (!isAiConfigured()) return { ok: false, status: 503, message: "Manguito Pro todavía no está conectado." };
   const pick = pickSource(customerId);
   if (!pick.ok) return pick;
-  if (conversationId && activeChats.has(chatKey(customerId, conversationId))) return { ok: false, status: 409, message: "Espera a que termine la respuesta anterior." };
   const now = Date.now();
   const recent = (recentByCustomer.get(customerId) || []).filter(t => now - t < 60e3);
   // El antispam solo aplica a los números gratis de prueba; quien paga con créditos no tiene tope por minuto.
@@ -1199,7 +1236,7 @@ function capTierByBudget(tier: Tier, left: number): Tier {
 
 export async function runChat(opts: {
   customerId: number; conversationId: number; text: string; imageCount: number; source: Source;
-  prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void;
+  prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void; fast?: boolean; release?: () => void;
 }): Promise<void> {
   const { customerId, conversationId, signal, emit, source } = opts;
   activeChats.add(chatKey(customerId, conversationId));
@@ -1212,6 +1249,7 @@ export async function runChat(opts: {
   let status = "ok" as "ok" | "stopped" | "refusal" | "error";
   let errorMessage = "";
   let credId = "";
+  let fastUsed = false;
   let recoverStep: ((err: unknown) => Promise<"ok" | "no">) | null = null;
   let notice = "";        // aviso al cliente (adjuntos que no cupieron); va antes de la respuesta
   let noticeSent = false;
@@ -1269,6 +1307,8 @@ export async function runChat(opts: {
       // memoria y los últimos mensajes cambian en cada turno y no se cachean.
     });
     let base = buildBase(tier, effort);
+    // Modo rápido: solo con Experto y si el cliente lo pidió. Se quita solo si el proveedor lo rechaza.
+    let speedOn = opts.fast === true && tier === "experto";
 
     // Respaldo del lado de la API (si el modelo declina, sigue otro de su
     // misma familia, nunca Fable). Si el proveedor no lo acepta, se repite
@@ -1276,11 +1316,12 @@ export async function runChat(opts: {
     const open = (client: Anthropic, withFallback: boolean, messages: Anthropic.MessageParam[]) => withFallback && cfg.fallback
       ? client.beta.messages.stream({
           ...base,
+          ...(speedOn ? { speed: "fast" } : {}),
           messages: messages as Anthropic.Beta.BetaMessageParam[],
           betas: ["server-side-fallback-2026-07-01"],
           fallbacks: "default",
         } as any, { signal })
-      : client.messages.stream({ ...base, messages }, { signal });
+      : client.messages.stream({ ...base, ...(speedOn ? { speed: "fast" } : {}), messages } as any, { signal });
 
     // Si la respuesta llega al tope de largo, se pide «continúa» solo (hasta
     // MAX_CONTINUES veces) y el texto sigue pegado: el cliente nunca la ve a
@@ -1299,6 +1340,7 @@ export async function runChat(opts: {
       for await (const ev of stream as AsyncIterable<any>) {
         if (ev.type === "message_start") {
           model = ev.message?.model || model;
+          fastUsed = speedOn;
           cur = usageOf(ev.message?.usage);
           usage = add(cur);
         } else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") {
@@ -1337,11 +1379,17 @@ export async function runChat(opts: {
 
     // Con la primera clave disponible; si esa se quedó sin saldo (o la
     // rechazan) antes de escribir nada, sigue con la siguiente de la lista.
-    const attempt = async (client: Anthropic, messages: Anthropic.MessageParam[]) => {
+    const attempt = async (client: Anthropic, messages: Anthropic.MessageParam[]): Promise<void> => {
       let fb = true;
       try {
         await consumeAll(() => open(client, true, messages), messages, m => open(client, fb, m));
       } catch (err) {
+        // Modo rápido rechazado (400) o sin cupo rápido (429) antes de escribir: se repite una vez a precio normal.
+        if (speedOn && !text && !signal.aborted && !credentialFailure(err) && (err instanceof sdk().BadRequestError || err instanceof sdk().RateLimitError)) {
+          console.warn(`⚠️ Manguito Pro: el modo rápido no se pudo usar (${safeErr(err)}); se repite a precio normal`);
+          speedOn = false;
+          return attempt(client, messages);
+        }
         if (!(err instanceof sdk().BadRequestError) || credentialFailure(err) || text || !cfg.fallback || signal.aborted) throw err;
         fb = false;
         await consumeAll(() => open(client, false, messages), messages, m => open(client, false, m));
@@ -1438,6 +1486,7 @@ export async function runChat(opts: {
       console.warn(`⚠️ Manguito Pro: las claves de respuesta fallaron (${safeErr(err)}); responde el lector con el nivel rápido`);
       tier = "rapido"; cfg = TIERS.rapido; model = cfg.model; notice = "";
       base = buildBase("rapido", "low");
+      speedOn = false;
       emit({ type: "meta", conversationId, tier, label: cfg.label });
       credId = (await answer("reader")).cred.id;
       }
@@ -1458,10 +1507,11 @@ export async function runChat(opts: {
     }
   } finally {
     activeChats.delete(chatKey(customerId, conversationId));
+    opts.release?.();
   }
 
   if (model && (usage.inputTokens || usage.outputTokens)) {
-    logUsage({ customerId, kind: "chat", tier, model, credId, ...usage, costUsd: costUsd(model, usage), source: source.kind });
+    logUsage({ customerId, kind: "chat", tier, model, credId, ...usage, costUsd: costUsd(model, usage, fastUsed), source: source.kind });
   }
   if (noticeSent && status !== "error") text = notice + text;
   if (status === "refusal" && !text.trim()) text = "Este modelo no pudo responder a eso. Prueba escribirlo de otra forma, o cambia de modelo arriba. 🥭";
