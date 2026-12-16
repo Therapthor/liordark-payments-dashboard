@@ -8,6 +8,7 @@ import { listUnlockRequests, type UnlockRequest } from "../db/login-unlock-reque
 import { replyToTicket, MAX_REPLY_CHARS, replaceOptionsFor, replaceClientTo, type ReplaceSubject } from "./support-reports.service";
 import { db } from "../db/db";
 import { limaTodayISO } from "./access.service";
+import { undoIdForTicket } from "../db/account-undo.repository";
 import { getManualOverrideById, listManualOverridesForClient, listManualOverridesForWholesaler } from "../db/manual-overrides.repository";
 import {
   adminChatViewFull, adminSend, polishAdminText, saveAdminImage, accountsForCustomer, sendCardToChat, sendCodeToChat,
@@ -224,6 +225,7 @@ function ticketView(t: SupportTicket) {
     accountEmail: t.accountEmail, accountPassword: t.accountPassword, profileName: t.profileName, provider: t.provider,
     clientPhone: last9(t.clientPhone), wholesalerId: t.wholesalerId, wholesalerName: t.wholesalerName, wholesalerPhone: t.wholesalerPhone,
     details: t.details, createdAt: t.createdAt, attendedAt: t.attendedAt,
+    undoId: t.resolution === "replaced" ? undoIdForTicket(t.id) : null,
   };
 }
 

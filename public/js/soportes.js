@@ -105,8 +105,8 @@
         : single
           ? "Pasa a otra cuenta libre de esta plataforma y conserva su fecha de vencimiento."
           : "Compró un perfil: pasa a un perfil libre de la cuenta que elijas y conserva su fecha de vencimiento.")
-      : "Uso temporal: se le pasan los datos de una cuenta que ya usan otros clientes (no ocupa perfil) y conserva su fecha.";
-    $("soporte-replace-profile-wrap").hidden = replaceMode !== "shared";
+      : "Uso de una cuenta que ya usan otros clientes: se le asigna un perfil (si hay uno libre lo ocupa; si no, entra como invitado temporal) y conserva su fecha.";
+    fillProfileSelect();
     if (!items.length) {
       box.innerHTML = `<p class="feed-empty">${replaceMode === "fresh"
         ? (single
@@ -132,6 +132,18 @@
           <small>Vence ${escapeHtml(fmtDay(a.expiresAt))} · ${a.usedCount}/${a.totalCount || a.usedCount} en uso${a.freeCount ? ` · ${a.freeCount} libre${a.freeCount === 1 ? "" : "s"}` : ""} · ${a.codes ? "🔑 Código ✓" : "sin 🔑 Código"}</small>
         </span>
       </label>`).join("");
+  }
+
+  // «Ya en uso»: el perfil es obligatorio; se preselecciona el mejor (uno libre, o el de menos invitados).
+  function fillProfileSelect() {
+    const wrap = $("soporte-replace-profile-wrap");
+    const sel = $("soporte-replace-profile");
+    const acc = replaceMode === "shared" && pickedAccountId != null ? (replaceData.shared || []).find(a => a.id === pickedAccountId) : null;
+    wrap.hidden = !acc;
+    if (!acc) { sel.innerHTML = ""; return; }
+    const ps = acc.profiles || [];
+    if (!ps.length) { sel.innerHTML = `<option value="">Cuenta sin perfiles</option>`; return; }
+    sel.innerHTML = ps.map(p => `<option value="${escapeHtml(p.name)}"${p.name === acc.suggestedProfile ? " selected" : ""}>${escapeHtml(p.name || "(sin nombre)")} · ${p.free ? "libre" : `${p.guests} invitado${p.guests === 1 ? "" : "s"} temporal${p.guests === 1 ? "" : "es"}`}${p.name === acc.suggestedProfile ? " ⭐ mejor" : ""}</option>`).join("");
   }
 
   function setReplaceMode(mode) {
@@ -171,7 +183,8 @@
     $("soporte-replace-result").hidden = true;
     $("soporte-replace-result").innerHTML = "";
     $("soporte-replace-options").innerHTML = `<p class="feed-empty">Cargando cuentas…</p>`;
-    $("soporte-replace-profile").value = "";
+    $("soporte-replace-profile").innerHTML = "";
+    $("soporte-replace-profile-wrap").hidden = true;
     $("soporte-replace-confirm").hidden = false;
     $("soporte-replace-cancel").textContent = "Cancelar";
     document.querySelector("#soporte-replace-modal .config-subnav").hidden = false;
@@ -187,6 +200,20 @@
     setReplaceMode(replaceData.fresh.length ? "fresh" : "shared");
   }
 
+  // ↩️ Reversa: regresa al cliente a la cuenta anterior (último cambio, hasta 7 días).
+  async function undoChange(undoId, who, after) {
+    if (!confirm(`¿Regresar a ${who || "este cliente"} a la cuenta anterior?`)) return false;
+    try {
+      const data = await apiAbs(`/api/access/account-changes/${encodeURIComponent(undoId)}/undo`, { method: "POST", body: "{}" });
+      toast("↩️ " + (data.message || "Cliente regresado a su cuenta anterior"));
+      if (typeof after === "function") after();
+      return true;
+    } catch (err) {
+      alert(err.message || "No se pudo regresar al cliente.");
+      return false;
+    }
+  }
+
   function closeReplace() {
     $("soporte-replace-modal").hidden = true;
     current = null;
@@ -195,6 +222,12 @@
 
   async function confirmReplace() {
     if (!replaceCtx || !pickedAccountId) return;
+    const picked = (replaceData.shared || []).find(a => a.id === pickedAccountId);
+    if (replaceMode === "shared" && picked && (picked.profiles || []).length && !$("soporte-replace-profile").value) {
+      $("soporte-replace-error").textContent = "Elige el perfil que usará el cliente.";
+      $("soporte-replace-error").hidden = false;
+      return;
+    }
     const btn = $("soporte-replace-confirm");
     btn.disabled = true;
     btn.textContent = "Reemplazando…";
@@ -202,7 +235,7 @@
     try {
       const data = await apiAbs(replaceCtx.replaceUrl, {
         method: "POST",
-        body: JSON.stringify({ mode: replaceMode, targetAccountId: pickedAccountId, profileName: $("soporte-replace-profile").value }),
+        body: JSON.stringify({ mode: replaceMode, targetAccountId: pickedAccountId, profileName: replaceMode === "shared" ? $("soporte-replace-profile").value : "" }),
       });
       $("soporte-replace-options").innerHTML = "";
       $("soporte-replace-profile-wrap").hidden = true;
@@ -212,6 +245,7 @@
       // (campanita del cliente o del mayorista).
       $("soporte-replace-result").innerHTML = `
         <p>✅ Listo. El cliente ya tiene su cuenta nueva y le llegó el aviso con sus datos a su campanita en la web.</p>
+        ${data && data.undoId ? `<p><button type="button" class="btn-secondary btn-sm" data-undo-change="${data.undoId}">↩️ Reversa</button></p>` : ""}
         ${data && data.codesWarning ? `<p class="form-error">⚠️ ${escapeHtml(data.codesWarning)}</p>` : ""}`;
       $("soporte-replace-result").hidden = false;
       btn.hidden = true;
@@ -259,6 +293,7 @@
       if (e.target.name !== "soporte-replace-target") return;
       pickedAccountId = Number(e.target.value);
       $("soporte-replace-confirm").disabled = !pickedAccountId;
+      fillProfileSelect();
     });
     $("soporte-replace-confirm").addEventListener("click", confirmReplace);
     // «⚡ Usar mejor opción»: mismo camino que «Reemplazar», con esa cuenta.
@@ -267,6 +302,12 @@
       if (!bb) return;
       pickedAccountId = Number(bb.dataset.replaceBest);
       confirmReplace();
+    });
+    $("soporte-replace-result").addEventListener("click", async (e) => {
+      const ub = e.target.closest && e.target.closest("[data-undo-change]");
+      if (!ub) return;
+      const ok = await undoChange(ub.dataset.undoChange, localPhone(current && current.clientPhone || ""), replaceCtx && replaceCtx.after);
+      if (ok) closeReplace();
     });
     $("soporte-replace-cancel").addEventListener("click", closeReplace);
     $("soporte-replace-close").addEventListener("click", closeReplace);
@@ -277,8 +318,8 @@
   window.LiordarkSoportes = {
     init, load: refresh, refreshBadge: () => {}, loadUnlocks: refresh, onUnlockEvent: refresh,
     // Lo usa la bandeja (soporte-inbox.js)
-    actions: { quickAction, replyToTicket, openReplace, decideUnlock, toast, localPhone, escapeHtml },
+    actions: { quickAction, replyToTicket, openReplace, undoChange, refresh, decideUnlock, toast, localPhone, escapeHtml },
   };
   // «Cambiar cuenta» desde Accesos usa esta misma ventana.
-  window.LiordarkReplace = { open: openReplaceFor };
+  window.LiordarkReplace = { open: openReplaceFor, undo: undoChange };
 })();

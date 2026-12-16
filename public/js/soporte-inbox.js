@@ -314,10 +314,11 @@
         <button class="btn-secondary btn-sm" type="button" data-tk-act="reply" data-id="${t.id}">💬 Responder</button>
         <button class="sp-more sx-more-sm" type="button" data-tk-act="more" data-id="${t.id}" aria-label="Más acciones" title="Más acciones">⋯</button>
       </div>`;
+    const undo = !open && t.undoId ? `<div class="sx-card-actions"><button class="btn-secondary btn-sm" type="button" data-tk-act="undo" data-id="${t.id}">↩️ Reversa</button></div>` : "";
     return `<div class="sx-card sx-ticket${open ? "" : " done"}${t.status === "pending" ? " is-new" : ""}" data-tk="${t.id}">
       <div class="sx-card-top"><b>${codes ? "🔑" : "📋"} Reporte · ${esc(t.platformTag)}</b>${statusPill(t)}</div>
       <p class="sx-card-text">${esc(t.problem || "Sin suscripción")}</p>
-      ${who}${acc}${btns}${replyFormHtml(t)}
+      ${who}${acc}${btns}${undo}${replyFormHtml(t)}
       <time>${esc(when)}</time>
     </div>`;
   }
@@ -766,6 +767,7 @@
     }
     if (act === "reply-cancel") { tkReply.delete(t.id); renderTimeline(detail, false); return; }
     if (act === "replace") { A.openReplace(t); return; }
+    if (act === "undo") { A.undoChange(t.undoId, (t.wholesalerId ? "el cliente " : "") + t.clientPhone, () => { if (window.LiordarkInbox) window.LiordarkInbox.refresh(); }); return; }
     if (act === "sys-solve") { A.quickAction(t, "solved"); return; }
     A.quickAction(t, act);
   }

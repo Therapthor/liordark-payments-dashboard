@@ -2026,6 +2026,7 @@
             <button class="btn-secondary btn-sm client-view-account" data-idx="${idx}">👁 Ver cuenta</button>
             <button class="btn-secondary btn-sm client-send-account" data-idx="${idx}">📧 Enviar cuenta</button>
             <button class="btn-secondary btn-sm client-replace-account" data-idx="${idx}">🔄 Cambiar cuenta</button>
+            ${p.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="p" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
             <button class="btn-secondary btn-sm client-renew-manual" data-idx="${idx}">💬 Reno-manual</button>
             ${renderRenewalButton(p)}
             <button class="btn-secondary btn-sm client-release-profile" data-profile-id="${p.id}" data-idx="${idx}">🗑 Eliminar</button>
@@ -2051,6 +2052,7 @@
             ${o.accountId ? `<button class="btn-secondary btn-sm client-ov-view" data-idx="${idx}">👁 Ver cuenta</button>` : ""}
             <button class="btn-secondary btn-sm client-ov-send" data-idx="${idx}">📧 Enviar cuenta</button>
             <button class="btn-secondary btn-sm client-ov-replace" data-idx="${idx}">🔄 Cambiar cuenta</button>
+            ${o.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="o" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
           </div>
         </div>
       </li>`;
@@ -2162,6 +2164,14 @@
       const renewalBtn = e.target.closest(".row-renewal");
       const releaseBtn = e.target.closest(".client-release-profile");
       const replaceBtn = e.target.closest(".client-replace-account");
+      const undoBtn = e.target.closest(".client-undo-change");
+      if (undoBtn) {
+        const item = (undoBtn.dataset.kind === "o" ? lastClientOverrides : lastClientProfiles)[Number(undoBtn.dataset.idx)];
+        if (item && item.undoId && window.LiordarkReplace) {
+          window.LiordarkReplace.undo(item.undoId, String(item.clientPhone || "").replace(/\D/g, "").slice(-9), () => runSearch(activeQuery));
+        }
+        return;
+      }
       const ovBtn = e.target.closest(".client-ov-view, .client-ov-send, .client-ov-replace");
       if (ovBtn) {
         const o = lastClientOverrides[Number(ovBtn.dataset.idx)];

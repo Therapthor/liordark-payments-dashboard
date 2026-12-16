@@ -1280,6 +1280,7 @@ export function listAccountsByClientPhone(clientPhone: string, opts: { retailOnl
   const overrides: CustomerAccount[] = listManualOverridesForClient(digits).map(o => ({
     platform: o.platform, email: o.email, password: o.password,
     link: "", profileName: o.profileName, expiresAt: o.expiresAt,
+    pin: overrideProfilePin(o.platform, o.email, o.profileName),
   }));
 
   return [...real, ...overrides].sort((a, b) => (a.expiresAt || "9999-99-99").localeCompare(b.expiresAt || "9999-99-99"));
@@ -1537,12 +1538,75 @@ export const assignClientToFreeProfile = db.transaction((params: {
   return freeProfileId;
 });
 
+/** PIN del perfil real que un reemplazo «en uso» le asigna al cliente (cuentas
+ *  con «Perfiles con PIN»): así ve el PIN de SU perfil, igual que un perfil normal. */
+function overrideProfilePin(platform: string, email: string, profileName: string): string {
+  if (!profileName) return "";
+  const r = db.prepare(`
+    SELECT p.pin AS pin FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+    WHERE a.pin_mode = 1 AND upper(trim(a.platform)) = upper(trim(?)) AND lower(trim(a.email)) = lower(trim(?))
+      AND lower(trim(p.profile_name)) = lower(trim(?)) ORDER BY p.id LIMIT 1
+  `).get(platform, email, profileName) as { pin: string } | undefined;
+  return r?.pin || "";
+}
+
+export type SharedProfileChoice = { name: string; free: boolean; guests: number };
+
+/** Perfiles de una cuenta para elegir en «Ya en uso»: libre = sin cliente ni
+ *  stock de mayorista; guests = invitados temporales ya asignados a ese perfil. */
+export function listSharedProfileChoices(accountId: number): SharedProfileChoice[] {
+  const acc = db.prepare(`SELECT platform, email FROM access_accounts WHERE id = ?`).get(accountId) as { platform: string; email: string } | undefined;
+  if (!acc) return [];
+  const rows = db.prepare(`
+    SELECT p.profile_name AS name, (p.client_phone = '' AND p.wholesaler_id IS NULL AND p.pin_reset_pending = 0) AS free
+    FROM access_profiles p WHERE p.account_id = ? ORDER BY p.slot_number ASC
+  `).all(accountId) as { name: string; free: number }[];
+  const guests = db.prepare(`
+    SELECT lower(trim(profile_name)) AS n, COUNT(*) AS c FROM manual_account_overrides
+    WHERE upper(platform) = upper(?) AND lower(email) = lower(?) GROUP BY lower(trim(profile_name))
+  `).all(acc.platform, acc.email) as { n: string; c: number }[];
+  const gm = new Map(guests.map(g => [g.n, g.c]));
+  return rows.map(r => ({ name: r.name, free: r.free === 1, guests: gm.get(r.name.trim().toLowerCase()) ?? 0 }));
+}
+
+/** El mejor perfil para un invitado: uno libre; si no hay, el de menos invitados. */
+export function suggestSharedProfile(choices: SharedProfileChoice[]): SharedProfileChoice | null {
+  if (!choices.length) return null;
+  const free = choices.find(c => c.free);
+  if (free) return free;
+  return [...choices].sort((a, b) => a.guests - b.guests)[0]!;
+}
+
+export type ReplaceSnapshot = {
+  kind: "profile" | "override"; accountId: number | null; accountEmail: string; profileId: number | null;
+  profileName: string; expiresAt: string | null; data: Record<string, unknown>;
+};
+
+/** Foto de dónde está hoy el cliente (antes de cambiarlo) — para «↩️ Reversa». */
+export function snapshotReplaceSource(clientPhone: string, platform: string, email: string, wholesalerId: number | null): ReplaceSnapshot | null {
+  const source = findReplaceSource(clientPhone, platform, email, wholesalerId);
+  if (!source) return null;
+  if (source.kind === "profile") {
+    const r = db.prepare(`
+      SELECT p.*, a.email AS acc_email FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
+    `).get(source.profileId) as any;
+    if (!r) return null;
+    const { acc_email, ...row } = r;
+    return { kind: "profile", accountId: r.account_id, accountEmail: acc_email, profileId: r.id, profileName: r.profile_name || "", expiresAt: source.preservedExpiresAt, data: row };
+  }
+  const o = db.prepare(`SELECT * FROM manual_account_overrides WHERE id = ?`).get(source.overrideId) as any;
+  if (!o) return null;
+  return { kind: "override", accountId: null, accountEmail: o.email, profileId: null, profileName: o.profile_name || "", expiresAt: o.expires_at ?? null, data: o };
+}
+
 /** Reemplazo de pool: mueve al cliente a un perfil libre de `targetAccountId`
  *  (llena o fresca, da igual), conservando su fecha anterior. Si es un
  *  cliente de mayorista, el perfil destino queda marcado como suyo (mismo
  *  criterio que una venta normal — ver sellProfileForWholesaler). */
 export const replaceClientAccount = db.transaction((params: {
   clientPhone: string; platform: string; email: string; targetAccountId: number; wholesalerId: number | null;
+  // Perfil libre concreto de la cuenta destino (si no, el primero libre).
+  profileId?: number;
   // Fecha nueva para el cliente (ej. una renovación pagada) — si no se
   // pasa, conserva la que ya tenía.
   expiresAt?: string;
@@ -1550,7 +1614,12 @@ export const replaceClientAccount = db.transaction((params: {
   const source = findReplaceSource(params.clientPhone, params.platform, params.email, params.wholesalerId);
   if (!source) throw new Error(NO_SOURCE_MSG);
 
-  const freeProfileId = findFreeProfileId(params.targetAccountId);
+  let freeProfileId = findFreeProfileId(params.targetAccountId);
+  if (params.profileId) {
+    const chosen = db.prepare(`SELECT id FROM access_profiles WHERE id = ? AND account_id = ? AND client_phone = ''`).get(params.profileId, params.targetAccountId);
+    if (!chosen) throw new Error("Ese perfil ya no está libre. Elige otro.");
+    freeProfileId = params.profileId;
+  }
   if (!freeProfileId) throw new Error("La cuenta elegida no tiene perfiles libres.");
   // La venta sigue siendo la misma (perfil, cuenta, cuenta completa): se
   // lleva su referencia al lugar nuevo. Sin esto, al mayorista una venta

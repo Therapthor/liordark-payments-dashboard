@@ -7,7 +7,8 @@ import { autoApproveResult, autoApproveSettings, saveAutoApproveSettings, autoAp
 import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { db } from "../db/db";
-import { replaceOptionsFor, replaceClientTo, type ReplaceSubject } from "../services/support-reports.service";
+import { replaceOptionsFor, replaceClientTo, undoReplacement, type ReplaceSubject } from "../services/support-reports.service";
+import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.repository";
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
 import { runBrain, brainOverview, markProviderRenewed } from "../services/brain.service";
@@ -140,7 +141,7 @@ function withStatus(account: AccessAccountWithProfiles) {
 }
 
 function profileWithStatus(p: ProfileWithAccount) {
-  return { ...p, status: accountStatus(p.expiresAt), daysLeft: daysLeft(p.expiresAt) };
+  return { ...p, status: accountStatus(p.expiresAt), daysLeft: daysLeft(p.expiresAt), undoId: p.clientPhone ? undoIdForProfile(p.id) : null };
 }
 
 // Reemplazo «en uso» (temporal) para la búsqueda por celular: no ocupa
@@ -158,6 +159,7 @@ function overrideWithStatus(o: ManualAccountOverride) {
     replacedFrom: o.replacedFrom, accountId: acc?.id ?? null, providerExpiresAt: acc?.expiresAt ?? null,
     status: accountStatus(o.expiresAt), daysLeft: daysLeft(o.expiresAt),
     seen: replacementSeen(o.clientPhone, o.wholesalerId, o.platform, o.email),
+    undoId: undoIdForOverride(o.id),
   };
 }
 
@@ -630,6 +632,13 @@ router.post("/overrides/:id/replace", (req, res) => {
   const targetAccountId = Number(req.body?.targetAccountId);
   if (!targetAccountId) return res.status(400).json({ message: "Elige la cuenta nueva." });
   const result = replaceClientTo(subject, mode, targetAccountId, String(req.body?.profileName ?? ""));
+  if (!result.ok) return res.status(400).json({ message: result.message });
+  res.json(result);
+});
+
+// ↩️ Reversa: deshace un cambio de cuenta (el último del cliente, hasta 7 días).
+router.post("/account-changes/:id/undo", (req, res) => {
+  const result = undoReplacement(Number(req.params.id));
   if (!result.ok) return res.status(400).json({ message: result.message });
   res.json(result);
 });

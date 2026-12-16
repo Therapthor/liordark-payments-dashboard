@@ -428,6 +428,35 @@ CREATE TABLE IF NOT EXISTS manual_account_overrides (
 CREATE INDEX IF NOT EXISTS idx_manual_overrides_phone ON manual_account_overrides(client_phone);
 CREATE INDEX IF NOT EXISTS idx_manual_overrides_wholesaler ON manual_account_overrides(wholesaler_id);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status);
+-- «↩️ Reversa»: foto de dónde estaba el cliente ANTES de cambiarle la cuenta,
+-- para poder regresarlo si el cambio fue un error (ver account-undo.repository.ts).
+CREATE TABLE IF NOT EXISTS account_change_undo (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+  platform           TEXT    NOT NULL,
+  client_phone       TEXT    NOT NULL,
+  wholesaler_id      INTEGER,
+  mode               TEXT    NOT NULL DEFAULT 'fresh',
+  temporary          INTEGER NOT NULL DEFAULT 0,
+  from_kind          TEXT    NOT NULL DEFAULT 'profile',
+  from_account_id    INTEGER,
+  from_account_email TEXT    NOT NULL DEFAULT '',
+  from_profile_id    INTEGER,
+  from_profile_name  TEXT    NOT NULL DEFAULT '',
+  from_expires_at    TEXT,
+  from_snapshot      TEXT    NOT NULL DEFAULT '{}',
+  to_kind            TEXT    NOT NULL DEFAULT 'profile',
+  to_account_id      INTEGER,
+  to_account_email   TEXT    NOT NULL DEFAULT '',
+  to_profile_id      INTEGER,
+  to_override_id     INTEGER,
+  to_profile_name    TEXT    NOT NULL DEFAULT '',
+  to_account_expires_before TEXT,
+  ticket_id          INTEGER,
+  undone_at          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_account_change_undo_client ON account_change_undo(client_phone, platform);
+
 
 -- ═══════════════════════════════════════════════════════════════════
 -- MAYORISTA — distribuidores con cuenta propia (la crea el admin, nunca

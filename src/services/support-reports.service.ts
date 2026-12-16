@@ -1,4 +1,6 @@
 import { db } from "../db/db";
+import { snapshotReplaceSource, listSharedProfileChoices, suggestSharedProfile } from "../db/access.repository";
+import { recordAccountChange, undoAccountChange, type NewPlace } from "../db/account-undo.repository";
 import {
   listAccountsByClientPhone, getActiveAccountForClient, getAccountById, listAccountsWithFreeProfiles,
   replaceClientAccount, replaceClientAccountManual, isFullAccountSource, listWholeFreeAccountIds, getReplaceSourceDate,
@@ -414,6 +416,9 @@ export type ReplaceOption = {
   daysLeft?: number | null; // días que le quedan a la cuenta con el proveedor
   isNew?: boolean;          // cuenta nueva vendible (si se usa de reemplazo se pierde para venta)
   covers?: boolean;         // dura hasta la fecha del cliente
+  // «Ya en uso»: perfiles de la cuenta para elegir (el mejor viene marcado).
+  profiles?: { name: string; free: boolean; guests: number }[];
+  suggestedProfile?: string;
 };
 
 /** Mejor opción (regla «mejor hueco», db/best-fit.ts) para mostrar arriba en el panel. */
@@ -472,7 +477,10 @@ export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
   } : null;
   return {
     fresh,
-    shared: rows.map(r => ({ ...r, daysLeft: daysOf(r.expiresAt) })),
+    shared: rows.map(r => {
+      const profiles = listSharedProfileChoices(r.id);
+      return { ...r, daysLeft: daysOf(r.expiresAt), profiles, suggestedProfile: suggestSharedProfile(profiles)?.name ?? "" };
+    }),
     full,
     single,
     best,
@@ -481,14 +489,14 @@ export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
 
 export function replaceTicketAccount(
   id: number, mode: "fresh" | "shared", targetAccountId: number, profileName: string
-): { ok: true; ticket: SupportTicket; message: string; codesWarning: string } | { ok: false; message: string } {
+): { ok: true; ticket: SupportTicket; message: string; codesWarning: string; undoId: number | null } | { ok: false; message: string } {
   const ticket = getSupportTicketById(id);
   if (!ticket) return { ok: false, message: "Reporte no encontrado." };
   if (ticket.status === "attended") return { ok: false, message: "Este reporte ya está resuelto." };
-  const done = replaceClientTo(ticket, mode, targetAccountId, profileName);
+  const done = replaceClientTo(ticket, mode, targetAccountId, profileName, ticket.id);
   if (!done.ok) return done;
   const resolved = markSupportTicketResolved(id, "replaced", done.message);
-  return { ok: true, ticket: resolved ?? ticket, message: done.message, codesWarning: done.codesWarning };
+  return { ok: true, ticket: resolved ?? ticket, message: done.message, codesWarning: done.codesWarning, undoId: done.undoId };
 }
 
 /** Cambia la cuenta del cliente: «fresh» = pasa a un perfil libre de la
@@ -496,8 +504,8 @@ export function replaceTicketAccount(
  *  ya usan otros (no ocupa perfil). Conserva su fecha y le avisa por la
  *  campanita (cliente o mayorista). Devuelve el mensaje para enviarle. */
 export function replaceClientTo(
-  ticket: ReplaceSubject, mode: "fresh" | "shared", targetAccountId: number, profileName: string
-): { ok: true; message: string; email: string; codesWarning: string } | { ok: false; message: string } {
+  ticket: ReplaceSubject, mode: "fresh" | "shared", targetAccountId: number, profileName: string, ticketId: number | null = null
+): { ok: true; message: string; email: string; codesWarning: string; undoId: number | null } | { ok: false; message: string } {
   const target = getAccountById(targetAccountId);
   if (!target || target.platform.toUpperCase() !== ticket.platform.toUpperCase()) {
     return { ok: false, message: "Elige una cuenta de la misma plataforma." };
@@ -508,42 +516,77 @@ export function replaceClientTo(
   let newProfile = "";
   let fullAccount = false;
   let expiresAt: string | null = null;
+  let temporary = mode === "shared";
+  let undoId: number | null = null;
   try {
-    if (mode === "fresh") {
-      replaceClientAccount({
-        clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
-        targetAccountId, wholesalerId: ticket.wholesalerId,
-      });
-      const row = db.prepare(`
-        SELECT p.profile_name AS profileName, COALESCE(p.expires_override, a.expires_at) AS expiresAt, a.has_profiles AS hasProfiles
-        FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
-        WHERE p.account_id = ? AND substr(p.client_phone, -9) = ? ORDER BY p.id DESC LIMIT 1
-      `).get(targetAccountId, last9(ticket.clientPhone)) as { profileName: string; expiresAt: string | null; hasProfiles: number } | undefined;
-      // Cuenta completa: no hay perfil que nombrar.
-      fullAccount = !!row && !row.hasProfiles;
-      newProfile = fullAccount ? "" : row?.profileName || "";
-      expiresAt = row?.expiresAt ?? null;
-    } else {
-      replaceClientAccountManual({
-        clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
-        wholesalerId: ticket.wholesalerId,
-        newEmail: target.email, newPassword: target.password,
-        newProfileName: profileName.trim().slice(0, 60), newProvider: target.provider || "",
-      });
-      const row = db.prepare(`
-        SELECT profile_name AS profileName, expires_at AS expiresAt FROM manual_account_overrides
-        WHERE substr(client_phone, -9) = ? AND platform = ? AND email = ? ORDER BY id DESC LIMIT 1
-      `).get(last9(ticket.clientPhone), ticket.platform.toUpperCase(), target.email) as { profileName: string; expiresAt: string | null } | undefined;
-      newProfile = row?.profileName || "";
-      expiresAt = row?.expiresAt ?? null;
-    }
+    const from = snapshotReplaceSource(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId);
+    const accBefore = db.prepare(`SELECT expires_at AS e FROM access_accounts WHERE id = ?`).get(targetAccountId) as { e: string | null } | undefined;
+    let to: NewPlace | null = null;
+    const apply = db.transaction(() => {
+      // «Ya en uso»: SIEMPRE con un perfil de esa cuenta (el cliente tiene que saber cuál usar).
+      let sharedProfile = "";
+      let freeProfileId: number | null = null;
+      if (mode === "shared") {
+        const choices = listSharedProfileChoices(targetAccountId);
+        if (choices.length) {
+          const wanted = profileName.trim().toLowerCase();
+          let pick = wanted ? (choices.find(c => c.name.trim().toLowerCase() === wanted && c.free) ?? choices.find(c => c.name.trim().toLowerCase() === wanted)) : suggestSharedProfile(choices);
+          if (!pick) throw new Error("Ese perfil no es de la cuenta elegida. Elige uno de la lista.");
+          sharedProfile = pick.name;
+          // Perfil libre: el cliente lo ocupa (igual que en «cuenta libre»), salvo cuenta completa que pide la cuenta entera libre.
+          if (pick.free && !isFullAccountSource(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId)) {
+            const nm = pick.name;
+            const r = db.prepare(`SELECT id FROM access_profiles WHERE account_id = ? AND profile_name = ? AND client_phone = '' AND wholesaler_id IS NULL AND pin_reset_pending = 0 ORDER BY slot_number LIMIT 1`).get(targetAccountId, nm) as { id: number } | undefined;
+            freeProfileId = r?.id ?? null;
+          }
+        }
+      }
+      if (mode === "fresh" || freeProfileId) {
+        temporary = false;
+        replaceClientAccount({
+          clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
+          targetAccountId, wholesalerId: ticket.wholesalerId, ...(freeProfileId ? { profileId: freeProfileId } : {}),
+        });
+        const row = db.prepare(`
+          SELECT p.id AS profileId, p.profile_name AS profileName, COALESCE(p.expires_override, a.expires_at) AS expiresAt, a.has_profiles AS hasProfiles
+          FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
+          WHERE p.account_id = ? AND substr(p.client_phone, -9) = ? ORDER BY p.id DESC LIMIT 1
+        `).get(targetAccountId, last9(ticket.clientPhone)) as { profileId: number; profileName: string; expiresAt: string | null; hasProfiles: number } | undefined;
+        // Cuenta completa: no hay perfil que nombrar.
+        fullAccount = !!row && !row.hasProfiles;
+        newProfile = fullAccount ? "" : row?.profileName || "";
+        expiresAt = row?.expiresAt ?? null;
+        to = { kind: "profile", accountId: targetAccountId, accountEmail: target.email, profileId: row?.profileId ?? null, overrideId: null, profileName: newProfile, accountExpiresBefore: accBefore?.e ?? null };
+      } else {
+        replaceClientAccountManual({
+          clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
+          wholesalerId: ticket.wholesalerId,
+          newEmail: target.email, newPassword: target.password,
+          newProfileName: sharedProfile.slice(0, 60), newProvider: target.provider || "",
+        });
+        const row = db.prepare(`
+          SELECT id, profile_name AS profileName, expires_at AS expiresAt FROM manual_account_overrides
+          WHERE substr(client_phone, -9) = ? AND platform = ? AND email = ? ORDER BY id DESC LIMIT 1
+        `).get(last9(ticket.clientPhone), ticket.platform.toUpperCase(), target.email) as { id: number; profileName: string; expiresAt: string | null } | undefined;
+        newProfile = row?.profileName || "";
+        expiresAt = row?.expiresAt ?? null;
+        to = { kind: "override", accountId: targetAccountId, accountEmail: target.email, profileId: null, overrideId: row?.id ?? null, profileName: newProfile, accountExpiresBefore: null };
+      }
+      if (from && to) {
+        undoId = recordAccountChange({
+          platform: ticket.platform, clientPhone: ticket.clientPhone, wholesalerId: ticket.wholesalerId,
+          mode, temporary, from, to, ticketId,
+        });
+      }
+    });
+    apply();
   } catch (err: any) {
     return { ok: false, message: err?.message || "No se pudo reemplazar la cuenta." };
   }
 
   const message = replacementMessage({
     platform: ticket.platform, email: target.email, password: target.password,
-    profileName: newProfile, expiresAt, temporary: mode === "shared",
+    profileName: newProfile, expiresAt, temporary,
   });
   if (ticket.wholesalerId) {
     const detail = [
@@ -564,5 +607,39 @@ export function replaceClientTo(
   }
   const codesWarning = target.codesEnabled && target.codeSource ? ""
     : "La cuenta nueva no tiene «🔑 Código»: no verá Códigos hasta que lo actives (Accesos › ⋯ › Editar cuenta).";
-  return { ok: true, message, email: target.email, codesWarning };
+  return { ok: true, message, email: target.email, codesWarning, undoId };
 }
+
+/** «↩️ Reversa»: regresa al cliente (o mayorista) a la cuenta de antes y le avisa
+ *  por la campanita, igual que un reemplazo. Si un reporte se resolvió con ese
+ *  cambio, le deja una nota (no lo reabre). */
+export function undoReplacement(undoId: number):
+  { ok: true; message: string; email: string; profileName: string } | { ok: false; message: string } {
+  let r;
+  try {
+    r = undoAccountChange(undoId);
+  } catch (err: any) {
+    return { ok: false, message: err?.message || "No se pudo regresar al cliente." };
+  }
+  const u = r.undo;
+  const acc = r.accountId ? getAccountById(r.accountId) : null;
+  const fromOv = u.fromSnapshot as Record<string, any>;
+  const email = acc?.email ?? r.email;
+  const password = acc?.password ?? String(fromOv.password ?? "");
+  const detail = [
+    ...(u.wholesalerId ? [`Cliente: ${String(u.clientPhone).replace(/\D/g, "").slice(-9)}`] : []),
+    `↩️ Te regresamos a tu cuenta anterior de ${platformTitle(u.platform)}.`,
+    `📧 Correo: ${email}`, `🔑 Contraseña: ${password}`,
+    ...(r.profileName ? [`👤 Perfil: ${r.profileName}`] : r.fullAccount ? ["👤 Cuenta completa"] : []),
+    ...(r.expiresAt ? [`📅 Vence: ${fmtDate(r.expiresAt)}`] : []),
+  ].join("\n");
+  if (u.wholesalerId) createWholesalerNotification(u.wholesalerId, "account_replaced", u.platform, email, detail);
+  else createCustomerNotification(u.clientPhone, "account_replaced", u.platform, email, detail);
+  if (u.ticketId && getSupportTicketById(u.ticketId)) {
+    addSupportTicketReply(u.ticketId, "↩️ Reversa: el cambio de cuenta se deshizo y el cliente volvió a su cuenta anterior.", "sistema");
+  }
+  return { ok: true, message: `Listo: ${localLast3(u.clientPhone)} volvió a su cuenta anterior.`, email, profileName: r.profileName };
+}
+
+const localLast3 = (phone: string) => "…" + String(phone).replace(/\D/g, "").slice(-3);
+
