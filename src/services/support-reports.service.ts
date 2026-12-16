@@ -1,7 +1,7 @@
 import { db } from "../db/db";
 import {
   listAccountsByClientPhone, getActiveAccountForClient, getAccountById, listAccountsWithFreeProfiles,
-  replaceClientAccount, replaceClientAccountManual, isFullAccountSource, listWholeFreeAccountIds,
+  replaceClientAccount, replaceClientAccountManual, isFullAccountSource, listWholeFreeAccountIds, getReplaceSourceDate,
 } from "../db/access.repository";
 import {
   createSupportTicket, findOpenTicketForAccount, countTicketsTodayForClient, getSupportTicketById,
@@ -16,7 +16,8 @@ import { resetWholesalerCodeQuota, resetClientCodeQuota } from "../db/code-links
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { limaTodayISO } from "./access.service";
 import { applyProfileRenewal } from "../db/renewal-pay-links.repository";
-import { isSingleBrainPlatform } from "../db/brain-platforms";
+import { isSingleBrainPlatform, daysBetweenISO } from "../db/brain-platforms";
+import { rankBestFit } from "../db/best-fit";
 import { markProviderRenewed } from "./brain.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -409,7 +410,14 @@ export function replyToTicket(id: number, rawText: string):
 export type ReplaceOption = {
   id: number; email: string; expiresAt: string | null; freeCount: number; usedCount: number; totalCount: number;
   codes: number; // 1 = tiene «🔑 Código» (el cliente verá Códigos con esa cuenta)
+  renewing?: number;
+  daysLeft?: number | null; // días que le quedan a la cuenta con el proveedor
+  isNew?: boolean;          // cuenta nueva vendible (si se usa de reemplazo se pierde para venta)
+  covers?: boolean;         // dura hasta la fecha del cliente
 };
+
+/** Mejor opción (regla «mejor hueco», db/best-fit.ts) para mostrar arriba en el panel. */
+export type ReplaceBest = { id: number; tail: string; daysLeft: number | null; clientDays: number | null; isNew: boolean; covers: boolean };
 
 /** Destinos para el reemplazo: cuentas vigentes de la misma plataforma.
  *  fresh = con perfil libre (el cliente ocupa ese perfil); shared = todas
@@ -418,7 +426,7 @@ export type ReplaceOption = {
  *  Soportes que para «Cambiar cuenta» desde Accesos. */
 export type ReplaceSubject = { clientPhone: string; platform: string; accountEmail: string; wholesalerId: number | null };
 
-type ReplaceOptions = { fresh: ReplaceOption[]; shared: ReplaceOption[]; full: boolean; single: boolean };
+type ReplaceOptions = { fresh: ReplaceOption[]; shared: ReplaceOption[]; full: boolean; single: boolean; best: ReplaceBest | null };
 
 export function replaceOptions(ticket: SupportTicket): ReplaceOptions {
   return replaceOptionsFor(ticket);
@@ -435,7 +443,8 @@ export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
            SUM(CASE WHEN p.id IS NOT NULL AND p.client_phone = '' THEN 1 ELSE 0 END) AS freeCount,
            SUM(CASE WHEN p.client_phone != '' THEN 1 ELSE 0 END) AS usedCount,
            COUNT(p.id) AS totalCount,
-           (a.codes_enabled = 1 AND a.code_source IS NOT NULL) AS codes
+           (a.codes_enabled = 1 AND a.code_source IS NOT NULL) AS codes,
+           (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at) AS renewing
     FROM access_accounts a
     LEFT JOIN access_profiles p ON p.account_id = a.id
     WHERE a.platform = ? AND (a.expires_at IS NULL OR a.expires_at >= ?) AND lower(a.email) != lower(?) AND a.sale_paused = 0
@@ -447,11 +456,26 @@ export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
   const freeIds = single
     ? listWholeFreeAccountIds(ticket.platform, today)
     : new Set(listAccountsWithFreeProfiles(ticket.platform, 1, today).map(a => a.id));
+  // «Mejor hueco»: el cliente conserva su fecha; se sugiere la cuenta que menos
+  // sobra y se marcan las nuevas (se pierden para venta).
+  const clientDate = getReplaceSourceDate(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId);
+  const daysOf = (d: string | null) => (d ? daysBetweenISO(today, d) : null);
+  const freshRows = rows.filter(r => r.freeCount > 0 && freeIds.has(r.id));
+  const ranked = rankBestFit(ticket.platform.toUpperCase(), freshRows.map(r => ({
+    accountId: r.id, providerDate: r.expiresAt, inUse: r.usedCount > 0, renewing: r.renewing === 1, row: r,
+  })), clientDate, today);
+  const fresh = ranked.map(x => ({ ...x.row, daysLeft: daysOf(x.row.expiresAt), isNew: x.fit.isNew, covers: x.fit.covers }));
+  const top = ranked[0];
+  const best: ReplaceBest | null = top ? {
+    id: top.row.id, tail: top.row.email.slice(-4), daysLeft: daysOf(top.row.expiresAt),
+    clientDays: daysOf(clientDate), isNew: top.fit.isNew, covers: top.fit.covers,
+  } : null;
   return {
-    fresh: rows.filter(r => r.freeCount > 0 && freeIds.has(r.id)),
-    shared: rows,
+    fresh,
+    shared: rows.map(r => ({ ...r, daysLeft: daysOf(r.expiresAt) })),
     full,
     single,
+    best,
   };
 }
 

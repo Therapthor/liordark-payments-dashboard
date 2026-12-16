@@ -6,6 +6,7 @@ import { createWholesalerNotification } from "./wholesaler-notifications.reposit
 import { createManualOverride, deleteManualOverride, findManualOverride, listManualOverridesForClient } from "./manual-overrides.repository";
 import { isBrainPlatform, isRotatePlatform, isSingleBrainPlatform, setNewClientDate, recordBrainSale, brainPlatforms } from "./brain-platforms";
 import { saleFloorDays, usesSellFloor } from "./sell-floor";
+import { pickBestFit } from "./best-fit";
 
 // ─────────────────────────────────────────────────────────────
 // TIPOS
@@ -1440,6 +1441,51 @@ function findFreeProfileId(accountId: number): number | null {
     SELECT id FROM access_profiles WHERE account_id = ? AND client_phone = '' ORDER BY slot_number ASC LIMIT 1
   `).get(accountId) as { id: number } | undefined;
   return row ? row.id : null;
+}
+
+export type BestFitProfile = { profileId: number; accountId: number; email: string; expiresAt: string | null };
+
+/** «Mejor hueco» para un cliente que YA existía (mover/reemplazar): perfil
+ *  libre elegido con la regla de db/best-fit.ts. Respeta PIN pendiente, venta
+ *  pausada, cuentas a dejar vencer y el dueño del stock (mayorista). El cliente
+ *  conserva su fecha (clientEndDate); aquí solo se elige dónde.
+ *  minProviderDate: descarta cuentas que duren menos (salvo las que se renuevan). */
+export function pickBestFitProfile(platform: string, clientEndDate: string | null, opts: {
+  wholesalerId?: number | null; excludeAccountId?: number | null; excludeEmail?: string | null; minProviderDate?: string | null;
+} = {}): BestFitProfile | null {
+  const plat = platform.trim().toUpperCase();
+  const wid = opts.wholesalerId ?? null;
+  const brain = isBrainPlatform(plat) && !isRotatePlatform(plat);
+  const today = limaTodayISOLocal();
+  const owner = wid === null ? "p.wholesaler_id IS NULL" : "(p.wholesaler_id = @wid OR p.wholesaler_id IS NULL)";
+  const shape = brain && !isSingleBrainPlatform(plat) ? "AND a.has_profiles = 1" : "";
+  const accs = db.prepare(`
+    SELECT a.id AS accountId, a.email AS email, a.expires_at AS providerDate,
+           (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at) AS renewing,
+           EXISTS (SELECT 1 FROM access_profiles q WHERE q.account_id = a.id AND (q.client_phone != '' OR q.wholesaler_id IS NOT NULL)) AS inUse
+    FROM access_accounts a
+    WHERE a.platform = @plat AND a.brain_action != 'drop' AND a.sale_paused = 0 ${shape}
+      AND (a.expires_at IS NULL OR a.expires_at >= @today) AND a.id != @ex AND lower(a.email) != lower(@exMail)
+      AND EXISTS (SELECT 1 FROM access_profiles p WHERE p.account_id = a.id AND p.client_phone = '' AND p.pin_reset_pending = 0 AND ${owner})
+  `).all({ plat, wid: wid ?? -1, today, ex: opts.excludeAccountId ?? -1, exMail: opts.excludeEmail ?? "" }) as
+    { accountId: number; email: string; providerDate: string | null; renewing: number; inUse: number }[];
+  const min = opts.minProviderDate ?? null;
+  const cands = accs.map(a => ({ accountId: a.accountId, email: a.email, providerDate: a.providerDate, renewing: a.renewing === 1, inUse: a.inUse === 1 }))
+    .filter(c => !min || !c.providerDate || c.providerDate >= min || c.renewing);
+  const best = pickBestFit(plat, cands, clientEndDate, today);
+  if (!best) return null;
+  const prof = db.prepare(`
+    SELECT p.id AS id FROM access_profiles p
+    WHERE p.account_id = @acc AND p.client_phone = '' AND p.pin_reset_pending = 0 AND ${owner}
+    ORDER BY ${wid === null ? "" : "(p.wholesaler_id IS NULL) ASC,"} p.slot_number ASC LIMIT 1
+  `).get({ acc: best.accountId, wid: wid ?? -1 }) as { id: number } | undefined;
+  if (!prof) return null;
+  return { profileId: prof.id, accountId: best.accountId, email: best.email, expiresAt: best.providerDate };
+}
+
+/** Fecha del cliente en su cuenta/reemplazo actual (la que se conserva al reemplazar). */
+export function getReplaceSourceDate(clientPhone: string, platform: string, email: string, wholesalerId: number | null): string | null {
+  return findReplaceSource(clientPhone, platform, email, wholesalerId)?.preservedExpiresAt ?? null;
 }
 
 /** Cuentas con perfiles de esa plataforma, vigentes y con al menos

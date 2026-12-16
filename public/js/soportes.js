@@ -115,10 +115,15 @@
         : "No hay otras cuentas vigentes de esta plataforma."}</p>`;
       return;
     }
-    box.innerHTML = items.map(a => `
+    // «Mejor opción» (regla mejor hueco): arriba, solo en «cuenta libre».
+    const b = replaceMode === "fresh" ? replaceData.best : null;
+    const bestHtml = b
+      ? `<p class="soporte-replace-best"><b>Mejor opción:</b> cuenta …${escapeHtml(b.tail)} · ${b.daysLeft == null ? "sin fecha" : `vence en ${b.daysLeft} día${b.daysLeft === 1 ? "" : "s"}`}${b.clientDays != null ? (b.covers ? ` · cubre los ${b.clientDays} días del cliente` : ` · no alcanza los ${b.clientDays} días del cliente`) : ""}${b.isNew ? " · ⚠️ nueva (se pierde para venta)" : ""}</p>`
+      : "";
+    box.innerHTML = bestHtml + items.map(a => `
       <label class="soporte-replace-option">
         <input type="radio" name="soporte-replace-target" value="${a.id}"${pickedAccountId === a.id ? " checked" : ""}>
-        <span><b>${escapeHtml(a.email)}</b><br>
+        <span><b>${escapeHtml(a.email)}</b>${replaceMode === "fresh" && a.isNew ? " <small>⚠️ nueva (se pierde para venta)</small>" : ""}<br>
           <small>Vence ${escapeHtml(fmtDay(a.expiresAt))} · ${a.usedCount}/${a.totalCount || a.usedCount} en uso${a.freeCount ? ` · ${a.freeCount} libre${a.freeCount === 1 ? "" : "s"}` : ""} · ${a.codes ? "🔑 Código ✓" : "sin 🔑 Código"}</small>
         </span>
       </label>`).join("");

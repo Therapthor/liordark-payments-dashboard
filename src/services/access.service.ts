@@ -9,6 +9,7 @@ import {
   applyRenewalCleanup,
   setProfileRenewal,
   listAccountsWithFreeProfiles,
+  pickBestFitProfile,
   replaceClientAccount,
   assignClientToFreeProfile,
   listAccountSubscribers,
@@ -365,7 +366,11 @@ export function relocateUnworthyRenewals(): RelocationResult {
     if (a.worthRenewing || a.daysLeft === null || a.daysLeft > 1 || !a.newExpiresAt) continue;
     result.accounts.push(`${a.platform} — ${a.email}`);
     for (const p of a.renewing) {
-      const target = listAccountsWithFreeProfiles(a.platform, 1, minTargetExpiry(a.newExpiresAt)).find(t => t.id !== a.id);
+      // «Mejor hueco»: cuenta en uso que cubre su fecha nueva y menos sobra; la nueva, al final.
+      const best = pickBestFitProfile(a.platform, a.newExpiresAt, {
+        wholesalerId: p.wholesalerId, excludeAccountId: a.id, minProviderDate: minTargetExpiry(a.newExpiresAt),
+      });
+      const target = best ? { id: best.accountId } : undefined;
       if (target) {
         replaceClientAccount({
           clientPhone: p.clientPhone, platform: a.platform, email: a.email,

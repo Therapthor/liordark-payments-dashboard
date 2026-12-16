@@ -5,6 +5,7 @@ import {
   brainPlatforms, isRotatePlatform, isBrainPlatform, isSingleBrainPlatform, limaToday, addDays, invalidateBrainPlatforms,
   alignRank, recordGift,
 } from "../db/brain-platforms";
+import { pickBestFit } from "../db/best-fit";
 import { refreshAutoFloors, planFloorDays, listFloorInfos, usesSellFloor, type FloorInfo } from "../db/sell-floor";
 import { listPlatforms } from "../db/access.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
@@ -315,35 +316,26 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     movers.sort((a, b) => (b.p.planMonths ?? 1) - (a.p.planMonths ?? 1) || String(b.p.date).localeCompare(String(a.p.date)));
     const keptUnits = () => units.filter(u => !dropList.has(u) && (renewList.has(u) || !due(u)) && (u.policy !== "renewOnly"));
     for (const { p, u } of movers) {
-      const aligned = u.policy === "normal"; // perfiles: la cuenta destino dura hasta la fecha del cliente y se alinea al ciclo
       const pool = keptUnits()
         .filter(t => t.id !== u.id && !t.paused && (u.policy === "rotate" ? t.policy === "rotate" : t.policy === "normal"))
         // (Nunca a una que vence hoy: si no se marca como renovada, esta noche se mueve otra vez.)
         .filter(t => !t.providerDate || t.providerDate > dayAfter || (renewList.has(t) && t.providerDate > tomorrow));
-      // Mejor una cuenta que dure hasta la fecha del cliente (o que se vaya a
-      // renovar). Si no hay ninguna con lugar (plan largo, p. ej. anual), una
-      // que sigue: se renovará en su ciclo mientras tenga clientes que siguen.
-      const lasting = pool.filter(t => !aligned || !t.providerDate || !p.date || renewList.has(t) || t.providerDate >= p.date);
-      const targets = (lasting.some(t => t.profiles.some(isFree)) ? lasting : pool)
-        .flatMap(t => t.profiles.filter(isFree).map(q => ({ q, t, fit: aligned ? alignRank(p.date, t.providerDate) : null })))
-        .sort((x, y) => {
-          // Perfiles: primero la cuenta a cuyo ciclo mejor le cae la fecha del cliente (regalo máx. 3 días).
-          if (aligned && x.fit && y.fit && x.fit.rank !== y.fit.rank) return x.fit.rank - y.fit.rank;
-          // Rotativas: el correo que más dura. Perfiles: la cuenta más llena, luego la que más dura.
-          if (u.policy === "rotate") return String(y.t.providerDate ?? "9999").localeCompare(String(x.t.providerDate ?? "9999"));
-          const occ = (t: Unit) => t.profiles.filter(occupied).length;
-          return (occ(y.t) - occ(x.t)) || String(y.t.providerDate ?? "9999").localeCompare(String(x.t.providerDate ?? "9999"))
-            || (Number(x.q.pinPending) - Number(y.q.pinPending)) || x.q.slot - y.q.slot;
-        });
-      const pick = targets[0];
+      // «Mejor hueco» (db/best-fit.ts): el cliente conserva SU fecha. Primero una
+      // cuenta en uso que lo cubra y a la que menos le sobre; luego una que ya
+      // no se vende como nueva; si ninguna cubre, la en uso que más dura (se
+      // vuelve a mover antes de que venza); la cuenta nueva, al final.
+      const cands = pool.filter(t => t.profiles.some(isFree)).map(t => ({
+        accountId: t.id, providerDate: t.providerDate, inUse: t.profiles.some(occupied), renewing: renewList.has(t), unit: t,
+      }));
+      const bestUnit = pickBestFit(platform, cands, p.date, today)?.unit;
+      const bestQ = bestUnit ? bestUnit.profiles.filter(isFree).sort((x, y) => (Number(x.pinPending) - Number(y.pinPending)) || x.slot - y.slot)[0] : undefined;
+      const pick = bestUnit && bestQ ? { q: bestQ, t: bestUnit } : undefined;
       if (pick) {
-        const giftDate = pick.fit && pick.fit.gift > 0 ? pick.fit.date : null;
-        const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: giftDate ?? p.date };
+        const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
         moveClient(p, u, pick.q, pick.t, snapshot.date);
         plan.moves.push({
           platform, clientPhone: snapshot.phone, wholesalerId: snapshot.wid, date: snapshot.date,
           fromEmail: u.email, toEmail: pick.t.email, toAccountId: pick.t.id, profileName: pick.q.name,
-          ...(pick.fit && pick.fit.gift > 0 ? { gift: pick.fit.gift } : {}),
         });
         continue;
       }
