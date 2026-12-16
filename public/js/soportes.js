@@ -223,7 +223,7 @@
   async function confirmReplace() {
     if (!replaceCtx || !pickedAccountId) return;
     const picked = (replaceData.shared || []).find(a => a.id === pickedAccountId);
-    if (replaceMode === "shared" && picked && (picked.profiles || []).length && !$("soporte-replace-profile").value) {
+    if (replaceMode === "shared" && picked && (picked.profiles || []).length && $("soporte-replace-profile").selectedIndex < 0) {
       $("soporte-replace-error").textContent = "Elige el perfil que usará el cliente.";
       $("soporte-replace-error").hidden = false;
       return;
