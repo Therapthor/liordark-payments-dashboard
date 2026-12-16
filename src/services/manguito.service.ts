@@ -518,6 +518,8 @@ const NEEDS_THOUGHT = /explica|analiza|c[oó]digo|program|calcul|resuelv|demuest
 // Trabajos largos (tesis, proyectos, informes de varias páginas): necesitan
 // más espacio de respuesta o se cortan a la mitad. Solo se cobra lo que se usa.
 const LONG_WORK = /p[aá]ginas|tesis|proyecto|monograf|informe|ensayo|cap[ií]tulo|documento completo|corrige todo|reescrib|redacta/i;
+const MAX_CONTINUES = 6;
+const CONTINUE_PROMPT = "Continúa exactamente donde te quedaste, sin repetir nada ni comentar el corte. Si estabas dentro de un bloque de archivo, sigue su contenido y ciérralo al terminar.";
 const LONG_MAX_TOKENS = 32000;
 const WANTS_FILE = /(archivo|descargable|descarga|\bword\b|excel|\bpdf\b|docx|xlsx|\bcsv\b|hoja de c[aá]lculo)/i;
 const SMALL_TALK = /^(hola|holi|buen[oa]s|gracias|ok|okay|listo|chau|adi[oó]s|bye|perfecto|genial|excelente|s[ií]|no)\b/i;
@@ -1258,42 +1260,69 @@ export async function runChat(opts: {
         } as any, { signal })
       : client.messages.stream({ ...base, messages }, { signal });
 
-    const consume = async (stream: ReturnType<typeof open>) => {
-      text = ""; // un intento fallido con otra clave no dejó texto
+    // Si la respuesta llega al tope de largo, se pide «continúa» solo (hasta
+    // MAX_CONTINUES veces) y el texto sigue pegado: el cliente nunca la ve a
+    // medias. Cada tramo se cobra por lo que usa.
+    let lastStop = "";
+    let prior = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 };
+    const consume = async (stream: ReturnType<typeof open>, cont = false) => {
+      if (!cont) { text = ""; prior = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }; } // un intento fallido con otra clave no dejó texto
+      else prior = { ...usage };
+      lastStop = "";
+      const add = (u: typeof usage) => ({
+        inputTokens: prior.inputTokens + u.inputTokens, outputTokens: prior.outputTokens + u.outputTokens,
+        cacheRead: prior.cacheRead + u.cacheRead, cacheWrite: prior.cacheWrite + u.cacheWrite,
+      });
+      let cur = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 };
       for await (const ev of stream as AsyncIterable<any>) {
         if (ev.type === "message_start") {
           model = ev.message?.model || model;
-          usage = usageOf(ev.message?.usage);
+          cur = usageOf(ev.message?.usage);
+          usage = add(cur);
         } else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") {
           if (notice && !noticeSent) { noticeSent = true; emit({ type: "text", text: notice }); }
           text += ev.delta.text;
           emit({ type: "text", text: ev.delta.text });
         } else if (ev.type === "message_delta") {
           const u = usageOf(ev.usage);
-          usage = {
-            inputTokens:  Math.max(usage.inputTokens, u.inputTokens),
-            outputTokens: Math.max(usage.outputTokens, u.outputTokens),
-            cacheRead:    Math.max(usage.cacheRead, u.cacheRead),
-            cacheWrite:   Math.max(usage.cacheWrite, u.cacheWrite),
+          cur = {
+            inputTokens:  Math.max(cur.inputTokens, u.inputTokens),
+            outputTokens: Math.max(cur.outputTokens, u.outputTokens),
+            cacheRead:    Math.max(cur.cacheRead, u.cacheRead),
+            cacheWrite:   Math.max(cur.cacheWrite, u.cacheWrite),
           };
+          usage = add(cur);
           if (ev.delta?.stop_reason === "refusal") status = "refusal";
-          if (ev.delta?.stop_reason === "max_tokens") {
-            const note = "\n\n_(Se cortó por largo. Escribe «sigue» y continúo.)_";
-            text += note;
-            emit({ type: "text", text: note });
-          }
+          if (ev.delta?.stop_reason) lastStop = ev.delta.stop_reason;
         }
+      }
+    };
+    const consumeAll = async (first: () => ReturnType<typeof open>, messages: Anthropic.MessageParam[], mk: (m: Anthropic.MessageParam[]) => ReturnType<typeof open>) => {
+      await consume(first());
+      for (let i = 0; lastStop === "max_tokens" && i < MAX_CONTINUES && !signal.aborted; i++) {
+        await consume(mk([
+          ...messages,
+          { role: "assistant", content: text.trim() ? text : "…" },
+          { role: "user", content: CONTINUE_PROMPT },
+        ]), true);
+      }
+      if (lastStop === "max_tokens") {
+        const note = "\n\n_(Se cortó por largo. Escribe «sigue» y continúo.)_";
+        text += note;
+        emit({ type: "text", text: note });
       }
     };
 
     // Con la primera clave disponible; si esa se quedó sin saldo (o la
     // rechazan) antes de escribir nada, sigue con la siguiente de la lista.
     const attempt = async (client: Anthropic, messages: Anthropic.MessageParam[]) => {
+      let fb = true;
       try {
-        await consume(open(client, true, messages));
+        await consumeAll(() => open(client, true, messages), messages, m => open(client, fb, m));
       } catch (err) {
         if (!(err instanceof sdk().BadRequestError) || credentialFailure(err) || text || !cfg.fallback || signal.aborted) throw err;
-        await consume(open(client, false, messages));
+        fb = false;
+        await consumeAll(() => open(client, false, messages), messages, m => open(client, false, m));
       }
     };
     const answer = async (pool: "writer" | "reader") => withCredential(async (client, c) => {
