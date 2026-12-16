@@ -32,7 +32,7 @@
   }
 
   function showState(id) {
-    ["renew-lookup", "renew-loading", "renew-error", "renew-blocked", "renew-picker", "renew-form", "renew-ready", "renew-pack", "renew-success"].forEach(s => {
+    ["renew-lookup", "renew-loading", "renew-error", "renew-blocked", "renew-picker", "renew-form", "renew-choose", "renew-ready", "renew-pack", "renew-success"].forEach(s => {
       document.getElementById(s).hidden = s !== id;
     });
   }
@@ -98,13 +98,76 @@
     }, POLL_MS);
   }
 
-  async function createOrder(clientEmail, clientPassword) {
+  // Cliente con sesión y saldo: primero elige usar su saldo o pagar todo con Yape.
+  // Los montos solo se muestran; el servidor recalcula precio y saldo siempre.
+  function paintChoice(bal, base) {
+    const useCredit = document.querySelector('input[name="renew-pay"]:checked').value === "credit";
+    document.getElementById("renew-opt-credit").classList.toggle("is-on", useCredit);
+    document.getElementById("renew-opt-yape").classList.toggle("is-on", !useCredit);
+    const full = bal + 0.001 >= base;
+    const rest = Math.max(Math.round((base - bal) * 100) / 100, 1);
+    const used = full ? base : Math.round((base - rest) * 100) / 100;
+    const el = document.getElementById("renew-choose-breakdown");
+    const go = document.getElementById("renew-choose-go");
+    if (!useCredit) {
+      el.innerHTML = `<div><span>Precio</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-used-line">Tu saldo queda intacto: S/ ${bal.toFixed(2)}</div>`;
+      go.textContent = "Continuar al Yape (S/ " + base.toFixed(2) + ")";
+    } else if (full) {
+      el.innerHTML = `<div><span>Precio</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-tot"><span>No pagas nada</span><b>S/ 0.00</b></div>
+        <div class="credit-used-line">Se paga completo con tu saldo</div>`;
+      go.textContent = "Pagar con mi saldo";
+    } else {
+      el.innerHTML = `<div><span>Precio</span><b>S/ ${base.toFixed(2)}</b></div>
+        <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${used.toFixed(2)}</b></div>
+        <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${rest.toFixed(2)}</b></div>`;
+      go.textContent = "Continuar al Yape (S/ " + rest.toFixed(2) + ")";
+    }
+  }
+
+  function askPayment(info, clientEmail, clientPassword) {
+    const bal = Number(info.creditBalance) || 0, base = Number(info.creditBase) || 0;
+    if (!(bal > 0 && base > 0)) return createOrder(clientEmail, clientPassword);
+    document.getElementById("renew-choose-balance").textContent = "S/ " + bal.toFixed(2);
+    document.getElementById("renew-choose-product").textContent = info.platformTag || info.platform;
+    document.querySelector('input[name="renew-pay"][value="credit"]').checked = true;
+    document.querySelectorAll('input[name="renew-pay"]').forEach(r => { r.onchange = () => paintChoice(bal, base); });
+    paintChoice(bal, base);
+    document.getElementById("renew-choose-go").onclick = () => {
+      const useCredit = document.querySelector('input[name="renew-pay"]:checked').value === "credit";
+      createOrder(clientEmail, clientPassword, useCredit);
+    };
+    showState("renew-choose");
+  }
+
+  async function createOrder(clientEmail, clientPassword, useCredit) {
     showState("renew-loading");
     try {
       const order = await api(renewBase + "/checkout", {
         method: "POST",
-        body: { clientEmail, clientPassword, platform: selectedPlatform || undefined },
+        body: { clientEmail, clientPassword, platform: selectedPlatform || undefined, ...(useCredit !== undefined ? { useCredit } : {}) },
       });
+
+      // Pagada entera con saldo: sin Yape; el servidor ya aplicó la renovación.
+      if (order.paidWithCredit) {
+        document.getElementById("renew-success-text").textContent = order.processing
+          ? "Tu pago con saldo se está procesando; en unos segundos se suman los días a tu cuenta. 🙌"
+          : "Pagaste con tu saldo. Se renovó con la misma cuenta que ya tenías. 🙌";
+        showState("renew-success");
+        return;
+      }
+
+      const note = document.getElementById("renew-credit-note");
+      const used = Number(order.creditUsed) || 0;
+      const pay = parseFloat(String(order.amount || "").replace(",", ".")) || 0;
+      note.hidden = !(used > 0);
+      note.innerHTML = used > 0
+        ? `<div><span>Precio</span><b>S/ ${(pay + used).toFixed(2)}</b></div>
+           <div class="credit-breakdown-used"><span>🥭 Tu saldo</span><b>− S/ ${used.toFixed(2)}</b></div>
+           <div class="credit-breakdown-tot"><span>Pagas por Yape</span><b>S/ ${pay.toFixed(2)}</b></div>` : "";
 
       document.getElementById("renew-amount").textContent = "S/ " + order.amount;
       document.getElementById("renew-amount-copy").dataset.copy = order.amount;
@@ -144,12 +207,12 @@
         const password = document.getElementById("renew-password").value;
         if (info.needsEmail && !email) return alert("Falta tu correo.");
         if (info.needsPassword && !password) return alert("Falta tu contraseña.");
-        createOrder(email, password);
+        askPayment(info, email, password);
       };
       return;
     }
 
-    createOrder();
+    askPayment(info);
   }
 
   function renderPicker(accounts) {

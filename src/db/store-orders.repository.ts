@@ -108,5 +108,8 @@ export function listRecentConfirmedPurchases(hours = 72, limit = 20): RecentPurc
 
 /** ¿Ya se le entregó una cuenta a esta orden? (perfil vendido con esa referencia) */
 export function isOrderDelivered(orderName: string): boolean {
-  return !!db.prepare(`SELECT 1 FROM access_profiles WHERE order_ref = ? LIMIT 1`).get(orderName);
+  if (db.prepare(`SELECT 1 FROM access_profiles WHERE order_ref = ? LIMIT 1`).get(orderName)) return true;
+  // Renovación: queda entregada cuando el bot la confirmó (se suman los días a la misma cuenta).
+  try { return !!db.prepare(`SELECT 1 FROM renewals_log WHERE order_name = ? AND status = 'Confirmado' LIMIT 1`).get(orderName); }
+  catch { return false; }
 }
