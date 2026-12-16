@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const MAX_TEXT_CHARS = 200000;
+  const MAX_TEXT_CHARS = 800000;
   const userErr = m => Object.assign(new Error(m), { user: true }); // mensaje listo para el cliente
   const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
   const MAX_FRAMES = 8;

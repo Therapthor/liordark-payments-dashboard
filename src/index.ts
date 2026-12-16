@@ -132,7 +132,7 @@ app.use((_req, res, next) => {
 // Webhook de Resend (estado de entrega de los correos): necesita el cuerpo CRUDO
 // para verificar la firma Svix, por eso va ANTES de express.json().
 app.post("/api/resend/webhook", express.raw({ type: () => true, limit: "256kb" }), resendWebhookHandler);
-app.use(express.json());
+app.use(express.json({ limit: "1mb" })); // nginx ya corta en ~1 MB; Manguito Pro manda textos largos
 app.use(cookieParser());
 
 const apiRouter = express.Router();

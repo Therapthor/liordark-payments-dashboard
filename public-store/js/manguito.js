@@ -8,8 +8,8 @@
   "use strict";
 
   const API = "/api/store/ai";
-  const MAX_IMAGES = 4;
-  const MAX_DOCS = 3;
+  const MAX_IMAGES = 10;
+  const MAX_DOCS = 10;
   const CHUNK = 900 * 1024;            // el servidor web deja pasar ~1 MB por pedido: lo grande va en partes
   const IMG_MAX_SIDE = 1568;          // más grande no mejora y gasta más tokens
   const UPLOAD_MAX_BYTES = 900 * 1024; // el servidor web acepta hasta ~1 MB por pedido

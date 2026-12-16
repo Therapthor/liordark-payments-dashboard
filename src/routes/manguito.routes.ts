@@ -26,13 +26,13 @@ import { getKey } from "../db/manguito-keys.repository";
 const router = Router();
 const MB = 1024 * 1024;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * MB, files: 1, fields: 8 } });
-const MAX_TEXT = 20_000;
-const MAX_IMAGES = 4;
-const MAX_DOCS = 3;
+const MAX_TEXT = 100_000;
+const MAX_IMAGES = 10;
+const MAX_DOCS = 10;
 const MAX_FRAMES = 8;
 const MAX_PDF_BYTES_PER_MESSAGE = 15 * MB;
 const VIDEO_MAX_BYTES = 15 * MB;       // el video nunca se sube: el navegador saca cuadros
-const MAX_TEXT_DOC_CHARS = 200_000;   // ~50 mil tokens
+const MAX_TEXT_DOC_CHARS = 800_000;   // ~200 mil tokens (tesis o libros enteros)
 // Tope por kind (el navegador ya comprime imágenes y cuadros).
 const UPLOAD_LIMIT: Record<UploadKind, number> = { image: 4 * MB, frame: 1.5 * MB, pdf: 10 * MB, text: 900 * 1024, pdfpage: 600 * 1024 };
 const MAX_PDF_PAGES_SHOWN = 12;        // capturas de páginas por PDF (el navegador manda hasta 12)
@@ -261,7 +261,7 @@ function checkUpload(kind: UploadKind, buf: Buffer): { mediaType: string } | { e
   }
   if (buf.includes(0)) return { error: "Ese archivo no parece de texto." };
   const text = buf.toString("utf8");
-  if (text.length > MAX_TEXT_DOC_CHARS) return { error: "El documento es muy largo (máx. 200 000 letras). Envía solo una parte." };
+  if (text.length > MAX_TEXT_DOC_CHARS) return { error: "El documento es muy largo (máx. 800 000 letras). Envía solo una parte." };
   if (!text.trim()) return { error: "El documento está vacío." };
   return { mediaType: "text/plain" };
 }
@@ -339,7 +339,7 @@ router.post("/chat", async (req, res) => {
   const customer = customerOf(req)!;
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const images: string[] = Array.isArray(req.body?.images) ? req.body.images.map(String).slice(0, MAX_IMAGES + 1) : [];
-  if (text.length > MAX_TEXT) { res.status(400).json({ message: "El mensaje es muy largo (máx. 20 000 caracteres)." }); return; }
+  if (text.length > MAX_TEXT) { res.status(400).json({ message: "El mensaje es muy largo (máx. 100 000 caracteres)." }); return; }
   if (images.length > MAX_IMAGES) { res.status(400).json({ message: `Máximo ${MAX_IMAGES} imágenes por mensaje.` }); return; }
   const own = (id: string, kinds: UploadKind[]) => {
     const up = /^[a-f0-9]{24}$/.test(id) ? getUpload(id) : null;

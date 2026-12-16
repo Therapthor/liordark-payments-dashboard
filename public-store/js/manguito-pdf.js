@@ -16,7 +16,7 @@
   "use strict";
 
   const BASE = "/js/vendor/pdfjs/";
-  const MAX_TEXT_CHARS = 200000;          // igual que los demás documentos
+  const MAX_TEXT_CHARS = 800000;          // igual que los demás documentos
   const NOTES_ROOM = 1500;                // lugar reservado para las notas del final
   const MAX_PAGE_SHOTS = 8;               // capturas de páginas con imágenes
   const MAX_PAGE_SHOTS_SCANNED = 12;      // si el PDF es sobre todo escaneado

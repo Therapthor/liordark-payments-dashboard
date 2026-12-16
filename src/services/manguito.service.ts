@@ -58,10 +58,10 @@ type Effort = "low" | "medium" | "high";
 
 // fallback: respaldo del lado de la API (fallbacks: "default"); Haiku no lo usa.
 export const TIERS: Record<Tier, { model: string; label: string; maxTokens: number; fallback: boolean }> = {
-  rapido:      { model: "claude-haiku-5-5",  label: "⚡ Rápido",      maxTokens: 2048,  fallback: false },
-  equilibrado: { model: "claude-sonnet-5-5", label: "🧠 Equilibrado", maxTokens: 8192,  fallback: true },
-  experto:     { model: "claude-opus-5-5",   label: "🏆 Experto",     maxTokens: 10000, fallback: true },
-  maximo:      { model: "claude-fable-5-2",  label: "🔥 Fable",       maxTokens: 10000, fallback: true },
+  rapido:      { model: "claude-haiku-5-5",  label: "⚡ Rápido",      maxTokens: 4096,  fallback: false },
+  equilibrado: { model: "claude-sonnet-5-5", label: "🧠 Equilibrado", maxTokens: 16000,  fallback: true },
+  experto:     { model: "claude-opus-5-5",   label: "🏆 Experto",     maxTokens: 16000, fallback: true },
+  maximo:      { model: "claude-fable-5-2",  label: "🔥 Fable",       maxTokens: 16000, fallback: true },
 };
 
 /** Lista cerrada de lo que el cliente puede elegir (el servidor valida contra ella). */
@@ -518,9 +518,9 @@ const NEEDS_THOUGHT = /explica|analiza|c[oó]digo|program|calcul|resuelv|demuest
 // Trabajos largos (tesis, proyectos, informes de varias páginas): necesitan
 // más espacio de respuesta o se cortan a la mitad. Solo se cobra lo que se usa.
 const LONG_WORK = /p[aá]ginas|tesis|proyecto|monograf|informe|ensayo|cap[ií]tulo|documento completo|corrige todo|reescrib|redacta/i;
-const MAX_CONTINUES = 6;
+const MAX_CONTINUES = 10;
 const CONTINUE_PROMPT = "Continúa exactamente donde te quedaste, sin repetir nada ni comentar el corte. Si estabas dentro de un bloque de archivo, sigue su contenido y ciérralo al terminar.";
-const LONG_MAX_TOKENS = 32000;
+const LONG_MAX_TOKENS = 64000;
 const WANTS_FILE = /(archivo|descargable|descarga|\bword\b|excel|\bpdf\b|docx|xlsx|\bcsv\b|hoja de c[aá]lculo)/i;
 const SMALL_TALK = /^(hola|holi|buen[oa]s|gracias|ok|okay|listo|chau|adi[oó]s|bye|perfecto|genial|excelente|s[ií]|no)\b/i;
 function obviousRoute(text: string, imageCount: number, prevTier: Tier | null): { tier: Tier; effort: Effort } | null {
@@ -578,7 +578,7 @@ export const UPLOAD_DIR = path.resolve(process.cwd(), "data", "ai-uploads");
 // y lo duradero del cliente, en su memoria.
 const MAX_HISTORY_MESSAGES = 8;       // sin memoria unificada (conversaciones nuevas, antes del primer resumen)
 const MEMORY_HISTORY_MESSAGES = 4;    // con memoria unificada: solo los últimos 4
-const MAX_HISTORY_CHARS = 16_000;     // ~4 mil tokens de texto como máximo
+const MAX_HISTORY_CHARS = 400_000;    // ~100 mil tokens: un documento largo sigue a la vista en el siguiente mensaje
 const OLD_DIGEST_CHARS = 4_000;       // resúmenes de archivos anteriores al último: recortados
 const OLD_REPLY_CHARS = 1_500;        // respuestas anteriores a la última: recortadas
 const IMAGE_TURNS_KEPT = 1;           // solo las imágenes del último mensaje con imagen
@@ -1325,7 +1325,7 @@ export async function runChat(opts: {
         await consumeAll(() => open(client, false, messages), messages, m => open(client, false, m));
       }
     };
-    const answer = async (pool: "writer" | "reader") => withCredential(async (client, c) => {
+    const answer = async (pool: "writer" | "reader", only?: string) => withCredential(async (client, c) => {
       // Cada clave tiene su tope de tamaño (la dirección personalizada, ~900 KB).
       const budget = requestBudget(c);
       const plan = fitRequest(system, history, budget);
@@ -1346,9 +1346,21 @@ export async function runChat(opts: {
           throw err2;
         }
       }
-    }, () => !text && !signal.aborted, undefined, pool);
+    }, () => !text && !signal.aborted, only, pool);
     try {
-      credId = (await answer("writer")).cred.id;
+      // Pedido pesado (archivos grandes o chat largo) que no entra por una
+      // dirección personalizada (~900 KB): va completo por una clave oficial
+      // (hasta ~25 MB) en vez de recortarlo. Si no hay clave oficial, se recorta.
+      const firstWriter = credentialPool("writer").find(c => !isCoolingDown(c));
+      const official = listCredentials().find(c => c.enabled && !c.baseUrl && !isCoolingDown(c));
+      const heavy = !!firstWriter?.baseUrl && fitRequest(system, history, BUDGET_CUSTOM_BYTES).shrunk;
+      if (heavy && official) {
+        console.warn(`ℹ️ Manguito Pro: pedido pesado; va por la clave oficial «${official.label}»`);
+        try { credId = (await answer("writer", official.id)).cred.id; }
+        catch (e) { if (text || signal.aborted) throw e; credId = (await answer("writer")).cred.id; }
+      } else {
+        credId = (await answer("writer")).cred.id;
+      }
     } catch (err) {
       // Respaldo: las claves normales fallaron (413, 451, 5xx, clave…) antes de
       // mostrar texto → responde el lector (clave oficial) con el nivel barato.
