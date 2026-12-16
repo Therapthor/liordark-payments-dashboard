@@ -5,7 +5,7 @@ import {
   brainPlatforms, isRotatePlatform, isBrainPlatform, isSingleBrainPlatform, limaToday, addDays, invalidateBrainPlatforms,
   alignRank, recordGift,
 } from "../db/brain-platforms";
-import { pickBestFit } from "../db/best-fit";
+import { pickBestFit, fitInfo } from "../db/best-fit";
 import { refreshAutoFloors, planFloorDays, listFloorInfos, usesSellFloor, type FloorInfo } from "../db/sell-floor";
 import { listPlatforms } from "../db/access.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
@@ -66,6 +66,7 @@ export type BrainRenew = {
 export type BrainMove = {
   platform: string; clientPhone: string; wholesalerId: number | null; date: string | null;
   fromEmail: string; toEmail: string; toAccountId: number; profileName: string;
+  reason?: string; // «juntada para renovar menos» cuando se juntó una cuenta para no pagarla
   gift?: number; // días de regalo para alinear su fecha con el ciclo de la cuenta nueva
 };
 export type BrainStock = {
@@ -281,6 +282,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     const renewList = new Set<Unit>();
     const dropList = new Set<Unit>();
     const movers: { p: Prof; u: Unit }[] = [];
+    const juntados = new Set<Prof>();
 
     // 2a) Cuentas completas (un solo cliente dueño de toda la cuenta): se renuevan si sigue.
     for (const u of units.filter(x => x.policy === "renewOnly" && due(x))) {
@@ -302,6 +304,37 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         const st = stayersOf(u);
         if (st.length > 0 && !closing(u) && emptyAfter(u) < MIN_EMPTY_TO_DROP) renewList.add(u);
         else dropList.add(u);
+      }
+      // Juntar cuentas antes de renovar (regla del dueño): si TODOS los que siguen de una
+      // cuenta por renovar caben en lugares libres de otras cuentas que se quedan, no se
+      // paga esa cuenta y se los mueve (cada uno conserva su fecha). Primero las de menos
+      // clientes; nunca se reparte a medias. Solo toca cuentas pendientes de renovar:
+      // una cuenta ya renovada (no vence en esta corrida) jamás pierde clientes.
+      const freeLeft = new Map<Unit, number>();
+      const receivers = new Set<Unit>();
+      const canReceive = (t: Unit) => t.policy === "normal" && !t.paused && !dropList.has(t)
+        && (renewList.has(t) || !due(t))
+        && (!t.providerDate || t.providerDate > dayAfter || (renewList.has(t) && t.providerDate > tomorrow));
+      const candidates = [...renewList].filter(x => x.policy === "normal" && due(x) && !closing(x))
+        .sort((a, b) => stayersOf(a).length - stayersOf(b).length || a.id - b.id);
+      for (const u of candidates) {
+        if (receivers.has(u)) continue; // ya recibe clientes de otra: se queda
+        const st = [...stayersOf(u)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        const used = new Map<Unit, number>();
+        let ok = true;
+        for (const p of st) {
+          const cands = normal.filter(t => t.id !== u.id && canReceive(t)
+            && (freeLeft.get(t) ?? t.profiles.filter(isFree).length) - (used.get(t) ?? 0) > 0)
+            .map(t => ({ accountId: t.id, providerDate: t.providerDate, inUse: t.profiles.some(occupied), renewing: renewList.has(t), unit: t }))
+            .filter(c => fitInfo(platform, c, p.date, today).covers);
+          const best = pickBestFit(platform, cands, p.date, today)?.unit;
+          if (!best) { ok = false; break; }
+          used.set(best, (used.get(best) ?? 0) + 1);
+        }
+        if (!ok || st.length === 0) continue;
+        for (const [t, n] of used) { freeLeft.set(t, (freeLeft.get(t) ?? t.profiles.filter(isFree).length) - n); receivers.add(t); }
+        renewList.delete(u); dropList.add(u);
+        for (const p of st) juntados.add(p);
       }
       for (const u of [...dropList].filter(x => x.policy === "normal")) for (const p of stayersOf(u)) movers.push({ p, u });
     }
@@ -336,6 +369,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         plan.moves.push({
           platform, clientPhone: snapshot.phone, wholesalerId: snapshot.wid, date: snapshot.date,
           fromEmail: u.email, toEmail: pick.t.email, toAccountId: pick.t.id, profileName: pick.q.name,
+          ...(juntados.has(p) ? { reason: "juntada para renovar menos" } : {}),
         });
         continue;
       }

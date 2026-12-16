@@ -117,8 +117,13 @@
     }
     // «Mejor opción» (regla mejor hueco): arriba, solo en «cuenta libre».
     const b = replaceMode === "fresh" ? replaceData.best : null;
+    // La mejor opción queda marcada de entrada; el dueño puede elegir otra de la lista.
+    if (b && pickedAccountId == null && items.some(a => a.id === b.id)) {
+      pickedAccountId = b.id;
+      $("soporte-replace-confirm").disabled = false;
+    }
     const bestHtml = b
-      ? `<p class="soporte-replace-best"><b>Mejor opción:</b> cuenta …${escapeHtml(b.tail)} · ${b.daysLeft == null ? "sin fecha" : `vence en ${b.daysLeft} día${b.daysLeft === 1 ? "" : "s"}`}${b.clientDays != null ? (b.covers ? ` · cubre los ${b.clientDays} días del cliente` : ` · no alcanza los ${b.clientDays} días del cliente`) : ""}${b.isNew ? " · ⚠️ nueva (se pierde para venta)" : ""}</p>`
+      ? `<p class="soporte-replace-best"><b>Mejor opción:</b> cuenta …${escapeHtml(b.tail)} · ${b.daysLeft == null ? "sin fecha" : `vence en ${b.daysLeft} día${b.daysLeft === 1 ? "" : "s"}`}${b.clientDays != null ? (b.covers ? ` · cubre los ${b.clientDays} días del cliente` : ` · no alcanza los ${b.clientDays} días del cliente`) : ""}${b.isNew ? " · ⚠️ nueva (se pierde para venta)" : ""} <button type="button" class="btn-primary" data-replace-best="${b.id}">⚡ Usar mejor opción</button></p>`
       : "";
     box.innerHTML = bestHtml + items.map(a => `
       <label class="soporte-replace-option">
@@ -256,6 +261,13 @@
       $("soporte-replace-confirm").disabled = !pickedAccountId;
     });
     $("soporte-replace-confirm").addEventListener("click", confirmReplace);
+    // «⚡ Usar mejor opción»: mismo camino que «Reemplazar», con esa cuenta.
+    $("soporte-replace-options").addEventListener("click", (e) => {
+      const bb = e.target.closest && e.target.closest("[data-replace-best]");
+      if (!bb) return;
+      pickedAccountId = Number(bb.dataset.replaceBest);
+      confirmReplace();
+    });
     $("soporte-replace-cancel").addEventListener("click", closeReplace);
     $("soporte-replace-close").addEventListener("click", closeReplace);
     $("soporte-replace-modal").addEventListener("click", (e) => { if (e.target.id === "soporte-replace-modal") closeReplace(); });

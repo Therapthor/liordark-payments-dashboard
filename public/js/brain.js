@@ -168,7 +168,7 @@
         ${last
           ? `<div class="brain-facts">${facts || `<span class="brain-note">Sin cambios: no hubo que mover ni liberar a nadie.</span>`}</div>
              ${moves.length ? `<details class="brain-more"><summary>Ver movidos (${moves.length})</summary><ul>${moves.slice(0, 60).map(m =>
-               `<li>${esc(m.platform)} · ${m.wholesalerId != null ? "🏪 " : ""}${esc(phone9(m.clientPhone))} · ${esc(m.fromEmail)} → <b>${esc(m.toEmail)}</b>${m.profileName ? " (" + esc(m.profileName) + ")" : ""} · vence ${ddmm(m.date)}</li>`).join("")}</ul></details>` : ""}`
+               `<li>${esc(m.platform)} · ${m.wholesalerId != null ? "🏪 " : ""}${esc(phone9(m.clientPhone))} · ${esc(m.fromEmail)} → <b>${esc(m.toEmail)}</b>${m.profileName ? " (" + esc(m.profileName) + ")" : ""} · vence ${ddmm(m.date)}${m.reason ? " · 🧩 " + esc(m.reason) : ""}</li>`).join("")}</ul></details>` : ""}`
           : `<p class="brain-note brain-empty">Todavía no corrió. Corre solo a las 10 pm, o toca «Correr ahora».</p>`}
       </div>`;
 
