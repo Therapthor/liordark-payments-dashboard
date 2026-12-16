@@ -1390,7 +1390,9 @@
       : tioj
       ? "Cuentas — una por línea: <code>correo:contraseña CLAVE_TÍO_J</code>"
       : inbox
-      ? (select.value === "mailreader_bandeja"
+      ? (select.value === "spotpre_bandeja"
+        ? "Cuentas — una por línea: <code>correo:contraseña https://spotpre.com/inbox/…</code>"
+        : select.value === "mailreader_bandeja"
         ? "Cuentas — una por línea: <code>correo:contraseña https://www.mailreader.tech/read_code?uuid=…</code>"
         : "Cuentas — una por línea: <code>correo:contraseña https://mibalu.fun/buzon/…</code>")
       : "Cuentas — una por línea, formato <code>correo:contraseña</code>";
@@ -1399,7 +1401,9 @@
       : tioj
       ? "correo1@example.com:clave123 0000\ncorreo2@example.com:clave456 0000"
       : inbox
-      ? (select.value === "mailreader_bandeja"
+      ? (select.value === "spotpre_bandeja"
+        ? "correo1@example.com:clave123 https://spotpre.com/inbox/xxxxxxxxxx\ncorreo2@example.com:clave456 https://spotpre.com/inbox/yyyyyyyyyy"
+        : select.value === "mailreader_bandeja"
         ? "correo1@example.com:clave123 https://www.mailreader.tech/read_code?uuid=xxxx\ncorreo2@example.com:clave456 https://www.mailreader.tech/read_code?uuid=yyyy"
         : "correo1@juanpa.tel:clave123 https://mibalu.fun/buzon/xxxx\ncorreo2@juanpa.tel:clave456 https://mibalu.fun/buzon/yyyy")
       : BULK_CODE_LINES_DEFAULT;
@@ -1447,6 +1451,7 @@
       const u = new URL(raw);
       if (u.protocol !== "https:") return false;
       if (/^(www\.)?mailreader\.tech$/i.test(u.hostname)) return /^\/read_code\/?$/i.test(u.pathname) && /^[0-9a-f-]{36}/i.test(u.searchParams.get("uuid") || "");
+      if (/^(www\.)?spotpre\.com$/i.test(u.hostname)) return /^\/inbox\/[A-Za-z0-9_-]{8,64}\/?$/.test(u.pathname);
       return /^\/buzon\/[A-Za-z0-9-]{8,80}\/?$/.test(u.pathname);
     } catch { return false; }
   }
@@ -1623,7 +1628,7 @@
   const TOTP_INVALID_MSG = "La clave 2FA no es válida: debe tener al menos 16 caracteres, solo letras A–Z y números 2–7 (los espacios y guiones se quitan solos). Revisa que la copiaste completa.";
 
   // Fuentes que leen la bandeja privada que da el proveedor (link por cuenta).
-  const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja"];
+  const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja", "spotpre_bandeja"];
   // Tío J (code.xrecm.es): en vez de un link de bandeja, cada cuenta lleva una clave.
   const TIOJ_SOURCE_ID = "tioj_xrecm";
   let editingHasTiojKey = false;
@@ -1725,7 +1730,7 @@
         return;
       }
       if (needsInbox && !inboxUrl) {
-        errorEl.textContent = "Pega el link de la bandeja (https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=…).";
+        errorEl.textContent = "Pega el link de la bandeja (https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=… o https://spotpre.com/inbox/…).";
         errorEl.hidden = false;
         return;
       }

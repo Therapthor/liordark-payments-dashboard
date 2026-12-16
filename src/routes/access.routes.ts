@@ -718,7 +718,7 @@ router.post("/accounts/:id/code-inbox-url", (req, res) => {
   const raw = typeof req.body?.url === "string" ? req.body.url.trim() : "";
   if (!raw) { setAccountCodeInboxUrl(accountId, null); res.json({ account: withStatus(getAccountById(accountId)!) }); return; }
   const url = normalizeInboxUrl(raw);
-  if (!url) { res.status(400).json({ message: "El link de la bandeja debe ser como https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=…" }); return; }
+  if (!url) { res.status(400).json({ message: "El link de la bandeja debe ser como https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=… o https://spotpre.com/inbox/…" }); return; }
   setAccountCodeInboxUrl(accountId, url);
   res.json({ account: withStatus(getAccountById(accountId)!) });
 });
@@ -900,7 +900,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   // Pally ya espera el correo por su cuenta (10–40 s): una sola consulta.
   // Bandejas (Juanpa, Gralexander): 4 intentos ≈ 40 s, bajo el minuto que
   // nginx espera al panel (6 intentos pasaban de 60 s y salía error 504).
-  const attempts = laneIdOf(account.codeSource) === "pally" ? 1 : account.codeSource === "mailreader_bandeja" ? 2 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
+  const attempts = laneIdOf(account.codeSource) === "pally" ? 1 : (account.codeSource === "mailreader_bandeja" || account.codeSource === "spotpre_bandeja") ? 2 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
   let result = await withLookupContext({ origin: "panel", accountId },
     () => lookupCodeActionWithRetries(account.codeSource!, account.email, actionId, exclude, attempts));
   // El admin ve TODO lo que llega (6 dígitos, cambio de datos…); en la

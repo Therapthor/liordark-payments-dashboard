@@ -536,7 +536,7 @@ export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): b
 // Netflix por Pally y por José Streaming: solo inicio de sesión — el
 // código de 4 dígitos o el link de inicio de sesión. Ni 6 dígitos, ni
 // Hogar, ni cambios de cuenta. Disney+ y ChatGPT no entran acá.
-const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "juanpa_bandeja", "tioj_xrecm"];
+const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "juanpa_bandeja", "tioj_xrecm", "spotpre_bandeja"];
 
 /** Fuentes cuya página ya es para clientes: TODO lo que llega se entrega
  *  (también lo que parece cambio de datos). Hoy solo Vegamig. */
@@ -547,7 +547,7 @@ export function deliversEverything(sourceId: string | null): boolean {
 
 // Fuentes de Netflix cuyos enlaces de «Hogar» (actualizar hogar / estoy de
 // viaje del hogar) se le entregan al cliente (pedido del dueño, nov-2026).
-const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "tioj_xrecm"];
+const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "tioj_xrecm", "spotpre_bandeja"];
 export function deliversHousehold(sourceId: string | null): boolean {
   return !!sourceId && HOUSEHOLD_DELIVER_SOURCES.includes(sourceId);
 }
@@ -1500,6 +1500,8 @@ export function normalizeInboxUrl(raw: unknown): string | null {
   if (u.protocol !== "https:") return null;
   const mr = mailreaderUuidOf(u);
   if (mr) return `${MR_SITE}/read_code?uuid=${mr}`;
+  const sp = spotpreTokenOf(u);
+  if (sp) return `${SP_SITE}/inbox/${sp}`;
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(u.hostname) || /^\d+(\.\d+){3}$/.test(u.hostname)) return null;
   const m = u.pathname.match(/^\/buzon\/([A-Za-z0-9-]{8,80})\/?$/);
   if (!m) return null;
@@ -1513,7 +1515,7 @@ function juanpaInboxUrl(email: string, sourceId: string): string | null {
   const row = db.prepare(`
     SELECT code_inbox_url AS url FROM access_accounts
     WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND code_inbox_url != ''
-      AND (code_source IS NULL OR code_source = ? OR code_source NOT IN ('juanpa_bandeja', 'juanpa_disney', 'juanpa_prime', 'juanpa_hbo', 'mailreader_bandeja'))
+      AND (code_source IS NULL OR code_source = ? OR code_source NOT IN ('juanpa_bandeja', 'juanpa_disney', 'juanpa_prime', 'juanpa_hbo', 'mailreader_bandeja', 'spotpre_bandeja'))
     ORDER BY (code_source = ?) DESC, id DESC LIMIT 1
   `).get(email, sourceId, sourceId) as { url: string } | undefined;
   return row?.url ? normalizeInboxUrl(row.url) : null;
@@ -1684,6 +1686,91 @@ export function mailreaderResult(mails: JuanpaMail[], platform?: string | null):
 
 async function lookupMailreader(email: string): Promise<CodeLookupResult> {
   return mailreaderResult(await mailreaderFetch(email), accountPlatform(lookupContext.getStore()?.accountId));
+}
+
+// ─────────────────────────────────────────────────────────────
+// BANDEJA SPOTPRE (spotpre.com/inbox/<token>) — Qwerty Store (Netflix).
+// SOLO cuando un cliente o el admin pide el código (nunca en un ciclo): cada
+// consulta a /messages hace que el proveedor lea Gmail y bloquea la IP si se
+// le consulta seguido. Mínimo 25 s entre consultas reales por link (dentro de
+// ese tiempo se reutiliza el último resultado) y freno de 15 min si bloquea.
+// El link va solo en Accesos (nunca en el código).
+// ─────────────────────────────────────────────────────────────
+export const SPOTPRE_ID = "spotpre_bandeja";
+const SP_SITE = "https://spotpre.com";
+const SP_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
+export const SP_MIN_GAP_MS = 25_000;
+let spBlockedUntil = 0;
+const spListCache = new Map<string, { at: number; mails: JuanpaMail[] }>();
+
+function spotpreTokenOf(u: URL): string | null {
+  if (!/^(www\.)?spotpre\.com$/i.test(u.hostname)) return null;
+  const m = u.pathname.match(/^\/inbox\/([^/]+)\/?$/);
+  return m && SP_TOKEN_RE.test(m[1]!) ? m[1]! : null;
+}
+
+/** Solo para pruebas. */
+export function __spotpreResetForTests(): void { spBlockedUntil = 0; spListCache.clear(); }
+
+function spError(status: number, data: any): ProviderError {
+  const detail = data && typeof data === "object" ? String(data.detail ?? data.message ?? "") : "";
+  if (/expir/i.test(detail)) return new ProviderError("provider", "Bandeja Qwerty Store: el link de la bandeja venció, pide uno nuevo y revísalo en Accesos.");
+  if (status === 404 || (status === 403 && /no access/i.test(detail))) return new ProviderError("provider", "Bandeja Qwerty Store: el link de la bandeja ya no sirve, revísalo en Accesos.");
+  return new ProviderError("provider", `Bandeja Qwerty Store respondió con error ${status}.`);
+}
+
+async function spotpreFetch(email: string): Promise<JuanpaMail[]> {
+  const url = juanpaInboxUrl(email, SPOTPRE_ID);
+  const token = url ? spotpreTokenOf(new URL(url)) : null;
+  if (!token) throw new ProviderError("provider", "Bandeja Qwerty Store: falta pegar el link de la bandeja de esta cuenta (Accesos › Editar cuenta).");
+  const cached = spListCache.get(token);
+  if (cached && Date.now() - cached.at < SP_MIN_GAP_MS) return cached.mails;
+  if (Date.now() < spBlockedUntil) {
+    const h = new Date(spBlockedUntil).toLocaleString("es-PE", { timeZone: "America/Lima", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    throw new ProviderError("provider", `Bandeja Qwerty Store bloqueó las consultas por exceso; se vuelve a intentar desde el ${h}.`);
+  }
+  // Solo en pruebas locales: SPOTPRE_BASE_URL_TEST (en producción se ignora).
+  const test = process.env.NODE_ENV !== "production" ? String(process.env.SPOTPRE_BASE_URL_TEST ?? "").trim().replace(/\/+$/, "") : "";
+  const base = test || SP_SITE;
+  const startedAt = Date.now();
+  let res;
+  try {
+    res = await axios.get(`${base}/api/inbox/${encodeURIComponent(token)}/messages`, {
+      headers: { "User-Agent": JP_UA, Accept: "application/json", Referer: `${SP_SITE}/inbox/${token}` },
+      timeout: 20_000, validateStatus: () => true,
+      transformResponse: r => { try { return JSON.parse(r); } catch { return r; } },
+    });
+  } catch { throw new ProviderError("network", "La bandeja Qwerty Store no respondió."); }
+  const detail = res.data && typeof res.data === "object" ? String((res.data as any).detail ?? "") : "";
+  if (res.status === 429 || (res.status === 403 && !/no access/i.test(detail))) {
+    spBlockedUntil = Date.now() + 15 * 60_000;
+    console.error("⚠️ Qwerty Store (bandeja) bloqueó las consultas hasta", new Date(spBlockedUntil).toISOString());
+    throw new ProviderError("provider", "Bandeja Qwerty Store: muchas consultas seguidas, se pausa 15 minutos.");
+  }
+  if (res.status >= 400) throw spError(res.status, res.data);
+  const list = res.data && typeof res.data === "object" && Array.isArray((res.data as any).messages) ? (res.data as any).messages : null;
+  if (!list) throw new ProviderError("provider", "Bandeja Qwerty Store: respuesta inesperada, revisa el link en Accesos.");
+  const mails: JuanpaMail[] = [];
+  for (const m of list.slice(0, 8)) {
+    if (!m || typeof m !== "object") continue;
+    const subject = String(m.subject ?? "").trim() || "(sin asunto)";
+    const from = typeof m.from === "string" ? m.from : String(m.from?.name ?? "") + " " + String(m.from?.address ?? m.from?.email ?? "");
+    const raw = String(m.body ?? m.html ?? m.text ?? "");
+    const inner = /<[a-z][\s\S]*>/i.test(raw) ? raw : `<pre>${escHtml(raw)}</pre>`;
+    const date = m.date ? String(m.date) : "";
+    const ref = String(m.id ?? m.uid ?? "") || simpleHash(subject + "|" + date + "|" + raw.slice(0, 200));
+    const body = `<html><head><title>${escHtml(subject)}</title></head><body><p style="display:none">${escHtml(from)}</p>${inner}</body></html>`;
+    lcBodyCache.set("juanpa|" + email.toLowerCase() + "|" + ref, body);
+    if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
+    mails.push({ item: { ref, subject, ...(date && !Number.isNaN(Date.parse(date)) ? { receivedAt: date } : {}) }, body });
+  }
+  spListCache.set(token, { at: startedAt, mails });
+  if (spListCache.size > 200) spListCache.delete(spListCache.keys().next().value!);
+  return mails;
+}
+
+async function lookupSpotpre(email: string): Promise<CodeLookupResult> {
+  return mailreaderResult(await spotpreFetch(email), accountPlatform(lookupContext.getStore()?.accountId));
 }
 
 async function lookupJuanpaBandeja(email: string): Promise<CodeLookupResult> {
@@ -2160,7 +2247,7 @@ export async function fetchListedEmail(sourceId: string, email: string, item: Li
   if (INBOX_LINK_SOURCES.includes(sourceId)) {
     const key = "juanpa|" + email.toLowerCase() + "|" + item.ref;
     let body = lcBodyCache.get(key);
-    if (body === undefined) body = (await (sourceId === MAILREADER_ID ? mailreaderFetch(email) : juanpaFetch(email, sourceId))).find(m => m.item.ref === item.ref)?.body;
+    if (body === undefined) body = (await (sourceId === MAILREADER_ID ? mailreaderFetch(email) : sourceId === SPOTPRE_ID ? spotpreFetch(email) : juanpaFetch(email, sourceId))).find(m => m.item.ref === item.ref)?.body;
     return body === undefined ? null : listedEmailResult(item, body, []);
   }
   return null;
@@ -2196,10 +2283,10 @@ export function recentInboxMails(sourceId: string, email: string, result: CodeLo
 }
 
 /** Fuentes que leen la bandeja privada del proveedor: cada cuenta lleva su link. */
-export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja"];
+export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja", "spotpre_bandeja"];
 
 /** Fuentes que listan todos los correos recientes (las vigila el panel solo). */
-export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "correo_conectado", "mailreader_bandeja"];
+export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "correo_conectado", "mailreader_bandeja", "spotpre_bandeja"];
 
 type Source = { label: string; lookup: (email: string) => Promise<CodeLookupResult> };
 
@@ -2220,6 +2307,7 @@ const SOURCES: Record<string, Source> = {
   juanpa_hbo:           { label: "Juanpa — bandeja (HBO Max)", lookup: lookupJuanpaHbo },
   tioj_xrecm:           { label: "Tío J — code.xrecm.es (Netflix)", lookup: lookupTioJ },
   mailreader_bandeja:   { label: "Bandeja mailreader.tech (Kokoro — Adobe y otras)", lookup: lookupMailreader },
+  spotpre_bandeja:      { label: "Bandeja Qwerty Store (spotpre.com — Netflix)", lookup: lookupSpotpre },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
   // Sin opción elegida no consulta nada (ver lookupCodeAction): la opción la pide el cliente.
   ozark_sdnet:          { label: "Ozark Streaming — sdnetpanel (Netflix, Disney+, Max, Prime)", lookup: (email: string) => lookupOzark(email, null, undefined) },

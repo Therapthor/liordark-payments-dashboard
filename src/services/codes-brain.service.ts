@@ -471,7 +471,7 @@ export async function runCodeWatch(): Promise<{ checked: number }> {
     for (const a of listCodesEnabledAccounts()) {
       if (!a.codeSource || !LIST_SOURCES.includes(a.codeSource) || !a.email) continue;
       // Bandeja mailreader: solo cuando un cliente o el admin pide el código (si no, bloquea la IP).
-      if (a.codeSource === "mailreader_bandeja") continue;
+      if (a.codeSource === "mailreader_bandeja" || a.codeSource === "spotpre_bandeja") continue;
       // Correo conectado: un mismo correo puede estar en ADOBE y en CLAUDE —
       // cada plataforma se revisa aparte (cada una guarda sus correos).
       const key = a.codeSource + "|" + a.email.trim().toLowerCase() + (a.codeSource === "correo_conectado" ? "|" + String(a.platform).trim().toUpperCase() : "");
