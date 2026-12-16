@@ -385,6 +385,24 @@ export function credentialFailure(err: unknown): FailKind | null {
 
 class NoCredentialError extends Error {}
 
+/** Pedidos en curso por clave: reparte el trabajo entre todas las claves a la vez. */
+const keyInFlight = new Map<string, number>();
+async function trackKey<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  keyInFlight.set(id, (keyInFlight.get(id) || 0) + 1);
+  try { return await fn(); }
+  finally {
+    const n = (keyInFlight.get(id) || 1) - 1;
+    if (n > 0) keyInFlight.set(id, n); else keyInFlight.delete(id);
+  }
+}
+const byLoad = (list: AiCredential[]): AiCredential[] =>
+  list.map((c, i) => ({ c, i })).sort((a, b) => ((keyInFlight.get(a.c.id) || 0) - (keyInFlight.get(b.c.id) || 0)) || a.i - b.i).map(x => x.c);
+
+/** Claves de respaldo (las de Soporte IA, también de Anthropic); las registra support-ai.service. */
+let backupKeysFn: () => AiCredential[] = () => [];
+export function registerBackupKeys(fn: () => AiCredential[]): void { backupKeysFn = fn; }
+function backupKeys(): AiCredential[] { try { return backupKeysFn(); } catch { return []; } }
+
 /** Claves que puede usar una llamada. El lector (Haiku) no responde chats
  *  mientras haya otra clave activa; solo lee archivos y es el último respaldo. */
 function credentialPool(pool: "writer" | "reader", only?: string): AiCredential[] {
@@ -418,9 +436,10 @@ async function withCredential<T>(
   // Todas en pausa: se reintenta la que lleva más tiempo en pausa (un 400/401 no cobra).
   if (!candidates.length) candidates = [...all].sort((a, b) => (a.failedAt ?? 0) - (b.failedAt ?? 0)).slice(0, 1);
   let lastErr: unknown = null;
+  if (!only && pool === "writer") candidates = byLoad(candidates);
   for (const cred of candidates) {
     try {
-      const value = await fn(clientFor(cred), cred);
+      const value = await trackKey(cred.id, () => fn(clientFor(cred), cred));
       if (cred.failedAt || !cred.lastOkAt || now - cred.lastOkAt > 3600e3) updateCredential(cred.id, { failedAt: null, failKind: "", lastOkAt: Date.now() });
       return { value, cred };
     } catch (err) {
@@ -1139,7 +1158,8 @@ function estimateContextTokens(system: Anthropic.TextBlockParam[], history: Anth
 
 // ── Chat (con streaming hacia el navegador) ──
 
-const activeChats = new Set<number>();
+const activeChats = new Set<string>();   // «cliente:conversación»: en chats distintos puede trabajar a la vez
+const chatKey = (customerId: number, conversationId: number) => `${customerId}:${conversationId}`;
 const recentByCustomer = new Map<number, number[]>();
 const MAX_PER_MINUTE = 10;            // antispam (nadie escribe más rápido)
 
@@ -1157,14 +1177,15 @@ const limaDayTime = (ms: number) => {
   return `${d.slice(8, 10)}/${d.slice(5, 7)} a las ${d.slice(11, 16)}`;
 };
 
-export function chatGate(customerId: number): ChatGate {
+export function chatGate(customerId: number, conversationId?: number): ChatGate {
   if (!isAiConfigured()) return { ok: false, status: 503, message: "Manguito Pro todavía no está conectado." };
   const pick = pickSource(customerId);
   if (!pick.ok) return pick;
-  if (activeChats.has(customerId)) return { ok: false, status: 409, message: "Espera a que termine la respuesta anterior." };
+  if (conversationId && activeChats.has(chatKey(customerId, conversationId))) return { ok: false, status: 409, message: "Espera a que termine la respuesta anterior." };
   const now = Date.now();
   const recent = (recentByCustomer.get(customerId) || []).filter(t => now - t < 60e3);
-  if (recent.length >= MAX_PER_MINUTE) return { ok: false, status: 429, message: "Vas muy rápido: espera un minuto y sigue." };
+  // El antispam solo aplica a los números gratis de prueba; quien paga con créditos no tiene tope por minuto.
+  if (pick.source.kind === "free" && recent.length >= MAX_PER_MINUTE) return { ok: false, status: 429, message: "Vas muy rápido: espera un minuto y sigue." };
   return pick;
 }
 
@@ -1181,7 +1202,7 @@ export async function runChat(opts: {
   prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void;
 }): Promise<void> {
   const { customerId, conversationId, signal, emit, source } = opts;
-  activeChats.add(customerId);
+  activeChats.add(chatKey(customerId, conversationId));
   recentByCustomer.set(customerId, [...(recentByCustomer.get(customerId) || []).filter(t => Date.now() - t < 60e3), Date.now()]);
 
   let text = "";
@@ -1191,6 +1212,7 @@ export async function runChat(opts: {
   let status = "ok" as "ok" | "stopped" | "refusal" | "error";
   let errorMessage = "";
   let credId = "";
+  let recoverStep: ((err: unknown) => Promise<"ok" | "no">) | null = null;
   let notice = "";        // aviso al cliente (adjuntos que no cupieron); va antes de la respuesta
   let noticeSent = false;
   try {
@@ -1297,8 +1319,8 @@ export async function runChat(opts: {
         }
       }
     };
-    const consumeAll = async (first: () => ReturnType<typeof open>, messages: Anthropic.MessageParam[], mk: (m: Anthropic.MessageParam[]) => ReturnType<typeof open>) => {
-      await consume(first());
+    const consumeAll = async (first: () => ReturnType<typeof open>, messages: Anthropic.MessageParam[], mk: (m: Anthropic.MessageParam[]) => ReturnType<typeof open>, cont = false) => {
+      await consume(first(), cont);
       for (let i = 0; lastStop === "max_tokens" && i < MAX_CONTINUES && !signal.aborted; i++) {
         await consume(mk([
           ...messages,
@@ -1325,7 +1347,9 @@ export async function runChat(opts: {
         await consumeAll(() => open(client, false, messages), messages, m => open(client, false, m));
       }
     };
-    const answer = async (pool: "writer" | "reader", only?: string) => withCredential(async (client, c) => {
+    const tried = new Set<string>();   // claves ya usadas en esta respuesta
+    const runWith = async (client: Anthropic, c: AiCredential) => {
+      tried.add(c.id);
       // Cada clave tiene su tope de tamaño (la dirección personalizada, ~900 KB).
       const budget = requestBudget(c);
       const plan = fitRequest(system, history, budget);
@@ -1346,7 +1370,33 @@ export async function runChat(opts: {
           throw err2;
         }
       }
-    }, () => !text && !signal.aborted, only, pool);
+    };
+    const answer = async (pool: "writer" | "reader", only?: string) => withCredential(runWith, () => !text && !signal.aborted, only, pool);
+    const recoverable = (e: unknown): boolean => {
+      if (signal.aborted) return false;
+      try { if (e instanceof sdk().APIUserAbortError || e instanceof sdk().BadRequestError) return false; } catch { /* sin SDK */ }
+      return true;
+    };
+    const nextRecoveryKey = (): AiCredential | null => {
+      const writers = byLoad(credentialPool("writer").filter(c => !isCoolingDown(c) && !tried.has(c.id)));
+      return writers[0] ?? backupKeys().find(c => !tried.has(c.id)) ?? null;
+    };
+    const continueOn = async (c: AiCredential) => {
+      tried.add(c.id);
+      const client = clientFor(c);
+      const msgs = fitRequest(system, history, requestBudget(c)).messages;
+      const partial: Anthropic.MessageParam[] = [...msgs, { role: "assistant", content: text.trim() ? text : "…" }, { role: "user", content: CONTINUE_PROMPT }];
+      await consumeAll(() => open(client, true, partial), msgs, m => open(client, true, m), true);
+    };
+    recoverStep = async (err: unknown) => {
+      if (!recoverable(err)) return "no";
+      const next = nextRecoveryKey();
+      if (!next) return "no";
+      console.warn(`⚠️ Manguito Pro: la respuesta se cortó (${safeErr(err)}); sigue con la clave «${next.label}»`);
+      await trackKey(next.id, () => continueOn(next));
+      credId = next.id;
+      return "ok";
+    };
     try {
       // Pedido pesado (archivos grandes o chat largo) que no entra por una
       // dirección personalizada (~900 KB): va completo por una clave oficial
@@ -1367,20 +1417,47 @@ export async function runChat(opts: {
       let abortedNow = signal.aborted;
       try { abortedNow = abortedNow || err instanceof sdk().APIUserAbortError; } catch { /* sin SDK */ }
       const hasWriters = listCredentials().some(c => c.enabled && !c.reader);
-      if (abortedNow || text || !hasWriters || !credentialPool("reader").length) throw err;
+      if (abortedNow || text) throw err;
+      // Respaldo 1: las claves de Soporte IA (también de Anthropic), con el mismo nivel y modelo.
+      let served = false;
+      for (const c of backupKeys()) {
+        try {
+          await trackKey(c.id, () => runWith(clientFor(c), c));
+          credId = c.id;
+          served = true;
+          break;
+        } catch (e) {
+          let ab = signal.aborted;
+          try { ab = ab || e instanceof sdk().APIUserAbortError; } catch { /* sin SDK */ }
+          if (ab || text) throw e;
+          console.warn(`⚠️ Manguito Pro: la clave de respaldo «${c.label}» falló (${safeErr(e)})`);
+        }
+      }
+      if (!served) {
+      if (!hasWriters || !credentialPool("reader").length) throw err;
       console.warn(`⚠️ Manguito Pro: las claves de respuesta fallaron (${safeErr(err)}); responde el lector con el nivel rápido`);
       tier = "rapido"; cfg = TIERS.rapido; model = cfg.model; notice = "";
       base = buildBase("rapido", "low");
       emit({ type: "meta", conversationId, tier, label: cfg.label });
       credId = (await answer("reader")).cred.id;
+      }
     }
-  } catch (err) {
+  } catch (err0) {
+    let err: unknown = err0;
+    // Se cortó con texto ya mostrado (red, 5xx, saturación, límite): sigue en otra
+    // clave (hasta 3 veces) con «continúa»; el uso de todos los tramos se suma.
+    for (let n = 0; n < 3 && err && text && status !== "refusal" && recoverStep; n++) {
+      try { if ((await recoverStep(err)) === "no") break; err = null; }
+      catch (e) { err = e; }
+    }
+    if (!err) { /* recuperada */ } else {
     let aborted = signal.aborted;
     try { aborted = aborted || err instanceof sdk().APIUserAbortError; } catch { /* sin SDK */ }
     if (aborted) status = "stopped";
     else { status = "error"; errorMessage = friendlyApiError(err); noteChatError(err); }
+    }
   } finally {
-    activeChats.delete(customerId);
+    activeChats.delete(chatKey(customerId, conversationId));
   }
 
   if (model && (usage.inputTokens || usage.outputTokens)) {
@@ -1650,7 +1727,7 @@ export function getConversationFiles(customerId: number, conversationId: number)
   return listConvFiles(conversationId).map(f => ({ path: f.path, lang: f.lang, code: f.code }));
 }
 
-export function isChatBusy(customerId: number): boolean { return activeChats.has(customerId); }
+export function isChatBusy(customerId: number, conversationId: number): boolean { return activeChats.has(chatKey(customerId, conversationId)); }
 export function currentSource(customerId: number): UsageSource { return currentSourceKind(customerId); }
 
 export function getMemory(customerId: number): string {

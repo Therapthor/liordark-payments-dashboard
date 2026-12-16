@@ -23,7 +23,7 @@ import { listReportableAccounts, reportClientProblem, requestClientCodesReset, t
 import { sendAccessCode } from "./access-recovery.service";
 import {
   costUsd, clientFor, credentialFailure, isCoolingDown, cleanBaseUrl, usageOf, newCredential, safeErr, sdk,
-  FAIL_TEXT, friendlyApiError, credentialState, manguitoCatalogForAi, type AiCredential, type Usage,
+  FAIL_TEXT, registerBackupKeys, friendlyApiError, credentialState, manguitoCatalogForAi, type AiCredential, type Usage,
 } from "./manguito.service";
 import * as repo from "../db/support-ai.repository";
 import type { SupportChat, SupportMessage } from "../db/support-ai.repository";
@@ -138,6 +138,11 @@ export function listSupportCredentials(): AiCredential[] {
   try { list = JSON.parse(getAdminSetting(K.creds) || "[]"); } catch { list = []; }
   return Array.isArray(list) ? list : [];
 }
+/** Claves de Soporte IA activas, como respaldo de Manguito Pro (sin tocar su estado). */
+export function enabledSupportCredentials(): AiCredential[] {
+  return listSupportCredentials().filter(c => c.enabled && c.secret);
+}
+registerBackupKeys(enabledSupportCredentials);
 function saveCredentials(list: AiCredential[]): void { setAdminSetting(K.creds, JSON.stringify(list)); }
 function updateCredential(id: string, patch: Partial<AiCredential>): void {
   const list = listSupportCredentials();

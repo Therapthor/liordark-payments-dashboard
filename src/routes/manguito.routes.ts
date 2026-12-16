@@ -140,8 +140,8 @@ router.post("/conversations/:id/compact", async (req, res) => {
   const customerId = customerOf(req)!.id;
   const id = Number(req.params.id);
   if (!getConversationMemoryView(customerId, id)) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
-  if (isChatBusy(customerId)) { res.status(409).json({ message: "Espera a que termine la respuesta anterior." }); return; }
-  const gate = chatGate(customerId);
+  if (isChatBusy(customerId, id)) { res.status(409).json({ message: "Espera a que termine la respuesta anterior." }); return; }
+  const gate = chatGate(customerId, id);
   if (!gate.ok) { res.status(gate.status).json({ message: gate.message, code: gate.code || "" }); return; }
   try {
     const ok = await compactMemory(customerId, id, gate.source.kind);
@@ -379,7 +379,7 @@ router.post("/chat", async (req, res) => {
     files.push({ kind: "video", name: cleanName(v.name) || "video", bytes, duration: Math.max(0, Math.min(duration, 6 * 3600)), frames });
   }
   if (!text && !images.length && !files.length) { res.status(400).json({ message: "Escribe un mensaje." }); return; }
-  const gate = chatGate(customer.id);
+  const gate = chatGate(customer.id, Number(req.body?.conversationId) || undefined);
   if (!gate.ok) { res.status(gate.status).json({ message: gate.message, code: gate.code || "" }); return; }
 
   let conv = req.body?.conversationId ? getConversation(customer.id, Number(req.body.conversationId)) : null;
