@@ -398,6 +398,11 @@ router.post("/chat", async (req, res) => {
   const controller = new AbortController();
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
   const emit = (e: ChatEvent) => { if (!res.writableEnded) res.write(JSON.stringify(e) + "\n"); };
+  // Latido cada 15 s: mientras el modelo piensa o lee archivos grandes no sale
+  // texto, y nginx corta una conexión callada a los 60 s («se traba»).
+  const beat = setInterval(() => { if (!res.writableEnded) res.write("{\"type\":\"ping\"}\n"); }, 15_000);
+  res.on("close", () => clearInterval(beat));
+  res.on("finish", () => clearInterval(beat));
 
   await runChat({
     customerId: customer.id, conversationId: conv.id, text, imageCount: images.length + files.length, source: gate.source,

@@ -515,6 +515,10 @@ const ROUTER_SCHEMA = {
  *  pide pensar (explicar, código, cálculos…) siempre pasa por el selector. */
 const NEEDS_THOUGHT = /explica|analiza|c[oó]digo|program|calcul|resuelv|demuestr|compar|redact|escrib|traduc|resum|corrig|plan|estrategia|archivo|descarg|word|excel|pdf|docx|xlsx|csv|documento|por\s*qu[eé]|c[oó]mo\s+(hago|funciona|se|puedo)/i;
 // Pide un archivo para descargar: nunca con el rápido (se cortaría).
+// Trabajos largos (tesis, proyectos, informes de varias páginas): necesitan
+// más espacio de respuesta o se cortan a la mitad. Solo se cobra lo que se usa.
+const LONG_WORK = /p[aá]ginas|tesis|proyecto|monograf|informe|ensayo|cap[ií]tulo|documento completo|corrige todo|reescrib|redacta/i;
+const LONG_MAX_TOKENS = 32000;
 const WANTS_FILE = /(archivo|descargable|descarga|\bword\b|excel|\bpdf\b|docx|xlsx|\bcsv\b|hoja de c[aá]lculo)/i;
 const SMALL_TALK = /^(hola|holi|buen[oa]s|gracias|ok|okay|listo|chau|adi[oó]s|bye|perfecto|genial|excelente|s[ií]|no)\b/i;
 function obviousRoute(text: string, imageCount: number, prevTier: Tier | null): { tier: Tier; effort: Effort } | null {
@@ -1195,7 +1199,7 @@ export async function runChat(opts: {
       ? { tier: chosen.tier!, effort: chosen.effort }
       : await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind);
     // Un archivo para descargar no entra en el rápido (se cortaría a la mitad).
-    if (!chosen && route.tier === "rapido" && WANTS_FILE.test(opts.text)) { route.tier = "equilibrado"; if (route.effort === "high") route.effort = "medium"; }
+    if (!chosen && route.tier === "rapido" && (WANTS_FILE.test(opts.text) || LONG_WORK.test(opts.text))) { route.tier = "equilibrado"; if (route.effort === "high") route.effort = "medium"; }
     tier = capTierByBudget(route.tier, source.left);
     let cfg = TIERS[tier];
     model = cfg.model;
@@ -1232,7 +1236,7 @@ export async function runChat(opts: {
     // la profundidad (effort) y, en Sonnet, pensamiento adaptativo.
     const buildBase = (t: Tier, eff: Effort) => ({
       model: TIERS[t].model,
-      max_tokens: TIERS[t].maxTokens,
+      max_tokens: t !== "rapido" && (WANTS_FILE.test(opts.text) || LONG_WORK.test(opts.text)) ? LONG_MAX_TOKENS : TIERS[t].maxTokens,
       system,
       messages: history,
       ...(t === "equilibrado" ? { thinking: { type: "adaptive" as const } } : {}),
