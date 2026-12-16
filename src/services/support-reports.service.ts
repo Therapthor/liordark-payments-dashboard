@@ -440,8 +440,8 @@ export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
   const today = limaTodayISO();
   const rows = db.prepare(`
     SELECT a.id AS id, a.email AS email, a.expires_at AS expiresAt,
-           SUM(CASE WHEN p.id IS NOT NULL AND p.client_phone = '' THEN 1 ELSE 0 END) AS freeCount,
-           SUM(CASE WHEN p.client_phone != '' THEN 1 ELSE 0 END) AS usedCount,
+           SUM(CASE WHEN p.id IS NOT NULL AND p.client_phone = '' AND p.wholesaler_id IS NULL THEN 1 ELSE 0 END) AS freeCount,
+           SUM(CASE WHEN p.client_phone != '' OR p.wholesaler_id IS NOT NULL THEN 1 ELSE 0 END) AS usedCount,
            COUNT(p.id) AS totalCount,
            (a.codes_enabled = 1 AND a.code_source IS NOT NULL) AS codes,
            (a.brain_action = 'renew' AND a.brain_action_for = a.expires_at) AS renewing

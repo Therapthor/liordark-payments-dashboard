@@ -1494,10 +1494,10 @@ export function listAccountsWithFreeProfiles(platform: string, minFree: number, 
   { id: number; email: string; expiresAt: string | null; freeCount: number }[] {
   return db.prepare(`
     SELECT a.id AS id, a.email AS email, a.expires_at AS expiresAt,
-           (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.client_phone = '') AS freeCount
+           (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.client_phone = '' AND p.wholesaler_id IS NULL) AS freeCount
     FROM access_accounts a
     WHERE a.platform = ? AND a.has_profiles = 1 AND (a.expires_at IS NULL OR a.expires_at >= ?) AND a.sale_paused = 0
-      AND (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.client_phone = '') >= ?
+      AND (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.client_phone = '' AND p.wholesaler_id IS NULL) >= ?
     ORDER BY a.expires_at DESC
   `).all(platform.trim().toUpperCase(), todayISO, minFree) as { id: number; email: string; expiresAt: string | null; freeCount: number }[];
 }

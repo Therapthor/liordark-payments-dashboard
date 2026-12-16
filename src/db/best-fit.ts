@@ -1,4 +1,4 @@
-import { isBrainPlatform, limaToday, addDays, daysBetweenISO } from "./brain-platforms";
+import { limaToday, addDays, daysBetweenISO } from "./brain-platforms";
 import { saleFloorDays } from "./sell-floor";
 
 // ─────────────────────────────────────────────────────────────
@@ -8,8 +8,8 @@ import { saleFloorDays } from "./sell-floor";
 //   1) cuenta EN USO que cubre la fecha del cliente → la que menos sobra;
 //   2) cuenta que ya no se vende como nueva (menos días que el piso de venta)
 //      y cubre la fecha → la que menos sobra;
-//   3) (plataformas del cerebro) ninguna cubre → cuenta en uso que más dura
-//      (el cerebro lo vuelve a mover antes de que venza);
+//   3) ninguna cubre → cuenta en uso que más dura (se renueva por sus otros
+//      clientes; en plataformas del cerebro, este lo mueve antes si no);
 //   4) solo al final, una cuenta nueva vendible → la que menos días tenga.
 // Las ventas NUEVAS no usan esto (siguen con pickFreeProfile).
 // ─────────────────────────────────────────────────────────────
@@ -30,10 +30,9 @@ export function fitInfo(platform: string, c: FitCand, clientDate: string | null,
     : null;
   const excess = effective ? daysBetweenISO(clientDate ?? today, effective) : null;
   const provDays = c.providerDate ? daysBetweenISO(today, c.providerDate) : BIG;
-  const brain = isBrainPlatform(platform);
   if (c.inUse && covers) return { tier: 1, sortKey: Math.max(0, excess ?? BIG), covers, isNew, excessDays: excess };
   if (!c.inUse && !isNew && covers) return { tier: 2, sortKey: Math.max(0, excess ?? BIG), covers, isNew, excessDays: excess };
-  if (brain && c.inUse && !covers) return { tier: 3, sortKey: -provDays, covers, isNew, excessDays: excess };
+  if (c.inUse && !covers) return { tier: 3, sortKey: -provDays, covers, isNew, excessDays: excess };
   if (isNew) return { tier: 4, sortKey: provDays, covers, isNew, excessDays: excess };
   return { tier: 5, sortKey: -provDays, covers, isNew, excessDays: excess };
 }
