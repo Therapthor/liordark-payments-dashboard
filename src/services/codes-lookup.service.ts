@@ -519,7 +519,7 @@ export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): b
   // Netflix (Pally, José, Juanpa): al cliente se le entrega el código de
   // inicio de sesión de 4 dígitos, el link de inicio de sesión y el de
   // «Hogar». Los códigos de 6 dígitos y los cambios de datos, nunca.
-  if (isLoginCodeOnlySource(sourceId)) return !isLoginCode(result) && !loginLinkOf(result) && !(deliversHousehold(sourceId) && householdLinkOf(result));
+  if (isLoginCodeOnlySource(sourceId)) return !isLoginCode(result) && !loginLinkOf(result) && !(deliversHousehold(sourceId) && householdLinkOf(result)) && !deliversSixDigit(sourceId, result);
   // Vegamig (Prime Video / Crunchyroll): su página es para clientes, todo
   // lo que llega se le entrega (decisión del negocio, nov-2026).
   if (deliversEverything(sourceId)) return false;
@@ -548,6 +548,12 @@ export function deliversEverything(sourceId: string | null): boolean {
 // Fuentes de Netflix cuyos enlaces de «Hogar» (actualizar hogar / estoy de
 // viaje del hogar) se le entregan al cliente (pedido del dueño, nov-2026).
 const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "tioj_xrecm", "spotpre_bandeja"];
+// Fuentes de Netflix que también entregan al cliente el código de 6 dígitos
+// (verificación de inicio de sesión). Qwerty Store: pedido del dueño, dic-2026.
+const SIX_DIGIT_DELIVER_SOURCES = ["spotpre_bandeja"];
+export function deliversSixDigit(sourceId: string | null, result: CodeLookupResult): boolean {
+  return !!sourceId && SIX_DIGIT_DELIVER_SOURCES.includes(sourceId) && result.found && result.kind === "code" && /^\d{6}$/.test(result.value ?? "");
+}
 export function deliversHousehold(sourceId: string | null): boolean {
   return !!sourceId && HOUSEHOLD_DELIVER_SOURCES.includes(sourceId);
 }
