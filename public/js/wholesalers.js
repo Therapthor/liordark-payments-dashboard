@@ -169,8 +169,21 @@
   function renderWholesalersList() {
     const tbody = document.getElementById("wholesalers-tbody");
     const empty = document.getElementById("wholesalers-empty");
-    empty.hidden = cachedWholesalers.length > 0;
-    fillTbody(tbody, cachedWholesalers.map(renderWholesalerRow));
+    const input = document.getElementById("wholesalers-search");
+    const q = (input?.value || "").trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, "");
+    const list = !q ? cachedWholesalers : cachedWholesalers.filter(w =>
+      String(w.displayName || "").toLowerCase().includes(q) ||
+      (qDigits.length >= 2 && String(w.phone || "").replace(/\D/g, "").includes(qDigits)));
+    empty.hidden = list.length > 0;
+    empty.textContent = q ? "Ningún mayorista coincide con la búsqueda." : "Todavía no hay mayoristas dados de alta.";
+    fillTbody(tbody, list.map(renderWholesalerRow));
+    if (input && !input.dataset.bound) {
+      input.dataset.bound = "1";
+      const clear = document.getElementById("wholesalers-search-clear");
+      input.addEventListener("input", () => { if (clear) clear.hidden = !input.value; renderWholesalersList(); });
+      clear?.addEventListener("click", () => { input.value = ""; clear.hidden = true; renderWholesalersList(); input.focus(); });
+    }
   }
 
   function initWholesalersListActions() {
