@@ -298,7 +298,12 @@
   });
 
   // Abierto desde «Códigos» de la tienda: el botón final vuelve ahí.
-  if (!/[?&]from=tienda\b/.test(location.search)) {
+  const fromPanel = /[?&]from=panel\b/.test(location.search) ? (location.search.match(/[?&]p=([A-Za-z0-9]{22,40})(?:&|$)/) || [])[1] : "";
+  if (fromPanel) {
+    const back = document.getElementById("back-btn");
+    back.textContent = "Volver a mis códigos";
+    back.href = "/mis-codigos/" + fromPanel;
+  } else if (!/[?&]from=tienda\b/.test(location.search)) {
     const back = document.getElementById("back-btn");
     back.textContent = "Ir a liordark.com";
     back.href = "https://liordark.com";

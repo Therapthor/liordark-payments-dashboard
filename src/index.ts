@@ -63,6 +63,7 @@ import supportReportsRoutes from "./routes/support-reports.routes";
 import courseRoutes from "./routes/course.routes";
 import courseAdminRoutes from "./routes/course-admin.routes";
 import { codeViewerAdminRoutes, codeLinkRoutes } from "./routes/code-viewer.routes";
+import { codePanelRoutes, codePanelAdminRoutes } from "./routes/code-panel.routes";
 import { startCodeBrain } from "./services/codes-brain.service";
 import { startCodeRequests } from "./services/code-requests.service";
 import { startStockWatch } from "./services/stock-watch.service";
@@ -211,6 +212,8 @@ apiRouter.use("/course-admin", requireAuth, courseAdminRoutes);
 // Visor de códigos: panel (admin) y link temporal del cliente (sin sesión).
 apiRouter.use("/code-viewer", requireAuth, codeViewerAdminRoutes);
 apiRouter.use("/code-link", codeLinkRoutes);
+apiRouter.use("/code-panel", codePanelRoutes);
+apiRouter.use("/code-panels", requireAuth, codePanelAdminRoutes);
 apiRouter.use("/pin-link", pinLinkRoutes);
 // Versión actual del panel (sin datos: solo la huella).
 app.get("/api/panel-version", (_req, res) => {
@@ -338,6 +341,14 @@ app.get(/^\/codigo\/[A-Za-z0-9]{6,20}\/?$/, (req, res, next) => {
   if (host === "mayorista.liordark.com") return next();
   res.setHeader("Cache-Control", "no-cache");
   res.sendFile(CODE_LINK_PAGE);
+});
+
+// liordark.com/mis-codigos/<token> — panel de códigos permanente (cliente de WhatsApp).
+const CODE_PANEL_PAGE = path.resolve(process.cwd(), "public-store/mis-codigos.html");
+app.get(/^\/mis-codigos\/[A-Za-z0-9]{22,40}\/?$/, (req, res, next) => {
+  if (req.hostname === "mayorista.liordark.com") return next();
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(CODE_PANEL_PAGE);
 });
 
 // liordark.com/terminos, /privacidad y /reclamaciones — páginas legales (los PDF

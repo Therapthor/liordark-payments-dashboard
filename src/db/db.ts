@@ -575,6 +575,19 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_code_links_phone ON code_links(client_phone, created_at);
 `);
+// Panel de códigos permanente (liordark.com/mis-codigos/<token>): un link por
+// celular + plataforma; la vigencia se calcula en vivo (ver code-panel.service.ts).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS code_panels (
+    token        TEXT PRIMARY KEY,
+    client_phone TEXT    NOT NULL,
+    platform     TEXT    NOT NULL,
+    account_id   INTEGER NOT NULL,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    revoked_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_code_panels_phone ON code_panels(client_phone, platform);
+`);
 // Consultas de «Códigos» del panel mayorista: se cuentan por perfil (cada
 // venta tiene su propio límite diario).
 ensureColumn("code_links", "profile_id", "profile_id INTEGER");

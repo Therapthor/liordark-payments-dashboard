@@ -70,11 +70,32 @@
     return "https://api.whatsapp.com/send?phone=" + digits + "&text=" + encodeURIComponent(text);
   }
 
-  function msgEntrega(p) {
+  // Link permanente del panel de códigos del cliente (liordark.com/mis-codigos/<token>).
+  // Si falla, el mensaje sale sin esa línea.
+  async function panelUrlFor(body) {
+    try {
+      const res = await fetch("/api/code-panels", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      return res.ok && data.url ? String(data.url) : "";
+    } catch { return ""; }
+  }
+  // Abre WhatsApp con el mensaje + el link del panel. La ventana se abre al
+  // instante (antes de esperar al servidor) para que el navegador no la bloquee.
+  async function sendEntrega(phone, ctx, body) {
+    const w = window.open("", "_blank");
+    const url = await panelUrlFor(body);
+    const link = waLink(phone, msgEntrega(ctx, url));
+    if (w) w.location = link; else window.open(link, "_blank");
+  }
+
+  function msgEntrega(p, panelUrl) {
     // El PIN solo llega si la cuenta usa PIN (en ventas, el servidor ya lo
     // manda vacío si no; en filas del panel viene pinMode).
     const perfilLine = (p.profileName ? `\n👤 Perfil: *${p.profileName}*` : "") + (p.pin && p.pinMode !== false ? `\n🔐 PIN: *${p.pin}*` : "");
-    return `✅ *${p.platform}*\n\n📧 Correo: *${p.email}*\n🔑 Contraseña: *${p.password}*${perfilLine}\n⏳ Vencimiento: *${fmtDateLong(p.expiresAt)}*`;
+    return `✅ *${p.platform}*\n\n📧 Correo: *${p.email}*\n🔑 Contraseña: *${p.password}*${perfilLine}\n⏳ Vencimiento: *${fmtDateLong(p.expiresAt)}*` + (panelUrl ? `\n\n🔢 Tus códigos aquí: ${panelUrl}` : "");
   }
   function msgResumen(items) {
     const lines = items.map((it, i) => {
@@ -1008,7 +1029,7 @@
   }
 
   function handleRowAction(act, ctx) {
-    if (act === "send")         return window.open(waLink(ctx.clientPhone, msgEntrega(ctx)), "_blank");
+    if (act === "send")         return sendEntrega(ctx.clientPhone, ctx, { profileId: ctx.id });
     if (act === "renew-manual") return sendRenewalManual(ctx);
     if (act === "edit")         return openProfileModal(ctx);
     if (act === "release")      return releaseProfile(ctx);
@@ -2182,7 +2203,7 @@
         const o = lastClientOverrides[Number(ovBtn.dataset.idx)];
         if (!o) return;
         if (ovBtn.classList.contains("client-ov-view")) viewOverrideAccount(o);
-        else if (ovBtn.classList.contains("client-ov-send")) window.open(waLink(o.clientPhone, msgEntrega({ ...o, pin: "" })), "_blank");
+        else if (ovBtn.classList.contains("client-ov-send")) sendEntrega(o.clientPhone, { ...o, pin: "" }, { platform: o.platform, email: o.email, clientPhone: o.clientPhone });
         else openReplaceFromOverride(o);
         return;
       }
@@ -2199,7 +2220,7 @@
       }
       if (sendBtn) {
         const p = lastClientProfiles[Number(sendBtn.dataset.idx)];
-        if (p) window.open(waLink(p.clientPhone, msgEntrega(p)), "_blank");
+        if (p) sendEntrega(p.clientPhone, p, { profileId: p.id });
         return;
       }
       if (renewBtn) {
@@ -2316,8 +2337,8 @@
     });
   }
 
-  function buildComboMessage(sold) {
-    const bloques = sold.map(p => msgEntrega(p)).join("\n\n———————————————\n\n");
+  function buildComboMessage(sold, urls) {
+    const bloques = sold.map((p, i) => msgEntrega(p, urls && urls[i])).join("\n\n———————————————\n\n");
     return bloques + "\n\n———————————————\n\n💜 *¡Gracias por tu compra!* <3";
   }
 
@@ -2354,7 +2375,8 @@
         }
 
         document.getElementById("combo-order-modal").hidden = true;
-        window.open(waLink(phone, buildComboMessage(sold)), "_blank");
+        const urls = await Promise.all(sold.map(p => p && p.id ? panelUrlFor({ profileId: p.id }) : ""));
+        window.open(waLink(phone, buildComboMessage(sold, urls)), "_blank");
 
         if (failed.length > 0) {
           alert("Se vendieron " + sold.length + " perfil(es). Sin stock para: " + failed.join(", ") + ".");
