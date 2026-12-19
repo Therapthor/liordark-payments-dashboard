@@ -1127,7 +1127,7 @@
     }
     grid.innerHTML = html;
     const note = $("mg-plans-discount");
-    if (note) { note.hidden = !(s.discount > 0); note.textContent = s.discount > 0 ? `🏪 Eres mayorista: tienes S/ ${s.discount} menos en cada paquete.` : ""; }
+    if (note) { note.hidden = !(s.discount > 0); note.textContent = s.discount > 0 ? `🏪 Eres mayorista: tienes ${s.discount} % de descuento en cada paquete.` : ""; }
   }
 
   function showPlans(withBack) {

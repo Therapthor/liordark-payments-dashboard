@@ -12,12 +12,12 @@ import { applyWholesalerCreditChange, hasRecentLedgerEntry } from "../db/wholesa
 import { requireCustomerSession, type RequestWithCustomer } from "./customer-auth.service";
 import { findCustomerById, findCustomerByPhone } from "../db/customer.repository";
 import { normalizePeruPhone } from "../utils/phone.util";
-import { storeConfig, isAiConfigured, WHOLESALE_DISCOUNT } from "./manguito.service";
+import { storeConfig, isAiConfigured, WHOLESALE_DISCOUNT, discounted } from "./manguito.service";
 
 // ─────────────────────────────────────────────────────────────
 // MANGUITO PRO — keys de mayoristas.
 // · El mayorista compra una key con su saldo (precio mayorista del plan
-//   paquete de créditos, mismo precio que en la tienda) y se la da a su cliente. Cada key es un
+//   paquete de créditos, 15 % menos que en la tienda) y se la da a su cliente. Cada key es un
 //   saldo de créditos sin vencimiento ni límites por horas; se recarga.
 //   (El plan mensual se retiró en nov-2026: pasó a créditos.)
 // · El cliente entra en liordark.com/manguito/ con la key: queda una sesión
@@ -107,7 +107,7 @@ export function requireAiUser(req: Request, res: Response, next: NextFunction): 
  *  los precios de la tienda con su descuento de mayorista. */
 export function keyOffer() {
   const s = storeConfig();
-  const price = (soles: number) => Math.max(1, Math.round((soles - WHOLESALE_DISCOUNT) * 100) / 100);
+  const price = (soles: number) => discounted(soles, WHOLESALE_DISCOUNT);
   const packs = s.packs.map(p => ({ priceSoles: price(p.priceSoles), usd: p.usd }));
   return {
     available: isAiConfigured() && packs.length > 0,
