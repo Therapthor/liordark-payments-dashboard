@@ -16,6 +16,7 @@ import manguitoRoutes from "./manguito.routes";
 import manguitoPublicRoutes from "./manguito-public.routes";
 import { supportAiPublicRoutes } from "./support-ai.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
+import { manguitoMaintenanceGate } from "../services/manguito-maintenance.service";
 import { env } from "../config/env";
 import { isInternalPhone } from "../utils/phone.util";
 import { requireCustomerSession, customerIdFromRequest, type RequestWithCustomer } from "../services/customer-auth.service";
@@ -771,7 +772,7 @@ router.use("/support-ai", supportAiPublicRoutes);
 
 // Manguito Pro (chat con Claude) — ver routes/manguito.routes.ts. Entra
 // quien tiene sesión de la tienda o una key de un mayorista.
-router.use("/ai", requireAiUser, manguitoRoutes);
+router.use("/ai", manguitoMaintenanceGate, requireAiUser, manguitoRoutes);
 
 // ───────────────────────────────────────────────────────────
 // COMPRA EN 1 PASO — sin cuenta, solo con correo. PÚBLICO a propósito (va antes
