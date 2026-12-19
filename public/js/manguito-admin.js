@@ -65,7 +65,7 @@
         ${legacy ? "" : `<button type="button" class="btn-secondary btn-sm" data-act="up" ${i === 0 ? "disabled" : ""} title="Usar antes">↑</button><button type="button" class="btn-secondary btn-sm" data-act="down" ${i === n - 1 ? "disabled" : ""} title="Usar después">↓</button>`}
         <button type="button" class="btn-secondary btn-sm" data-act="test">Probar</button>
         ${k.state === "paused" ? `<button type="button" class="btn-secondary btn-sm" data-act="reset">Quitar pausa</button>` : ""}
-        ${legacy ? "" : `<button type="button" class="btn-secondary btn-sm" data-act="toggle">${k.enabled ? "Desactivar" : "Activar"}</button>`}
+        <button type="button" class="btn-secondary btn-sm" data-act="toggle">${k.enabled ? "Desactivar" : "Activar"}</button>
         <button type="button" class="btn-secondary btn-sm" data-act="delete">Quitar</button>
       </div>
     </li>`;
@@ -401,8 +401,10 @@
 
   async function claudeAct(e) {
     const btn = e.target.closest("[data-act]");
-    if (!btn) return;
-    const li = btn.closest("li"), id = li.dataset.id, act = btn.dataset.act;
+    // ChatGPT y Gemini viven dentro de la misma caja pero tienen sus propios botones.
+    if (!btn || btn.closest("#mg2-ai-openai, #mg2-ai-gemini")) return;
+    const li = btn.closest("li"), id = li && li.dataset.id, act = btn.dataset.act;
+    if (!id) return;
     const legacy = !!btn.closest("#mg2-legacy-keys"), mid = legacy ? "mg2-legacy-msg" : "mg2-claude-msg";
     const say = t => { const el = $(mid); if (el) el.textContent = t || ""; };
     try {

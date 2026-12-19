@@ -117,6 +117,7 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-medios", setManguitoMediaPricesX5);
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
+  once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
 }
 
 /** 19-dic-2026 — se quitó el rol «lector»: todas las claves quedan como normales. */
@@ -184,4 +185,17 @@ function pauseManguitoFreeList(): string {
 function enableManguitoStore(): string {
   db.prepare(`INSERT INTO admin_settings (key, value) VALUES ('ai_store_enabled', '1') ON CONFLICT(key) DO UPDATE SET value = '1'`).run();
   return "Manguito Pro a la venta en la tienda";
+}
+
+/** 19-dic-2026 — el dueño dejó de usar la API antigua (intermediario): queda desactivada (se reactiva en el panel). */
+function disableLegacyManguitoKeys(): string {
+  const row = db.prepare(`SELECT value FROM admin_settings WHERE key = 'ai_credentials'`).get() as { value: string } | undefined;
+  if (!row) return "sin claves guardadas";
+  let list: any[];
+  try { list = JSON.parse(row.value); } catch { return "claves ilegibles: no se tocan"; }
+  if (!Array.isArray(list)) return "claves ilegibles: no se tocan";
+  let n = 0;
+  for (const c of list) if (c && c.baseUrl && c.enabled) { c.enabled = false; n++; }
+  if (n) db.prepare(`UPDATE admin_settings SET value = ? WHERE key = 'ai_credentials'`).run(JSON.stringify(list));
+  return `${n} clave(s) antigua(s) desactivada(s)`;
 }
