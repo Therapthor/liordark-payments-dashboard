@@ -4,6 +4,9 @@ import {
   addCredential, editCredential, deleteCredential, storeAdminView, saveStoreConfig, giftToPhone,
 } from "../services/manguito.service";
 import { usageSummary, monthSpendByCredential } from "../db/manguito.repository";
+import {
+  adminKeys, adminCreateKey, adminRechargeKey, adminRotateKey, setAccess, revokedList,
+} from "../services/manguito-keys.service";
 import { listKeyBlocks, clearKeyBlock } from "../services/manguito-key-guard.service";
 
 // ── Configuración › 🥭 Manguito Pro (solo admin) ──
@@ -30,6 +33,8 @@ function view() {
     monthlyCap: c.monthlyCap,
     usage: usageSummary(),
     keyBlocks: listKeyBlocks(),
+    ownerKeys: adminKeys().map(k => ({ ...k, key: "…" + k.key.slice(-4) })), // la key completa solo se ve al generarla
+    revoked: revokedList(),
     ...storeAdminView(),
   };
 }
@@ -57,6 +62,32 @@ router.post("/store", (req, res) => {
 router.post("/gift", (req, res) => {
   const err = giftToPhone(req.body?.phone, req.body?.usd);
   if (err) { res.status(400).json({ message: err }); return; }
+  res.json(view());
+});
+
+// Keys de Manguito Pro del dueño (para quien le compra directo): ilimitadas.
+// Solo aquí se ve la key completa (el panel es de admin).
+router.post("/owner-keys", (req, res) => {
+  const r = adminCreateKey(req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.status(201).json({ ...view(), created: r.key });
+});
+router.post("/owner-keys/:id/recharge", (req, res) => {
+  const r = adminRechargeKey(Number(req.params.id), req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json(view());
+});
+router.post("/owner-keys/:id/rotate", (req, res) => {
+  const r = adminRotateKey(Number(req.params.id));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json({ ...view(), created: r.key });
+});
+
+// Retirar / restaurar el acceso a Manguito Pro (por celular de cliente o por key).
+router.post("/access", (req, res) => {
+  const allowed = req.body?.allowed === true;
+  const r = setAccess({ keyId: Number(req.body?.keyId) || undefined, phone: req.body?.phone }, allowed, req.body?.zero === true);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.json(view());
 });
 

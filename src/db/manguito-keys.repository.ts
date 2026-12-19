@@ -1,5 +1,5 @@
 import { randomInt } from "crypto";
-import { db } from "./db";
+import { db, ensureColumn } from "./db";
 
 // ─────────────────────────────────────────────────────────────
 // MANGUITO PRO — keys de mayoristas. El mayorista compra una key con su
@@ -29,11 +29,27 @@ db.exec(`
   if (!cols.includes("mode")) db.exec(`ALTER TABLE ai_keys ADD COLUMN mode TEXT NOT NULL DEFAULT 'plan'`); // plan | credits
 }
 
+// Keys del dueño (vendidas directo, no por un mayorista): wholesaler_id = 0.
+// sale_soles = lo cobrado (solo registro); phone = celular opcional del cliente
+// (para que «retirar acceso» por celular también bloquee su key).
+ensureColumn("ai_keys", "sale_soles", "sale_soles TEXT NOT NULL DEFAULT ''");
+ensureColumn("ai_keys", "phone", "phone TEXT NOT NULL DEFAULT ''");
+// Acceso retirado a Manguito Pro. identity = id de cliente (>0) o de key (<0).
+// Las conversaciones y el saldo se conservan; restaurar lo deja como estaba.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_access_blocks (
+    identity   INTEGER PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+export const ADMIN_OWNER = 0;
+
 export type AiKey = {
   id: number; wholesalerId: number; key: string; label: string; status: "active" | "off"; mode: "plan" | "credits";
-  createdAt: string; updatedAt: string; lastLoginAt: string | null;
+  createdAt: string; updatedAt: string; lastLoginAt: string | null; saleSoles: string; phone: string;
 };
-const COLS = `id, wholesaler_id AS wholesalerId, key, label, status, mode, created_at AS createdAt, updated_at AS updatedAt, last_login_at AS lastLoginAt`;
+const COLS = `id, wholesaler_id AS wholesalerId, key, label, status, mode, created_at AS createdAt, updated_at AS updatedAt, last_login_at AS lastLoginAt, sale_soles AS saleSoles, phone`;
 
 /** Id que usa el chat para esta key (negativo: nunca choca con un cliente). */
 export const keyIdentity = (keyId: number): number => -keyId;
@@ -64,6 +80,26 @@ export function findKey(key: string): AiKey | null {
 
 export function listKeys(wholesalerId: number): AiKey[] {
   return db.prepare(`SELECT ${COLS} FROM ai_keys WHERE wholesaler_id = ? ORDER BY id DESC`).all(wholesalerId) as AiKey[];
+}
+
+export function listAdminKeys(): AiKey[] { return listKeys(ADMIN_OWNER); }
+
+export function isBlocked(identity: number): boolean {
+  return !!db.prepare(`SELECT 1 FROM ai_access_blocks WHERE identity = ?`).get(identity);
+}
+export function setBlocked(identity: number, blocked: boolean): void {
+  if (blocked) db.prepare(`INSERT OR IGNORE INTO ai_access_blocks (identity) VALUES (?)`).run(identity);
+  else db.prepare(`DELETE FROM ai_access_blocks WHERE identity = ?`).run(identity);
+}
+export function blockedIdentities(): number[] {
+  return (db.prepare(`SELECT identity FROM ai_access_blocks ORDER BY created_at DESC`).all() as { identity: number }[]).map(r => r.identity);
+}
+export function keysByPhone(phone: string): AiKey[] {
+  if (!phone) return [];
+  return db.prepare(`SELECT ${COLS} FROM ai_keys WHERE phone = ?`).all(phone) as AiKey[];
+}
+export function setKeyMeta(id: number, saleSoles: string, phone: string): void {
+  db.prepare(`UPDATE ai_keys SET sale_soles = ?, phone = ? WHERE id = ?`).run(saleSoles, phone, id);
 }
 
 export function createKey(wholesalerId: number, label: string): AiKey {
