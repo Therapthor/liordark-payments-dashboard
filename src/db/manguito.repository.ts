@@ -330,7 +330,7 @@ export type UsageSource = "plan" | "credits" | "free";
 
 /** Guarda el gasto; si salió de los créditos, los descuenta (nunca bajan de 0). */
 export const logUsage = db.transaction((u: {
-  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage" | "digest"; tier?: string; model: string; credId?: string;
+  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage" | "digest" | "media" | "read"; tier?: string; model: string; credId?: string;
   inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUsd: number; source?: UsageSource;
 }): void => {
   db.prepare(`

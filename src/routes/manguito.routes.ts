@@ -15,6 +15,7 @@ import {
 import { createShareFor, mySharesView, removeShare, continueShare, SHARE_TOKEN_RE } from "../services/manguito-share.service";
 import type { AiUser } from "../services/manguito-keys.service";
 import { getKey } from "../db/manguito-keys.repository";
+import mediaRoutes from "./manguito-media.routes";
 
 // ─────────────────────────────────────────────────────────────
 // /api/store/ai — Manguito Pro para el cliente (va DESPUÉS de
@@ -49,6 +50,9 @@ function cleanName(v: unknown): string {
 function customerOf(req: unknown): AiUser | null {
   return ((req as { aiUser?: AiUser }).aiUser) ?? null;
 }
+
+// Imágenes, videos y lectura de audio/video (motores externos).
+router.use("/media", mediaRoutes);
 
 router.get("/access", (req, res) => {
   const c = customerOf(req);

@@ -288,6 +288,8 @@
     if (a) a.hidden = !a.hidden;
   });
   if (window.MangoSVG) window.MangoSVG.bind(toast);
+  // Imágenes, videos y lectura con motores externos (manguito-media.js).
+  if (window.MangoMedia) window.MangoMedia.bind({ state, toast, openConversation, loadConversations, refreshMeter, scrollToEnd, renderThumbs, userMessageEl });
   document.addEventListener("click", e => {
     const code = e.target.closest("[data-copy-code]");
     if (code) { copyText(codeText(code.closest(".mg-code"))); return; }
