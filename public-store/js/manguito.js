@@ -1116,7 +1116,9 @@
         <ul>
           <li>Úsalo cuando quieras: hoy, mañana o en un solo día</li>
           <li>Los créditos no vencen: recarga solo cuando se acaben</li>
-          <li>Modelos de Claude automáticos: usa el mejor en cada tarea</li>
+          <li>🧠 <b>Claude</b> escribe, analiza y programa contigo</li>
+          <li>🎨 <b>ChatGPT</b> crea tus imágenes con solo pedirlas</li>
+          <li>🎬 <b>Gemini</b> hace videos y lee tus documentos</li>
           <li>Ves cuánto te queda y a qué ritmo gastas</li>
           <li>Uso personal y privado: nadie más tiene acceso a tus chats</li>
         </ul>

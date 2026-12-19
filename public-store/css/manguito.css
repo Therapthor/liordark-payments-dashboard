@@ -1263,3 +1263,5 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
 
 /* Una sola calidad de imagen: el selector Normal/HD ya no se muestra. */
 #mgm-q { display: none !important; }
+
+.mg-cover-sub b { color: var(--text); font-weight: 800; }
