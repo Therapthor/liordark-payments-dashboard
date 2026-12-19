@@ -177,7 +177,7 @@ function candidates(provider?: Provider): MediaKey[] {
 // ── Llamadas a proveedores ──
 
 class ProviderError extends Error {
-  constructor(public kind: FailKind | "client" | "server", message: string) { super(message); }
+  constructor(public kind: FailKind | "client" | "server", message: string, public detail = "", public policy = false) { super(message); }
 }
 
 async function http(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -190,15 +190,19 @@ async function http(url: string, init: RequestInit, timeoutMs: number): Promise<
 
 /** Clasifica una respuesta con error del proveedor (sin incluir la clave ni el cuerpo completo). */
 async function failFrom(res: Response): Promise<ProviderError> {
-  let body = "";
-  try { body = (await res.text()).slice(0, 600).toLowerCase(); } catch { /* nada */ }
+  let raw = "";
+  try { raw = (await res.text()).slice(0, 600); } catch { /* nada */ }
+  const body = raw.toLowerCase();
+  // Para los registros: solo el código y el mensaje del proveedor (nunca la clave).
+  let detail = "";
+  try { const j = JSON.parse(raw); const e = j?.error ?? j; detail = [e?.code, e?.status, e?.type, e?.message].filter(Boolean).join(" · ").slice(0, 220); } catch { detail = raw.replace(/\s+/g, " ").slice(0, 160); }
   const quota = /insufficient_quota|billing|exceeded your current quota|quota|credit|balance|payment/.test(body);
   if (res.status === 401 || res.status === 403 && !quota) return new ProviderError("badkey", "La clave fue rechazada.");
   if (res.status === 402 || (res.status === 429 && quota) || (res.status === 403 && quota)) return new ProviderError("noquota", "La clave se quedó sin créditos.");
   if (res.status === 429) return new ProviderError("rate", "El motor está saturado ahora.");
   if (res.status >= 500) return new ProviderError("server", "El motor tuvo un problema.");
-  if (/safety|moderation|content_policy|policy|blocked/.test(body)) return new ProviderError("client", "El motor rechazó el pedido por sus reglas de contenido. Cambia la descripción.");
-  return new ProviderError("client", `El motor rechazó el pedido (${res.status}).`);
+  if (/safety|moderation|content_policy|blocked/.test(body)) return new ProviderError("client", "El motor rechazó el pedido por sus reglas de contenido. Cambia la descripción.", detail, true);
+  return new ProviderError("client", `El motor rechazó el pedido (${res.status}).`, `${res.status} ${detail}`);
 }
 
 const bearer = (k: MediaKey) => ({ Authorization: `Bearer ${k.secret}` });
@@ -208,19 +212,29 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 type Ref = { buf: Buffer; mime: string } | null;
 type Out = { buf: Buffer; mime: string; model: string };
 
+/** Forma pedida en el texto: vertical (celular, historia) u horizontal (banner, portada). */
+function shapeOf(prompt: string): "vertical" | "horizontal" | "cuadrada" {
+  if (/\b(vertical|historia|story|stories|reel|tiktok|retrato vertical|fondo de (pantalla|celular)|wallpaper de celular|9:16|portrait)\b/i.test(prompt)) return "vertical";
+  if (/\b(horizontal|banner|portada|panor[aá]mic[ao]|paisaje ancho|16:9|landscape|youtube)\b/i.test(prompt)) return "horizontal";
+  return "cuadrada";
+}
+const OPENAI_SIZE = { vertical: "1024x1536", horizontal: "1536x1024", cuadrada: "1024x1024" } as const;
+const GEMINI_ASPECT = { vertical: "9:16", horizontal: "16:9", cuadrada: "1:1" } as const;
+
 async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref, hd = false): Promise<Out> {
   const quality = hd ? "high" : "medium";
+  const size = OPENAI_SIZE[shapeOf(prompt)];
   const model = cfg.models.openaiImage;
   let res: Response;
   if (ref) {
     const fd = new FormData();
-    fd.append("model", model); fd.append("prompt", prompt); fd.append("size", "1024x1024"); fd.append("quality", quality);
+    fd.append("model", model); fd.append("prompt", prompt); fd.append("size", size); fd.append("quality", quality);
     fd.append("image", new Blob([new Uint8Array(ref.buf)], { type: ref.mime }), "referencia." + (ref.mime === "image/png" ? "png" : "jpg"));
     res = await http(`${openaiBase()}/v1/images/edits`, { method: "POST", headers: bearer(k), body: fd }, 180_000);
   } else {
     res = await http(`${openaiBase()}/v1/images/generations`, {
       method: "POST", headers: { ...bearer(k), "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt, size: "1024x1024", quality, n: 1 }),
+      body: JSON.stringify({ model, prompt, size, quality, n: 1 }),
     }, 180_000);
   }
   if (!res.ok) throw await failFrom(res);
@@ -236,7 +250,7 @@ async function geminiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref)
   if (ref) parts.push({ inlineData: { mimeType: ref.mime, data: ref.buf.toString("base64") } });
   const res = await http(`${geminiBase()}/v1beta/models/${model}:generateContent`, {
     method: "POST", headers: { ...gkey(k), "Content-Type": "application/json" },
-    body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ["IMAGE", "TEXT"] } }),
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ["IMAGE", "TEXT"], imageConfig: { aspectRatio: GEMINI_ASPECT[shapeOf(prompt)] } } }),
   }, 180_000);
   if (!res.ok) throw await failFrom(res);
   const j: any = await res.json().catch(() => ({}));
@@ -436,7 +450,9 @@ export function startGeneration(customerId: number, opts: { kind: "image" | "vid
 async function runGeneration(job: Job, kind: "image" | "video", prompt: string, price0: number, hd: boolean, ref: Ref, convId: number): Promise<void> {
   const cfg = mediaCfg();
   let out: Out | null = null, used: MediaKey | null = null, lastErr = "";
-  for (const k of candidates(kind === "video" ? "gemini" : undefined)) {
+  // Imágenes: primero ChatGPT y, si falla, Gemini. Videos: Gemini.
+  const order = kind === "video" ? candidates("gemini") : [...candidates("openai"), ...candidates("gemini")];
+  for (const k of order) {
     try {
       if (kind === "image") out = k.provider === "openai" ? await openaiImage(k, cfg, prompt, ref, hd) : await geminiImage(k, cfg, prompt, ref);
       else out = k.provider === "openai" ? await openaiVideo(k, cfg, prompt, s => { job.phase = s; }) : await geminiVideo(k, cfg, prompt, s => { job.phase = s; });
@@ -445,9 +461,10 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
     } catch (e: any) {
       if (e instanceof ProviderError) {
         lastErr = e.message;
+        console.warn(`⚠️ Manguito ${kind} (${k.provider}): ${e.kind}${e.detail ? " · " + e.detail : ""}`);
         if (e.kind === "noquota" || e.kind === "badkey" || e.kind === "rate") { patchKey(k.id, { failedAt: Date.now(), failKind: e.kind }); continue; }
-        if (e.kind === "client") { fail(job, e.message); return; }
-        continue; // server: probar la siguiente
+        if (e.kind === "client" && e.policy) { fail(job, e.message); return; }
+        continue; // otro rechazo o problema del motor: probar el siguiente
       }
       lastErr = "Error inesperado.";
     }
