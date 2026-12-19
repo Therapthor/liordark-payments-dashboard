@@ -4,7 +4,7 @@
 .co-head h3 { color: #fff; margin: 0; font-size: 20px; }
 .co-head .modal-x { background: rgba(255,255,255,.14); color: #fff; }
 .co-body { padding: 20px 24px 24px; overflow-y: auto; background: #f6f1e7; flex: 1; }
-.co-box, .co-sheet { background: #fff; border: 1px solid #ece3d2; border-radius: 18px; padding: 16px 18px; box-shadow: 0 2px 10px rgba(59,38,22,.06); }
+.co-box, .co-right { background: #fff; border: 1px solid #ece3d2; border-radius: 18px; padding: 16px 18px; box-shadow: 0 2px 10px rgba(59,38,22,.06); }
 .co-lbl { display: block; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #7a6650; margin-bottom: 10px; }
 .co-input { width: 100%; box-sizing: border-box; font-size: 18px; padding: 12px 14px; border: 1.5px solid #e4d9c4; border-radius: 12px; background: #fffdf8; }
 .co-input:focus { outline: none; border-color: #f5a623; box-shadow: 0 0 0 3px rgba(245,166,35,.2); }
@@ -51,15 +51,24 @@
 .co-go:disabled { background: #e6dccb; color: #9a8c76; box-shadow: none; cursor: not-allowed; }
 .co-cancel { display: block; width: 100%; margin-top: 8px; padding: 10px; border: 0; background: transparent; color: #7a6650; font-weight: 600; cursor: pointer; font-size: 14px; }
 
+.co-head .modal-x { position: static; flex: none; }
+.co-bar { padding-top: 2px; }
 @media (max-width: 820px) {
-  .co-cols { grid-template-columns: 1fr; gap: 14px; }
-  .co-head { padding: 14px 16px; }
-  .co-body { padding: 14px 14px 12px; }
+  #combo-order-modal .co-card { padding: 0; gap: 0; border-radius: 24px 24px 0 0; }
+  #combo-order-modal .co-card > .mp-sheet-handle { margin: 0; height: 14px; background: #3b2616; }
+  .co-cols { grid-template-columns: 1fr; gap: 14px; margin-top: 16px; }
+  .co-head { padding: 14px 18px; width: 100%; box-sizing: border-box; }
+  .co-body { padding: 14px 14px 0; }
   .co-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .co-right { position: static; }
-  /* La hoja de resumen queda fija abajo con el botón grande */
-  .co-sheet { position: sticky; bottom: -12px; margin: 0 -14px -12px; border-radius: 22px 22px 0 0; border: 0; box-shadow: 0 -8px 24px rgba(59,38,22,.18); padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); max-height: 62vh; overflow-y: auto; }
+  .co-right { position: static; background: transparent; border: 0; box-shadow: none; padding: 0; }
+  .co-sheet { background: #fff; border: 1px solid #ece3d2; border-radius: 18px; padding: 14px 16px; box-shadow: 0 2px 10px rgba(59,38,22,.06); margin-bottom: 150px; }
+  /* Barra fija abajo: total + botón */
+  .co-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: #fff; box-shadow: 0 -6px 20px rgba(59,38,22,.14); padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .co-total { border-top: 0; margin: 0; padding: 4px 0 8px; }
+  .co-go { min-height: 50px; }
   .co-cancel { display: none; }
+  /* La barra de navegación del panel se oculta mientras la ventana está abierta */
+  body:has(#combo-order-modal:not([hidden])) .mp-tabbar { display: none !important; }
 }
 #combo-order-modal .co-total { flex-direction: row !important; align-items: center; text-align: left; }
 #combo-order-modal .co-money { flex-direction: row !important; }
