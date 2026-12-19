@@ -37,8 +37,8 @@ export type MediaCfg = {
 export const DEFAULT_CFG: MediaCfg = {
   imageUsd: 2, videoUsd: 10, videoSeconds: 8, readInPerM: 1, readOutPerM: 2.5,
   models: {
-    openaiImage: "gpt-image-1", openaiVideo: "sora-2",
-    geminiImage: "gemini-2.5-flash-image", geminiRead: "gemini-2.5-flash", geminiVideo: "veo-3.0-generate-001",
+    openaiImage: "gpt-image-1.5", openaiVideo: "sora-2", // Sora 2 (API de OpenAI) se apagó en sep-2026: el video va solo por Gemini
+    geminiImage: "gemini-2.5-flash-image", geminiRead: "gemini-2.5-flash", geminiVideo: "veo-3.1-fast-generate-preview",
   },
 };
 const COOLDOWN: Record<FailKind, number> = { noquota: 30 * 60e3, badkey: 6 * 3600e3, rate: 2 * 60e3 };
@@ -156,7 +156,7 @@ function active(provider?: Provider): MediaKey[] {
 export function mediaAvailability() {
   const cfg = mediaCfg();
   return {
-    image: active().length > 0, video: active().length > 0, read: active("gemini").length > 0,
+    image: active().length > 0, video: active("gemini").length > 0, read: active("gemini").length > 0,
     imageUsd: cfg.imageUsd, videoUsd: cfg.videoUsd, videoSeconds: cfg.videoSeconds,
   };
 }
@@ -408,7 +408,7 @@ export function startGeneration(customerId: number, opts: { kind: "image" | "vid
   if (busy.has(customerId)) return { ok: false, status: 429, message: "Ya estás creando algo. Espera a que termine." };
   const cfg = mediaCfg();
   const price = opts.kind === "image" ? cfg.imageUsd : cfg.videoUsd;
-  if (!candidates().length) return { ok: false, status: 503, message: UNAVAILABLE, code: "engine_unavailable" };
+  if (!candidates(opts.kind === "video" ? "gemini" : undefined).length) return { ok: false, status: 503, message: UNAVAILABLE, code: "engine_unavailable" };
   if (creditsOf(customerId) < price) {
     return { ok: false, status: 402, message: `Necesitas al menos US$ ${price.toFixed(2)} en créditos para ${opts.kind === "image" ? "crear una imagen" : "crear un video"}. Recarga y vuelve a intentar.`, code: "no_credits" };
   }
@@ -428,7 +428,7 @@ export function startGeneration(customerId: number, opts: { kind: "image" | "vid
 async function runGeneration(job: Job, kind: "image" | "video", prompt: string, price: number, ref: Ref, convId: number): Promise<void> {
   const cfg = mediaCfg();
   let out: Out | null = null, used: MediaKey | null = null, lastErr = "";
-  for (const k of candidates()) {
+  for (const k of candidates(kind === "video" ? "gemini" : undefined)) {
     try {
       if (kind === "image") out = k.provider === "openai" ? await openaiImage(k, cfg, prompt, ref) : await geminiImage(k, cfg, prompt, ref);
       else out = k.provider === "openai" ? await openaiVideo(k, cfg, prompt, s => { job.phase = s; }) : await geminiVideo(k, cfg, prompt, s => { job.phase = s; });

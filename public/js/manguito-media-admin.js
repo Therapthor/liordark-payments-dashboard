@@ -12,7 +12,7 @@
     return m < 1 ? "recién" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`;
   };
   const MODELS = [
-    ["openaiImage", "OpenAI · imagen"], ["openaiVideo", "OpenAI · video"],
+    ["openaiImage", "OpenAI · imagen"], 
     ["geminiImage", "Gemini · imagen"], ["geminiRead", "Gemini · lectura (audio/video)"], ["geminiVideo", "Gemini · video"],
   ];
   const msg = t => { const m = $("mgm-msg"); if (m) m.textContent = t || ""; };
