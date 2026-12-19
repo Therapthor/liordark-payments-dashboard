@@ -2,7 +2,7 @@
 #combo-order-modal .co-card { max-width: 1040px; width: calc(100% - 24px); padding: 0; gap: 0; overflow: hidden; overflow: clip; display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); background: var(--mp-page, #FFF8EC); border-radius: 28px; }
 .co-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 26px 16px; background: var(--mp-page, #FFF8EC); border-bottom: 1px solid var(--mp-line, #F0E2C8); }
 .co-head h3 { margin: 0; font-family: var(--mp-display); font-weight: 700; font-size: 22px; color: var(--mp-ink, #2B1B0E); }
-.co-head .modal-x { position: static; flex: none; }
+.co-head .modal-x { position: relative; top: auto; right: auto; flex: none; }
 .co-body { padding: 20px 26px 26px; overflow-y: auto; flex: 1; }
 .co-box, .co-right { background: var(--mp-card, #fff); border: 1px solid var(--mp-line, #F0E2C8); border-radius: 22px; padding: 16px 18px; box-shadow: var(--mp-shadow-sm); }
 .co-lbl { display: block; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--mp-muted, #8A6E4B); margin-bottom: 10px; text-align: left; }
