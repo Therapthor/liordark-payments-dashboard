@@ -78,7 +78,7 @@
         <label class="mgp-label">Precios para el cliente (en soles, S/)</label>
         <div class="mgp-caps">
           <label>Imagen normal <input id="mgi-imageUsd" type="number" step="0.01" min="0.01" /></label>
-          <label>Imagen HD <input id="mgi-imageHdUsd" type="number" step="0.01" min="0.01" /></label>
+          <label hidden>Imagen HD <input id="mgi-imageHdUsd" type="number" step="0.01" min="0.01" /></label>
           <label>Video (por clip) <input id="mgi-videoUsd" type="number" step="0.01" min="0.01" /></label>
           <label>Segundos por video <input id="mgi-videoSeconds" type="number" step="1" min="2" max="30" /></label>
         </div>
