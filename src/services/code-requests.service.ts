@@ -11,7 +11,7 @@ import {
 } from "./codes-lookup.service";
 import { laneIdOf, laneIsSlow } from "./codes-lanes";
 import { OZARK_ID, OZARK_EVERY_MS, OZARK_MARGIN_MS } from "./ozark.service";
-import { alertClientWaiting, logCodeEvent } from "./codes-brain.service";
+import { alertClientWaiting, logCodeEvent, recentBrokenSource } from "./codes-brain.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
 // ─────────────────────────────────────────────────────────────
@@ -224,6 +224,7 @@ type Outcome =
   | { state: "found"; result: CodeLookupResult; value: string }
   | { state: "not_found" | "old" | "problem" | "not_login"; note: string; message: string };
 
+export const FAILED_NOTE = "No pudimos obtener tu código por ahora; ya avisamos a soporte. Vuelve a intentarlo en unos minutos o escríbenos por WhatsApp.";
 const NOT_LOGIN_NOTE = "Llegó un correo que no es de inicio de sesión. Pide el código o link de inicio de sesión en la app y espera aquí.";
 
 function evaluate(req: CodeRequestRow, result: CodeLookupResult, problem: { message: string } | null): Outcome {
@@ -269,8 +270,10 @@ function actionFor(req: CodeRequestRow): string | undefined {
 
 async function checkRequest(req: CodeRequestRow): Promise<void> {
   let result: CodeLookupResult = { found: false, kind: null, value: null };
-  let problem: { message: string } | null = null;
-  try {
+  let problem: { message: string; permanent?: boolean } | null = null;
+  const knownBroken = recentBrokenSource(req.sourceId, req.email);
+  if (knownBroken) problem = { message: knownBroken, permanent: true };
+  else try {
     result = await withLookupContext({ origin: "cliente", accountId: req.accountId },
       () => lookupCodeAction(req.sourceId, req.email, actionFor(req)));
   } catch (err) {
@@ -278,6 +281,21 @@ async function checkRequest(req: CodeRequestRow): Promise<void> {
   }
   const current = getRequest(req.token);
   if (!current || current.status !== "searching") return;
+  // Error permanente (p. ej. link de bandeja 404): no tiene sentido reintentar
+  // cada 8 s. Se cierra el pedido con aviso claro; el dueño ya recibió UNA alerta.
+  if (problem?.permanent) {
+    update(req.token, {
+      status: "unresolved", attempts: current.attempts + 1, last_check_at: sqlNow(), last_state: "problem",
+      last_message: problem.message.slice(0, 300), note: FAILED_NOTE,
+    });
+    logCodeEvent({
+      sourceId: req.sourceId, email: req.email, accountId: req.accountId, origin: "cliente", status: "client_waiting",
+      message: `Pedido cerrado: la fuente falla de forma permanente (${problem.message.slice(0, 160)})`,
+    });
+    const closed = getRequest(req.token);
+    if (closed) announce(closed);
+    return;
+  }
   const outcome = evaluate(current, result, problem);
   if (outcome.state === "found") {
     const r = outcome.result;

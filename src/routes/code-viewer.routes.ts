@@ -12,7 +12,7 @@ import {
   type CodeLookupResult, type LookupOrigin,
 } from "../services/codes-lookup.service";
 import {
-  codeWaitMinutes, ensureCodeRequest, markClientSeen, rushRequest, searchAgain, closeCodeRequest, isChecking, foundHtml, foundApproval, foundAutoApproved,
+  codeWaitMinutes, ensureCodeRequest, markClientSeen, rushRequest, searchAgain, closeCodeRequest, isChecking, FAILED_NOTE, foundHtml, foundApproval, foundAutoApproved,
 } from "../services/code-requests.service";
 import { getCurrentTotp } from "../utils/totp.util";
 
@@ -209,6 +209,8 @@ codeLinkRoutes.post("/:token/check", async (req, res) => {
       ...(approval ? { approval } : {}),
       ...(r.foundKind === "link" && foundAutoApproved(link.token) ? { autoApproved: true } : {}),
     };
+  } else if (r.status === "unresolved" && r.lastState === "problem" && r.note === FAILED_NOTE) {
+    body = { status: "failed", note: r.note };
   } else {
     body = { status: "waiting", note: r.note, checking: isChecking(link.token) || !r.lastCheckAt };
   }

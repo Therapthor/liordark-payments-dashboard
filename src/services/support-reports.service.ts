@@ -1,5 +1,5 @@
 import { db } from "../db/db";
-import { snapshotReplaceSource, listSharedProfileChoices, suggestSharedProfile } from "../db/access.repository";
+import { snapshotReplaceSource, listSharedProfileChoices, suggestSharedProfile, providerRenewalProfileOf, markActivationDone } from "../db/access.repository";
 import { recordAccountChange, undoAccountChange, type NewPlace } from "../db/account-undo.repository";
 import {
   listAccountsByClientPhone, getActiveAccountForClient, getAccountById, listAccountsWithFreeProfiles,
@@ -357,6 +357,20 @@ export function resolveTicketProviderRenewed(id: number): { ok: true; ticket: Su
   const message = `✅ Tu renovación de ${platformTitle(before.platform)} ya está activa.`;
   const ticket = markSupportTicketResolved(id, "renewed", message);
   return ticket ? { ok: true, ticket, message } : { ok: false, message: "No se pudo cerrar el pendiente." };
+}
+
+/** «✅ Renovada» en Pedidos pendientes (renovación de Spotify): igual que
+ *  «Ya la renové» de Soportes — suma los días al cliente, renueva la cuenta
+ *  y le avisa. Devuelve false si ese pendiente no es una renovación de proveedor. */
+export function completeProviderRenewalPending(accountId: number): { handled: false } | { handled: true; ok: boolean; message: string } {
+  const profileId = providerRenewalProfileOf(accountId);
+  if (!profileId) return { handled: false };
+  const profile = getProfileById(profileId);
+  if (!profile) { markActivationDone(accountId); return { handled: true, ok: false, message: "La cuenta del cliente ya no está en Accesos: súmale los días a mano." }; }
+  if (!applyProfileRenewal(profileId, { now: true })) return { handled: true, ok: false, message: "No se pudo sumar los días: revísalo en Accesos." };
+  if (isSingleBrainPlatform((db.prepare(`SELECT platform FROM access_accounts WHERE id = ?`).get(profile.accountId) as { platform: string } | undefined)?.platform)) { try { markProviderRenewed(profile.accountId); } catch { /* la fecha del cliente ya quedó */ } }
+  markActivationDone(accountId);
+  return { handled: true, ok: true, message: "Renovada." };
 }
 
 /** «Restablecer límite» (reporte de códigos del mayorista): las consultas de

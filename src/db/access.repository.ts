@@ -1005,7 +1005,19 @@ export function markActivationPending(accountId: number): void {
 }
 
 export function markActivationDone(accountId: number): void {
-  db.prepare(`UPDATE access_accounts SET activation_pending = 0, activation_prev = NULL, updated_at = datetime('now') WHERE id = ?`).run(accountId);
+  db.prepare(`UPDATE access_accounts SET activation_pending = 0, activation_prev = NULL, renewal_profile_id = NULL, updated_at = datetime('now') WHERE id = ?`).run(accountId);
+}
+
+/** Renovación pagada de Spotify: queda en «Pedidos pendientes» (no en Soportes)
+ *  hasta que el dueño la renueve con el proveedor y la marque «✅ Renovada». */
+export function markProviderRenewalPending(accountId: number, profileId: number): void {
+  db.prepare(`UPDATE access_accounts SET activation_pending = 1, renewal_profile_id = ?, updated_at = datetime('now') WHERE id = ?`).run(profileId, accountId);
+}
+
+/** Perfil del cliente de una renovación de proveedor pendiente (null si no es de ese tipo). */
+export function providerRenewalProfileOf(accountId: number): number | null {
+  const r = db.prepare(`SELECT renewal_profile_id AS pid FROM access_accounts WHERE id = ? AND activation_pending = 1`).get(accountId) as { pid: number | null } | undefined;
+  return r?.pid ?? null;
 }
 
 /** Antes de renovar una cuenta de activación manual: guarda cómo estaba, para poder deshacerlo. */
@@ -1023,8 +1035,13 @@ export function saveActivationPrev(accountId: number): void {
  */
 export const discardPendingActivation = db.transaction((accountId: number, planDaysOf: (platform: string, months: number | null) => number):
   { ok: true; action: "deleted" | "reverted" } | { ok: false; message: string } => {
-  const a = db.prepare(`SELECT id, platform, expires_at, plan_months, activation_pending, activation_prev, created_at FROM access_accounts WHERE id = ?`).get(accountId) as any;
+  const a = db.prepare(`SELECT id, platform, expires_at, plan_months, activation_pending, activation_prev, renewal_profile_id, created_at FROM access_accounts WHERE id = ?`).get(accountId) as any;
   if (!a || !a.activation_pending) return { ok: false, message: "Ese pedido ya no está pendiente." };
+  // Renovación de proveedor (Spotify): los días aún no se sumaron → solo se quita el pendiente.
+  if (a.renewal_profile_id) {
+    db.prepare(`UPDATE access_accounts SET activation_pending = 0, renewal_profile_id = NULL, updated_at = datetime('now') WHERE id = ?`).run(accountId);
+    return { ok: true, action: "reverted" };
+  }
   if (a.activation_prev) {
     let prev: any = null;
     try { prev = JSON.parse(a.activation_prev); } catch { /* dato dañado: se trata como sin copia */ }
@@ -1063,11 +1080,16 @@ export type PendingActivation = {
   wholesaler:  boolean;
   /** Renovación pagada por un mayorista: el dueño la renueva con el proveedor. */
   wsRenewal:   boolean;
+  /** Renovación pagada (Spotify): se renueva con el proveedor y al marcarla se suman los días. */
+  providerRenewal: boolean;
+  /** Fecha actual del cliente y la nueva (si es renovación de proveedor). */
+  currentDate: string | null;
+  newDate:     string | null;
 };
 
 export function listPendingActivations(): PendingActivation[] {
   const accounts = db.prepare(`
-    SELECT id, platform, email, password, expires_at, plan_months, created_at, activation_prev,
+    SELECT id, platform, email, password, expires_at, plan_months, created_at, activation_prev, renewal_profile_id,
       EXISTS(SELECT 1 FROM access_profiles p WHERE p.account_id = access_accounts.id AND p.wholesaler_id IS NOT NULL) AS ws
     FROM access_accounts
     WHERE activation_pending = 1
@@ -1078,7 +1100,15 @@ export function listPendingActivations(): PendingActivation[] {
     const phones = (db.prepare(`
       SELECT DISTINCT client_phone FROM access_profiles WHERE account_id = ? AND client_phone != ''
     `).all(a.id) as any[]).map(r => r.client_phone);
+    let currentDate: string | null = null, newDate: string | null = null;
+    if (a.renewal_profile_id) {
+      const pr = db.prepare(`SELECT expires_override AS ov FROM access_profiles WHERE id = ?`).get(a.renewal_profile_id) as { ov: string | null } | undefined;
+      currentDate = pr?.ov || a.expires_at || null;
+      const today = limaTodayISOLocal();
+      newDate = addDaysISOLocal(currentDate && currentDate >= today ? currentDate : today, 30);
+    }
     return {
+      providerRenewal: !!a.renewal_profile_id, currentDate, newDate,
       accountId:    a.id,
       platform:     a.platform,
       email:        a.email,
