@@ -1365,6 +1365,34 @@
               <div class="mgp-actions"><button class="btn-secondary" type="submit">Regalar</button></div>
               <p class="text-muted" id="mgs-msg2"></p>
             </form>
+            <div class="mgp-gift" id="mgk-box">
+              <p class="mgp-label">🔑 Keys para tus clientes (sin límite)</p>
+              <p class="text-muted mgp-help">Para quien te compra directo y tú se lo das a su cliente por WhatsApp. El cliente entra en liordark.com/manguito/ y pega la key. Es un saldo de créditos recargable.</p>
+              <form id="mgk-form" autocomplete="off">
+                <div class="mgp-caps">
+                  <label>Etiqueta (comprador o cliente)<input id="mgk-label" type="text" maxlength="60" placeholder="Ej.: Juan - tienda" /></label>
+                  <label>Paquete<select id="mgk-pack"></select></label>
+                  <label>Créditos (US$) si no eliges paquete<input id="mgk-usd" type="number" min="0" step="0.5" placeholder="Ej.: 5" /></label>
+                  <label>Cobrado en S/ (solo registro)<input id="mgk-soles" type="number" min="0" step="0.1" placeholder="Opcional" /></label>
+                  <label>Celular del cliente (opcional)<input id="mgk-phone" type="tel" placeholder="Para retirar su acceso por celular" /></label>
+                </div>
+                <div class="mgp-actions"><button class="btn-primary" type="submit">🔑 Generar key</button></div>
+                <p class="text-muted" id="mgk-msg"></p>
+              </form>
+              <div id="mgk-created" hidden></div>
+              <ul class="mgp-keys" id="mgk-list"></ul>
+            </div>
+            <form id="mgk-access" class="mgp-gift" autocomplete="off">
+              <p class="mgp-label">🚫 Retirar acceso a Manguito Pro</p>
+              <p class="text-muted mgp-help">El cliente deja de poder usarlo (sus conversaciones se guardan). También bloquea las keys ligadas a ese celular.</p>
+              <div class="mgp-caps">
+                <label>Celular del cliente<input id="mgk-a-phone" type="tel" placeholder="9XXXXXXXX" /></label>
+              </div>
+              <label class="mgp-check"><input id="mgk-a-zero" type="checkbox" /> Poner su saldo en 0 (queda registrado como ajuste)</label>
+              <div class="mgp-actions"><button class="btn-secondary" type="submit">🚫 Retirar acceso</button></div>
+              <p class="text-muted" id="mgk-msg2"></p>
+              <ul class="mgp-keys" id="mgk-revoked"></ul>
+            </form>
           </div>
         </div>
 
@@ -2763,7 +2791,7 @@
 
   <script src="vendor/chart.umd.js"></script>
   <script src="js/phone-search.js"></script>
-  <script src="js/access.js?v=panelcod1"></script>
+  <script src="js/access.js?v=panelcod2"></script>
   <script src="js/cat.js"></script>
   <script src="js/codes.js"></script>
   <script src="js/codes-inbox.js"></script>
@@ -2790,8 +2818,8 @@
   <script src="js/mango-views.js"></script>
   <script src="js/rest.js"></script>
   <script src="js/marketing.js"></script>
-  <script src="js/manguito-admin.js"></script>
-  <script src="js/manguito-media-admin.js"></script>
+  <script src="js/manguito-admin.js?v=keys1"></script>
+  <script src="js/manguito-media-admin.js?v=1"></script>
   <script src="js/soporte-ia-admin.js"></script>
   <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>
@@ -2799,6 +2827,6 @@
   <script src="js/directos-admin.js"></script>
   <script src="js/temporadas-admin.js"></script>
   <script src="js/prorrateo-admin.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/app.js?v=renospot1"></script>
 </body>
 </html>

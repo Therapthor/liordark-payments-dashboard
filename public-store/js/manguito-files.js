@@ -154,7 +154,7 @@
   }
 
   // ── Texto ──
-  const TEXT_EXT = /\.(txt|text|md|markdown|csv|tsv|json|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|java|c|h|cpp|hpp|cs|php|rb|go|rs|kt|swift|dart|sql|ya?ml|toml|ini|cfg|conf|log|sh|bat|ps1|r|m|tex|srt|vtt|rtf|vue|svelte)$/i;
+  const TEXT_EXT = /\.(txt|text|md|markdown|csv|tsv|json|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|java|c|h|cpp|hpp|cs|php|rb|go|rs|kt|swift|dart|sql|ya?ml|toml|ini|cfg|conf|log|sh|bat|ps1|r|m|tex|srt|vtt|rtf|vue|svelte|jsonl|ndjson|ipynb|rst|org|adoc|properties|env|gradle|lua|pl|pm|scala|groovy|clj|ex|exs|erl|hs|jl|f90|vb|vbs|asm|pas|zig|nim|sol|graphql|gql|proto|scss|sass|less|svg|php[0-9]?|aspx?|jsp|cshtml|razor|tf|hcl|dockerfile|makefile|cmake|lock|diff|patch|ics|vcf|bib|nfo|lrc|sub|ass|gcode|plist|manifest)$/i;
   async function readText(file) {
     const buf = await file.arrayBuffer();
     try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
@@ -482,6 +482,9 @@
     const isZip = head[0] === 0x50 && head[1] === 0x4b && head[2] === 3 && head[3] === 4;
     const isCfb = head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0;
     const isRtf = /^\s*\{\\rtf/.test(headStr);
+    const mime = file.type || "";
+    if (/^audio\//.test(mime) || /\.(mp3|wav|m4a|aac|ogg|opus|flac|wma|amr)$/i.test(name)) throw userErr(`«${name}» es un audio y desde aquí no puedo escucharlo. Pega la transcripción en el chat (o envíala como texto/PDF).`);
+    if (/\.(rar|7z|tar|gz|tgz|bz2)$/i.test(name)) throw userErr(`«${name}» es un archivo comprimido: descomprímelo y envía los archivos de adentro.`);
     const locked = () => userErr(`«${name}» tiene contraseña. Ábrelo, quítale la contraseña y vuelve a enviarlo.`);
     if (isPdf || ext === "pdf") {
       if (!isPdf) throw userErr(`«${name}» no es un PDF válido.`);
@@ -509,6 +512,7 @@
           else if (has("content.xml")) text = await readOdf(z);
           else if (has("META-INF/container.xml")) text = await readEpub(z);
           else if (z.names.some(n => /^Index\/.*\.iwa$/.test(n) || n === "Index.zip")) throw userErr(`«${name}» es de Pages, Numbers o Keynote: ábrelo y usa Archivo › Exportar a › PDF o Word, y envía ese.`);
+          else if (/\.zip$/i.test(name)) throw userErr(`«${name}» es un ZIP: descomprímelo y envía los archivos de adentro (Word, PDF, texto…).`);
           else throw userErr(`No reconozco el contenido de «${name}». Envíalo como PDF o Word.`);
         } else {
           const c = cfb(buf);
@@ -526,9 +530,9 @@
         // ¿Es texto? (pocos caracteres de control)
         const ctrl = [...head].filter(b => b < 9 || (b > 13 && b < 32)).length;
         if (!(TEXT_EXT.test(name) || /^text\//.test(file.type) || file.type === "application/json") && ctrl > head.length * 0.02) {
-          throw userErr(`No puedo leer «${name}». Envíalo como PDF, Word, Excel, PowerPoint o texto.`);
+          throw userErr(`No puedo leer «${name}» (formato binario que el navegador no abre). Envíalo como PDF, Word, Excel, PowerPoint, texto o imagen.`);
         }
-        if (file.size > 3 * 1024 * 1024) throw userErr("El archivo de texto pesa más de 3 MB.");
+        if (file.size > 25 * 1024 * 1024) throw userErr("El archivo de texto pesa más de 25 MB. Envía solo una parte.");
         text = await readText(file);
         // .doc/.xls que en verdad son páginas web
         if (!/^html?$/.test(ext) && /^\s*(<!doctype html|<html|<\?xml[^>]*>\s*<html|<table|<body)/i.test(text.slice(0, 600))) text = htmlToText(text);
@@ -593,7 +597,7 @@
   // ZIP sin comprimir (suficiente para Word/Excel).
   const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
   const crc32 = d => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  function zip(files) {
+  function zip(files, mime) {
     const parts = [], central = [];
     let offset = 0;
     for (const [name, content] of files) {
@@ -614,16 +618,23 @@
     const end = new DataView(new ArrayBuffer(22));
     end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
     end.setUint32(12, size, true); end.setUint32(16, offset, true);
-    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/octet-stream" });
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: mime || "application/octet-stream" });
   }
 
   // Markdown sencillo → bloques (lo usan Word y PDF).
+  const isPageBreak = l => /^\s*(\\(newpage|pagebreak)|<!--\s*(page-?break|salto[- ]de[- ]p[aá]gina)\s*-->|={3,}|\[\[\s*(salto|page-?break)[^\]]*\]\])\s*$/i.test(l);
   function mdBlocks(text) {
-    const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+    const lines = String(text).replace(/\r\n/g, "\n").replace(/\t/g, "    ").split("\n");
     const blocks = [];
+    let code = null;
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
-      if (/^\s*```/.test(l)) continue;
+      if (/^\s*```/.test(l)) {
+        if (code) { blocks.push({ t: "code", lines: code }); code = null; } else code = [];
+        continue;
+      }
+      if (code) { code.push(l); continue; }
+      if (isPageBreak(l)) { blocks.push({ t: "pb" }); continue; }
       if (/^\s*\|.*\|\s*$/.test(l)) {
         const rows = [];
         while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
@@ -631,49 +642,222 @@
           i++;
         }
         i--;
-        blocks.push({ t: "table", rows });
+        if (rows.length) blocks.push({ t: "table", rows });
         continue;
       }
       const h = l.match(/^(#{1,4})\s+(.*)$/);
-      if (h) { blocks.push({ t: "h", level: h[1].length, text: h[2] }); continue; }
-      const ul = l.match(/^\s*[-*+•]\s+(.*)$/);
-      if (ul) { blocks.push({ t: "li", text: ul[1], mark: "•" }); continue; }
-      const ol = l.match(/^\s*(\d+)[.)]\s+(.*)$/);
-      if (ol) { blocks.push({ t: "li", text: ol[2], mark: ol[1] + "." }); continue; }
+      if (h) { blocks.push({ t: "h", level: h[1].length, text: h[2].replace(/\s*#+\s*$/, "") }); continue; }
+      const ul = l.match(/^(\s*)[-*+•]\s+(.*)$/);
+      if (ul) { blocks.push({ t: "li", text: ul[2], mark: "•", lvl: Math.min(3, Math.floor(ul[1].length / 2)) }); continue; }
+      const ol = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
+      if (ol) { blocks.push({ t: "li", text: ol[3], mark: ol[2] + ".", lvl: Math.min(3, Math.floor(ol[1].length / 2)) }); continue; }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { blocks.push({ t: "hr" }); continue; }
       blocks.push({ t: l.trim() ? "p" : "gap", text: l.replace(/^>\s?/, "") });
     }
+    if (code) blocks.push({ t: "code", lines: code });
     return blocks;
   }
-  // **negritas** → tramos [{text, bold}]
-  const runs = s => String(s).split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map(x => /^\*\*[^*]+\*\*$/.test(x) ? { text: x.slice(2, -2), bold: true } : { text: x.replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|$|[.,;:!?])/g, "$1$2").replace(/`/g, ""), bold: false });
+  // **negritas** y *cursivas* → tramos [{text, bold, italic}]
+  const runs = s => {
+    const out = [];
+    for (const x of String(s).split(/(\*\*[^*]+\*\*|(?<![\w*])\*[^*\s][^*]*\*(?![\w*])|`[^`]+`)/g)) {
+      if (!x) continue;
+      if (/^\*\*[^*]+\*\*$/.test(x)) out.push({ text: x.slice(2, -2), bold: true });
+      else if (/^\*[^*]+\*$/.test(x)) out.push({ text: x.slice(1, -1), bold: false, italic: true });
+      else if (/^`[^`]+`$/.test(x)) out.push({ text: x.slice(1, -1), bold: false });
+      else out.push({ text: x.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)"), bold: false });
+    }
+    return out;
+  };
+  const plain = s => runs(s).map(x => x.text).join("");
 
   // ── Word (.docx) ──
   function docx(text) {
-    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
-    const r = rs => rs.map(x => `<w:r>${x.bold ? "<w:rPr><w:b/></w:rPr>" : ""}<w:t xml:space="preserve">${xmlEsc(x.text)}</w:t></w:r>`).join("");
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    const rpr = x => (x.bold || x.italic || x.mono || x.color ? "<w:rPr>" + (x.mono ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' : "") + (x.bold ? "<w:b/>" : "") + (x.italic ? "<w:i/>" : "") + (x.color ? `<w:color w:val="${x.color}"/>` : "") + (x.mono ? '<w:sz w:val="19"/>' : "") + "</w:rPr>" : "");
+    const r = rs => rs.map(x => String(x.text).split("\t").map((part, i) => (i ? `<w:r>${rpr(x)}<w:tab/></w:r>` : "") + (part ? `<w:r>${rpr(x)}<w:t xml:space="preserve">${xmlEsc(part)}</w:t></w:r>` : "")).join("")).join("");
+    const ctx = { numbers: 0 };
     const body = mdBlocks(text).map(b => {
+      if (b.t === "pb") return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
       if (b.t === "h") return `<w:p><w:pPr><w:pStyle w:val="Heading${b.level}"/></w:pPr>${r(runs(b.text.replace(/\*\*/g, "")))}</w:p>`;
-      if (b.t === "li") return `<w:p><w:pPr><w:ind w:left="567" w:hanging="283"/></w:pPr>${r([{ text: b.mark + "\t", bold: false }, ...runs(b.text)])}</w:p>`;
+      if (b.t === "li") {
+        const left = 567 + b.lvl * 425;
+        return `<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="${left}"/></w:tabs><w:spacing w:after="60"/><w:ind w:left="${left}" w:hanging="283"/></w:pPr>${r([{ text: b.mark + "\t", bold: false }, ...runs(b.text)])}</w:p>`;
+      }
       if (b.t === "hr") return `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="BBBBBB"/></w:pBdr></w:pPr></w:p>`;
       if (b.t === "gap") return "";
+      if (b.t === "code") return b.lines.map(l => `<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F3F3F3"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${r([{ text: l.replace(/^ +/, m => "\u00a0".repeat(m.length)), mono: true }])}</w:p>`).join("") + "<w:p/>";
       if (b.t === "table") {
         const cols = Math.max(...b.rows.map(x => x.length), 1);
-        const border = '<w:tblBorders>' + ["top", "left", "bottom", "right", "insideH", "insideV"].map(s => `<w:${s} w:val="single" w:sz="4" w:color="BFBFBF"/>`).join("") + "</w:tblBorders>";
-        return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>${border}</w:tblPr>` +
-          b.rows.map((row, ri) => "<w:tr>" + Array.from({ length: cols }, (_, ci) => `<w:tc><w:p>${r(runs(row[ci] ?? "").map(x => ri === 0 ? { ...x, bold: true } : x))}</w:p></w:tc>`).join("") + "</w:tr>").join("") +
+        const cw = Math.floor(9638 / cols);
+        const border = '<w:tblBorders>' + ["top", "left", "bottom", "right", "insideH", "insideV"].map(s => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`).join("") + "</w:tblBorders>";
+        return `<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/>${border}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${cw}"/>`.repeat(cols)}</w:tblGrid>` +
+          b.rows.map((row, ri) => `<w:tr><w:trPr><w:cantSplit/>${ri === 0 ? "<w:tblHeader/>" : ""}</w:trPr>` + Array.from({ length: cols }, (_, ci) => `<w:tc><w:tcPr><w:tcW w:w="${cw}" w:type="dxa"/>${ri === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="F6EBD5"/>' : ""}</w:tcPr><w:p><w:pPr><w:spacing w:after="0"/></w:pPr>${r(runs(row[ci] ?? "").map(x => ri === 0 ? { ...x, bold: true } : x))}</w:p></w:tc>`).join("") + "</w:tr>").join("") +
           "</w:tbl><w:p/>";
       }
       return `<w:p>${r(runs(b.text))}</w:p>`;
     }).join("");
-    const heading = (n, size) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${size}"/></w:rPr></w:style>`;
+    const heading = (n, size, color) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="${n === 1 ? 360 : 240}" w:after="100"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:color w:val="${color}"/><w:sz w:val="${size}"/></w:rPr></w:style>`;
+    const HDR = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     return zip([
-      ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>'],
-      ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
-      ["word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
-      ["word/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:lang w:val="es-PE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${heading(1, 36)}${heading(2, 28)}${heading(3, 24)}${heading(4, 22)}</w:styles>`],
-      ["word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`],
+      ["[Content_Types].xml", HDR + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>'],
+      ["_rels/.rels", HDR + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`],
+      ["docProps/core.xml", HDR + `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xmlEsc(docTitle(text))}</dc:title><dc:creator>Manguito Pro</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().replace(/\.\d+Z$/, "Z")}</dcterms:created></cp:coreProperties>`],
+      ["word/_rels/document.xml.rels", HDR + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${REL}/footer" Target="footer1.xml"/></Relationships>`],
+      ["word/footer1.xml", HDR + `<w:ftr ${W}><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:color w:val="888888"/><w:sz w:val="18"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:color w:val="888888"/><w:sz w:val="18"/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:color w:val="888888"/><w:sz w:val="18"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:color w:val="888888"/><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r><w:r><w:rPr><w:color w:val="888888"/><w:sz w:val="18"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`],
+      ["word/styles.xml", HDR + `<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="es-PE" w:eastAsia="es-PE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${heading(1, 36, "1F3A5F")}${heading(2, 28, "1F3A5F")}${heading(3, 24, "333333")}${heading(4, 22, "333333")}</w:styles>`],
+      ["word/document.xml", HDR + `<w:document ${W}><w:body>${body || "<w:p/>"}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`],
     ]);
+  }
+  const docTitle = t => { const m = String(t).match(/^\s*#{1,2}\s+(.+)$/m); return m ? plain(m[1]).slice(0, 120) : "Documento"; };
+
+  // ── PowerPoint (.pptx) ──
+  // Markdown → diapositivas: «# Título» = portada (el texto que sigue, el subtítulo);
+  // «## Título» = diapositiva nueva; viñetas, tablas y «Notas: …» (notas del orador).
+  function parseSlides(text) {
+    const slides = [];
+    let cur = null;
+    const push = s => { cur = s; slides.push(s); return s; };
+    const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+    let code = false;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (/^\s*```/.test(l)) { code = !code; continue; }
+      const h1 = !code && l.match(/^#\s+(.*)$/), h2 = !code && l.match(/^#{2}\s+(.*)$/);
+      if (h1) { push({ kind: slides.length ? "section" : "title", title: plain(h1[1]), items: [], notes: [] }); continue; }
+      if (h2) { push({ kind: "content", title: plain(h2[1]), items: [], notes: [] }); continue; }
+      if (!cur) { if (!l.trim()) continue; push({ kind: "title", title: "", items: [], notes: [] }); }
+      if (/^\s*\|.*\|\s*$/.test(l) && !code) {
+        const rows = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+          if (!/^\s*\|?\s*:?-{2,}/.test(lines[i])) rows.push(lines[i].trim().replace(/^\||\|$/g, "").split("|").map(c => plain(c.trim())));
+          i++;
+        }
+        i--;
+        if (rows.length) cur.items.push({ t: "table", rows });
+        continue;
+      }
+      if (isPageBreak(l) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) {
+        // «---» separa diapositivas aunque no tengan título
+        if (cur.title || cur.items.length) push({ kind: "content", title: "", items: [], notes: [] });
+        continue;
+      }
+      const note = l.match(/^\s*(?:notas?(?:\s+del\s+orador)?|notes?|speaker notes?)\s*:\s*(.*)$/i);
+      if (note) { if (note[1].trim()) cur.notes.push(plain(note[1])); continue; }
+      if (!l.trim()) continue;
+      const h3 = l.match(/^#{3,4}\s+(.*)$/);
+      if (h3) { cur.items.push({ t: "sub", text: plain(h3[1]) }); continue; }
+      const ul = l.match(/^(\s*)[-*+•]\s+(.*)$/), ol = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
+      if (ul) { cur.items.push({ t: "li", runs: runs(ul[2]), lvl: Math.min(2, Math.floor(ul[1].length / 2)) }); continue; }
+      if (ol) { cur.items.push({ t: "li", runs: runs(ol[3]), lvl: Math.min(2, Math.floor(ol[1].length / 2)), num: ol[2] }); continue; }
+      cur.items.push({ t: "p", runs: runs(l.replace(/^>\s?/, "")) });
+    }
+    // Portada: los párrafos pasan a subtítulo. Diapositivas muy llenas se parten.
+    const out = [];
+    for (const s of slides) {
+      if (s.kind === "title" || s.kind === "section") { s.sub = s.items.filter(x => x.t === "p" || x.t === "li").map(x => x.runs.map(y => y.text).join("")).join(" · ").slice(0, 200); s.items = []; out.push(s); continue; }
+      const cap = 5200000; // ~ alto útil (EMU) con letra 20 pt
+      let part = { ...s, items: [], notes: s.notes }, used = 0, n = 1;
+      const hOf = it => it.t === "table" ? 300000 * (it.rows.length + 0.5) : it.t === "sub" ? 480000 : Math.ceil((it.runs.map(x => x.text).join("").length + 4 * (it.lvl || 0)) / 88) * 330000 + 110000;
+      for (const it of s.items) {
+        const h = hOf(it);
+        if (used + h > cap && part.items.length) { out.push(part); n++; part = { ...s, title: (s.title || "") + (s.title ? " (cont.)" : ""), items: [], notes: [] }; used = 0; }
+        part.items.push(it); used += h;
+      }
+      if (part.items.length || part.title || !out.length) out.push(part);
+    }
+    return out;
+  }
+  function pptx(text) {
+    const slides = parseSlides(text);
+    if (!slides.length) slides.push({ kind: "title", title: "Presentación", sub: "", items: [], notes: [] });
+    const HDR = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    const NSP = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    const RT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const CW = 12192000, CH = 6858000, NAVY = "1F3A5F", AMBER = "E8A317", INK = "2B2B2B", GREY = "6B6B6B";
+    const rel = (id, type, target) => `<Relationship Id="${id}" Type="${RT}/${type}" Target="${target}"/>`;
+    const rels = list => HDR + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.join("")}</Relationships>`;
+    const FONT = '<a:latin typeface="Calibri"/><a:cs typeface="Calibri"/>';
+    const run = (x, sz, color, extra = "") => `<a:r><a:rPr lang="es-PE" sz="${sz}"${x.bold || extra.includes("b") ? ' b="1"' : ""}${x.italic ? ' i="1"' : ""} dirty="0"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill>${FONT}</a:rPr><a:t>${xmlEsc(x.text)}</a:t></a:r>`;
+    let sid = 1;
+    const sp = (name, x, y, w, h, body, o = {}) => `<p:sp><p:nvSpPr><p:cNvPr id="${++sid}" name="${name}"/><p:cNvSpPr${o.ph ? "" : ' txBox="1"'}>${o.ph ? '<a:spLocks noGrp="1"/>' : ""}</p:cNvSpPr><p:nvPr>${o.ph ? `<p:ph type="${o.ph}"${o.idx ? ` idx="${o.idx}"` : ""}/>` : ""}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm>${o.fill ? `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${o.fill}"/></a:solidFill><a:ln><a:noFill/></a:ln>` : '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>'}</p:spPr>${body === null ? "" : `<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${o.anchor || "t"}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody>`}</p:sp>`;
+    const para = (runsXml, o = {}) => `<a:p><a:pPr${o.marL !== undefined ? ` marL="${o.marL}" indent="${o.indent}"` : ""}${o.algn ? ` algn="${o.algn}"` : ""}>${o.sp ? `<a:spcBef><a:spcPts val="${o.sp}"/></a:spcBef>` : ""}${o.bu ? `<a:buClr><a:srgbClr val="${AMBER}"/></a:buClr><a:buFont typeface="Arial"/><a:buChar char="${o.bu}"/>` : o.num ? `<a:buClr><a:srgbClr val="${AMBER}"/></a:buClr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod" startAt="${o.num}"/>` : "<a:buNone/>"}</a:pPr>${runsXml}</a:p>`;
+    const slideXml = (s, idx, total) => {
+      let shapes = "";
+      if (s.kind === "title" || s.kind === "section") {
+        const big = s.kind === "title";
+        shapes += sp("Banda", 0, 0, CW, CH, null, { fill: NAVY });
+        shapes += sp("Acento", 914400, big ? 3380000 : 3280000, 1500000, 60000, null, { fill: AMBER });
+        shapes += sp("Título", 914400, 1500000, 10360000, 1750000, para(run({ text: s.title || "Presentación" }, big ? 5000 : 4200, "FFFFFF", "b"), { sp: 0 }), { ph: "ctrTitle", anchor: "b" });
+        if (s.sub) shapes += sp("Subtítulo", 914400, 3620000, 10360000, 1500000, para(run({ text: s.sub }, 2200, "D9E2EF")), { ph: "subTitle", idx: 1 });
+      } else {
+        shapes += sp("Banda", 0, 0, 160000, CH, null, { fill: NAVY });
+        shapes += sp("Título", 640000, 380000, 10900000, 900000, para(run({ text: s.title || " " }, s.title.length > 55 ? 2800 : 3400, NAVY, "b")), { ph: "title", anchor: "ctr" });
+        shapes += sp("Línea", 640000, 1330000, 1100000, 45000, null, { fill: AMBER });
+        let body = "", frames = "";
+        const tbl = s.items.find(x => x.t === "table");
+        const textItems = s.items.filter(x => x.t !== "table");
+        const sz = textItems.length > 7 || textItems.reduce((a, b) => a + (b.runs ? b.runs.map(x => x.text).join("").length : 0), 0) > 700 ? 1800 : textItems.length <= 6 && textItems.reduce((a, b) => a + (b.runs ? b.runs.map(x => x.text).join("").length : 0), 0) < 420 ? 2400 : 2000;
+        for (const it of textItems) {
+          if (it.t === "sub") body += para(run({ text: it.text }, sz + 200, NAVY, "b"), { sp: 900 });
+          else if (it.t === "p") body += para(it.runs.map(x => run(x, sz, INK)).join(""), { sp: 600 });
+          else {
+            const marL = 342900 + it.lvl * 400050;
+            body += para(it.runs.map(x => run(x, it.lvl ? sz - 200 : sz, INK)).join(""), { marL, indent: -342900, sp: it.lvl ? 300 : 700, ...(it.num ? { num: it.num } : { bu: it.lvl ? "–" : "•" }) });
+          }
+        }
+        const bodyH = tbl && textItems.length ? 2000000 : 4600000;
+        if (body) shapes += sp("Contenido", 640000, 1600000, 10900000, bodyH, body, { ph: "body", idx: 1 });
+        if (tbl) {
+          const cols = Math.max(...tbl.rows.map(r => r.length), 1), cw = Math.floor(10900000 / cols), rh = Math.min(420000, Math.floor((textItems.length ? 2500000 : 4400000) / tbl.rows.length));
+          const ty = textItems.length ? 3700000 : 1650000;
+          const cell = (v, ri) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>${run({ text: v || " " }, tbl.rows.length > 8 ? 1300 : 1500, ri === 0 ? "FFFFFF" : INK, ri === 0 ? "b" : "")}</a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720" anchor="ctr"><a:lnL w="6350"><a:solidFill><a:srgbClr val="D0D0D0"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="D0D0D0"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="D0D0D0"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="D0D0D0"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="${ri === 0 ? NAVY : ri % 2 ? "FFFFFF" : "F3F6FA"}"/></a:solidFill></a:tcPr></a:tc>`;
+          frames += `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${++sid}" name="Tabla"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="640000" y="${ty}"/><a:ext cx="${cw * cols}" cy="${rh * tbl.rows.length}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${`<a:gridCol w="${cw}"/>`.repeat(cols)}</a:tblGrid>${tbl.rows.map((r, ri) => `<a:tr h="${rh}">${Array.from({ length: cols }, (_, ci) => cell(r[ci], ri)).join("")}</a:tr>`).join("")}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+        }
+        shapes += frames;
+        shapes += sp("Número", 10500000, 6300000, 1050000, 300000, `<a:p><a:pPr algn="r"/><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="es-PE" sz="1200"><a:solidFill><a:srgbClr val="${GREY}"/></a:solidFill>${FONT}</a:rPr><a:t>${idx}</a:t></a:fld></a:p>`);
+      }
+      return HDR + `<p:sld ${NSP}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+    };
+    const noteXml = s => { sid = 1; return HDR + `<p:notes ${NSP}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr><p:sp><p:nvSpPr><p:cNvPr id="2" name="Imagen de diapositiva"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notas"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${s.notes.map(n => `<a:p><a:r><a:rPr lang="es-PE"/><a:t>${xmlEsc(n)}</a:t></a:r></a:p>`).join("")}</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`; };
+    const ph = (id, name, type, idx, x, y, w, h, extra = "") => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${type}"${idx !== null ? ` idx="${idx}"` : ""}/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm></p:spPr>${extra}</p:sp>`;
+    const GRP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+    const tx = t => `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="es-PE"/><a:t>${t}</a:t></a:r></a:p></p:txBody>`;
+    const lvl = `<a:lvl1pPr marL="0" indent="0"><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>`;
+    const master = HDR + `<p:sldMaster ${NSP}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${GRP}${ph(2, "Título", "title", null, 640000, 380000, 10900000, 900000, tx("Título"))}${ph(3, "Texto", "body", 1, 640000, 1600000, 10900000, 4600000, tx("Texto"))}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3400" b="1"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${lvl}</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+    const layout = HDR + `<p:sldLayout ${NSP} type="obj" preserve="1"><p:cSld name="Título y contenido"><p:spTree>${GRP}${ph(2, "Título", "title", null, 640000, 380000, 10900000, 900000, tx("Título"))}${ph(3, "Texto", "body", 1, 640000, 1600000, 10900000, 4600000, tx("Texto"))}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+    const notesMaster = HDR + `<p:notesMaster ${NSP}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${GRP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Imagen de diapositiva"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>${ph(3, "Notas", "body", 3, 685800, 4400550, 5486400, 3600450, tx("Notas"))}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr marL="0" algn="l"><a:defRPr sz="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>`;
+    const fillStyles = '<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>';
+    const theme = HDR + `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Manguito"><a:themeElements><a:clrScheme name="Manguito"><a:dk1><a:srgbClr val="${INK}"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="${NAVY}"/></a:dk2><a:lt2><a:srgbClr val="F3F6FA"/></a:lt2><a:accent1><a:srgbClr val="${NAVY}"/></a:accent1><a:accent2><a:srgbClr val="${AMBER}"/></a:accent2><a:accent3><a:srgbClr val="3E8E7E"/></a:accent3><a:accent4><a:srgbClr val="C8553D"/></a:accent4><a:accent5><a:srgbClr val="6B6B6B"/></a:accent5><a:accent6><a:srgbClr val="8E6BBF"/></a:accent6><a:hlink><a:srgbClr val="1F6FEB"/></a:hlink><a:folHlink><a:srgbClr val="6B4FA0"/></a:folHlink></a:clrScheme><a:fontScheme name="Manguito"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Manguito">${fillStyles}</a:fmtScheme></a:themeElements></a:theme>`;
+    const files = [], n = slides.length;
+    const noted = [];
+    slides.forEach((s, i) => { if (s.notes.length) noted.push(i); });
+    files.push(["[Content_Types].xml", HDR + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${noted.length ? '<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/><Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : ""}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join("")}${noted.map(i => `<Override PartName="/ppt/notesSlides/notesSlide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`).join("")}</Types>`]);
+    files.push(["_rels/.rels", rels([rel("rId1", "officeDocument", "ppt/presentation.xml"), `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>`])]);
+    files.push(["docProps/core.xml", HDR + `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xmlEsc(slides[0].title || "Presentación")}</dc:title><dc:creator>Manguito Pro</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().replace(/\.\d+Z$/, "Z")}</dcterms:created></cp:coreProperties>`]);
+    files.push(["ppt/presentation.xml", HDR + `<p:presentation ${NSP} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>${noted.length ? '<p:notesMasterIdLst><p:notesMasterId r:id="rId' + (n + 3) + '"/></p:notesMasterIdLst>' : ""}<p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 3}"/>`).join("")}</p:sldIdLst><p:sldSz cx="${CW}" cy="${CH}"/><p:notesSz cx="6858000" cy="9144000"/><p:defaultTextStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:defaultTextStyle></p:presentation>`]);
+    files.push(["ppt/_rels/presentation.xml.rels", rels([rel("rId1", "slideMaster", "slideMasters/slideMaster1.xml"), rel("rId2", "theme", "theme/theme1.xml"), ...slides.map((_, i) => rel("rId" + (i + 3), "slide", `slides/slide${i + 1}.xml`)), ...(noted.length ? [rel("rId" + (n + 3), "notesMaster", "notesMasters/notesMaster1.xml")] : [])])]);
+    files.push(["ppt/slideMasters/slideMaster1.xml", master]);
+    files.push(["ppt/slideMasters/_rels/slideMaster1.xml.rels", rels([rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), rel("rId2", "theme", "../theme/theme1.xml")])]);
+    files.push(["ppt/slideLayouts/slideLayout1.xml", layout]);
+    files.push(["ppt/slideLayouts/_rels/slideLayout1.xml.rels", rels([rel("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")])]);
+    files.push(["ppt/theme/theme1.xml", theme]);
+    if (noted.length) {
+      files.push(["ppt/notesMasters/notesMaster1.xml", notesMaster]);
+      files.push(["ppt/notesMasters/_rels/notesMaster1.xml.rels", rels([rel("rId1", "theme", "../theme/theme2.xml")])]);
+      files.push(["ppt/theme/theme2.xml", theme]);
+    }
+    slides.forEach((s, i) => {
+      sid = 1;
+      files.push([`ppt/slides/slide${i + 1}.xml`, slideXml(s, i + 1, n)]);
+      files.push([`ppt/slides/_rels/slide${i + 1}.xml.rels`, rels([rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), ...(s.notes.length ? [rel("rId2", "notesSlide", `../notesSlides/notesSlide${i + 1}.xml`)] : [])])]);
+      if (s.notes.length) {
+        files.push([`ppt/notesSlides/notesSlide${i + 1}.xml`, noteXml(s)]);
+        files.push([`ppt/notesSlides/_rels/notesSlide${i + 1}.xml.rels`, rels([rel("rId1", "notesMaster", "../notesMasters/notesMaster1.xml"), rel("rId2", "slide", `../slides/slide${i + 1}.xml`)])]);
+      }
+    });
+    return zip(files, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
   }
 
   // ── Excel (.xlsx) desde CSV ──
@@ -721,21 +905,27 @@
     ]);
   }
 
-  // ── PDF (texto con títulos, listas, negritas y tablas simples) ──
+  // ── PDF (texto con títulos, listas, negritas, código, saltos de página y tablas) ──
   const HW = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
-  const WIN = { "€": 0x80, "‚": 0x82, "„": 0x84, "…": 0x85, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97, "™": 0x99 };
+  const WIN = { "€": 0x80, "‚": 0x82, "„": 0x84, "…": 0x85, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97, "™": 0x99, "→": 0x2d, "←": 0x2d, "✓": 0x2a, "✔": 0x2a, "−": 0x2d, "\u00a0": 0x20, "\u2009": 0x20, "\u202f": 0x20, "\u200b": 0 };
   const toWin = s => [...String(s)].map(ch => {
     const c = ch.codePointAt(0);
     if (c >= 32 && c < 127) return ch;
     if (c >= 160 && c <= 255) return String.fromCharCode(c);
-    if (WIN[ch]) return String.fromCharCode(WIN[ch]);
+    if (ch in WIN) return WIN[ch] ? String.fromCharCode(WIN[ch]) : "";
     if (ch === "\t") return "    ";
-    return c > 0xffff || (c >= 0x2600 && c <= 0x27bf) ? "" : "?"; // emojis fuera
+    if (c === 0x2192) return "->";
+    if (c < 32 || c === 0xfe0f || c === 0x200d || c > 0xffff || (c >= 0x2600 && c <= 0x27bf) || (c >= 0x2190 && c <= 0x21ff)) return ""; // emojis y símbolos fuera
+    // Letras con otros signos (ā, ł…): se dejan sin el signo cuando se puede.
+    const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    return base.length === 1 && base.charCodeAt(0) < 127 ? base : "?";
   }).join("");
   const charW = (ch, bold) => {
     const c = ch.charCodeAt(0);
     let w = c >= 32 && c < 127 ? HW[c - 32] : 556;
-    if (c >= 0xc0) w = /[ÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÑÇÝ]/.test(ch) ? 690 : /[ìíîï]/.test(ch) ? 278 : 556;
+    if (c >= 0xc0 && c < 256) w = /[ÌÍÎÏ]/.test(ch) ? 278 : /[ÀÁÂÃÄÅÈÉÊËÒÓÔÕÖØ]/.test(ch) ? (/[ÈÉÊË]/.test(ch) ? 667 : 722) : /[ÙÚÛÜÑÇÝ]/.test(ch) ? 722 : /[ìíîï]/.test(ch) ? 278 : 556;
+    else if (c === 0x97 || c === 0x96) w = c === 0x97 ? 1000 : 556;
+    else if (c === 0x95) w = 350;
     return bold ? w * 1.07 : w;
   };
   const textW = (s, size, bold) => [...s].reduce((a, ch) => a + charW(ch, bold), 0) * size / 1000;
@@ -746,55 +936,77 @@
     let ops = [], y = PH - M;
     const newPage = () => { if (ops.length) pages.push(ops.join("\n")); ops = []; y = PH - M; };
     const need = h => { if (y - h < M) newPage(); };
-    // Escribe tramos con ajuste de línea.
-    function para(rs, size, indent, mark) {
+    // Parte en renglones por ancho (palabras largas, como enlaces, se cortan).
+    function wrap(rs, size, width) {
       const words = [];
-      for (const r of rs) for (const w of toWin(r.text).split(/(\s+)/)) if (w) words.push({ w, bold: r.bold });
-      const lh = size * 1.4;
-      let line = [], lw = 0, first = true;
-      const flush = () => {
-        need(lh);
-        y -= lh;
-        const x = M + indent;
-        const parts = [];
-        if (first && mark) parts.push(`BT ${(x - 16).toFixed(1)} ${y.toFixed(1)} Td /F1 ${size} Tf ${pdfStr(toWin(mark))} Tj ET`);
-        parts.push(`BT ${x.toFixed(1)} ${y.toFixed(1)} Td`);
-        let cur = null;
-        for (const it of line) {
-          const f = it.bold ? "/F2" : "/F1";
-          if (f !== cur) { parts.push(`${f} ${size} Tf`); cur = f; }
-          parts.push(`${pdfStr(it.w)} Tj`);
-        }
-        parts.push("ET");
-        ops.push(parts.join(" "));
-        line = []; lw = 0; first = false;
-      };
+      for (const r of rs) for (const w of toWin(r.text).split(/(\s+)/)) {
+        if (!w) continue;
+        if (!/^\s+$/.test(w) && textW(w, size, r.bold) > width) {
+          let chunk = "";
+          for (const ch of w) { if (textW(chunk + ch, size, r.bold) > width) { words.push({ w: chunk, bold: r.bold }); chunk = ""; } chunk += ch; }
+          if (chunk) words.push({ w: chunk, bold: r.bold });
+        } else words.push({ w, bold: r.bold });
+      }
+      const lines = [];
+      let line = [], lw = 0;
       for (const it of words) {
         const ww = textW(it.w, size, it.bold);
         if (/^\s+$/.test(it.w) && !line.length) continue;
-        if (lw + ww > MAXW - indent && line.length) { flush(); if (/^\s+$/.test(it.w)) continue; }
+        if (lw + ww > width && line.length) {
+          while (line.length && /^\s+$/.test(line[line.length - 1].w)) line.pop();
+          lines.push(line); line = []; lw = 0;
+          if (/^\s+$/.test(it.w)) continue;
+        }
         line.push(it); lw += ww;
       }
-      if (line.length || first) flush();
+      while (line.length && /^\s+$/.test(line[line.length - 1].w)) line.pop();
+      if (line.length || !lines.length) lines.push(line);
+      return lines;
+    }
+    const lineOps = (line, x, yy, size, font0) => {
+      const parts = [`BT ${x.toFixed(1)} ${yy.toFixed(1)} Td`];
+      let cur = null;
+      for (const it of line) {
+        const f = font0 || (it.bold ? "/F2" : "/F1");
+        if (f !== cur) { parts.push(`${f} ${size} Tf`); cur = f; }
+        parts.push(`${pdfStr(it.w)} Tj`);
+      }
+      parts.push("ET");
+      return parts.join(" ");
+    };
+    function para(rs, size, indent, mark, keep) {
+      const lines = wrap(rs, size, MAXW - indent), lh = size * 1.4;
+      lines.forEach((line, k) => {
+        need(lh + (k === 0 && keep ? keep : 0));
+        y -= lh;
+        if (k === 0 && mark) ops.push(`BT ${(M + indent - 14).toFixed(1)} ${y.toFixed(1)} Td /F1 ${size} Tf ${pdfStr(toWin(mark))} Tj ET`);
+        ops.push(lineOps(line, M + indent, y, size));
+      });
     }
     for (const b of mdBlocks(text)) {
-      if (b.t === "h") { const size = [0, 18, 14.5, 12.5, 11.5][b.level]; y -= b.level === 1 ? 6 : 4; para([{ text: b.text.replace(/\*\*/g, ""), bold: true }], size, 0); y -= 3; }
-      else if (b.t === "li") para(runs(b.text), 11, 18, b.mark);
+      if (b.t === "pb") { newPage(); }
+      else if (b.t === "h") { const size = [0, 20, 15.5, 13, 11.5][b.level]; need(size * 1.4 + 40); y -= b.level === 1 ? 10 : 7; para([{ text: plain(b.text), bold: true }], size, 0, "", 40); y -= 3; }
+      else if (b.t === "li") para(runs(b.text), 11, 18 + b.lvl * 16, b.lvl ? "–" : b.mark);
       else if (b.t === "p") { para(runs(b.text), 11, 0); y -= 3; }
       else if (b.t === "gap") y -= 5;
       else if (b.t === "hr") { need(12); y -= 6; ops.push(`0.75 G 0.6 w ${M} ${y.toFixed(1)} m ${PW - M} ${y.toFixed(1)} l S 0 G`); y -= 6; }
+      else if (b.t === "code") {
+        for (const l of b.lines) for (const ln of wrap([{ text: l.replace(/^ +/, m => "\u00a0".repeat(m.length)), bold: false }], 9, MAXW - 12)) {
+          need(12); y -= 12;
+          ops.push(`0.95 g ${M} ${(y - 3).toFixed(1)} ${MAXW} 12 re f 0 g`);
+          ops.push(lineOps(ln.map(it => ({ ...it, w: it.w.replace(/\u00a0/g, " ") })), M + 6, y, 9, "/F3"));
+        }
+        y -= 6;
+      }
       else if (b.t === "table") {
-        const cols = Math.max(...b.rows.map(r => r.length), 1), cw = MAXW / cols;
+        const cols = Math.max(...b.rows.map(r => r.length), 1), cw = MAXW / cols, fs = cols > 5 ? 8.5 : 9.5, lh = fs * 1.3;
+        const layout = b.rows.map((row, ri) => Array.from({ length: cols }, (_, ci) => wrap(runs(String(row[ci] ?? "")).map(x => ri === 0 ? { ...x, bold: true } : x), fs, cw - 8)));
         b.rows.forEach((row, ri) => {
-          need(16);
-          y -= 15;
-          const cells = Array.from({ length: cols }, (_, ci) => {
-            let s = toWin(String(row[ci] ?? "").replace(/\*\*/g, ""));
-            while (s.length > 1 && textW(s, 9.5, ri === 0) > cw - 8) s = s.slice(0, -2) + "\x85"; // «…»
-            return `BT ${(M + ci * cw + 4).toFixed(1)} ${(y + 4).toFixed(1)} Td ${ri === 0 ? "/F2" : "/F1"} 9.5 Tf ${pdfStr(s)} Tj ET`;
-          });
-          if (ri === 0) ops.push(`0.96 0.92 0.84 rg ${M} ${y.toFixed(1)} ${MAXW} 15 re f 0 g`);
-          ops.push(...cells);
+          const n = Math.max(...layout[ri].map(c => c.length)), h = n * lh + 6;
+          if (y - h - (ri === 0 && layout[1] ? Math.max(...layout[1].map(c => c.length)) * lh + 6 : 0) < M) { newPage(); if (ri > 0) { /* repite encabezado */ const hh = Math.max(...layout[0].map(c => c.length)) * lh + 6; y -= hh; ops.push(`0.96 0.92 0.84 rg ${M} ${y.toFixed(1)} ${MAXW} ${hh.toFixed(1)} re f 0 g`); layout[0].forEach((c, ci) => c.forEach((ln, k) => ops.push(lineOps(ln, M + ci * cw + 4, y + hh - 3 - (k + 1) * lh + 3, fs)))); ops.push(`0.8 G 0.4 w ${M} ${y.toFixed(1)} m ${PW - M} ${y.toFixed(1)} l S 0 G`); } }
+          y -= h;
+          if (ri === 0) ops.push(`0.96 0.92 0.84 rg ${M} ${y.toFixed(1)} ${MAXW} ${h.toFixed(1)} re f 0 g`);
+          layout[ri].forEach((c, ci) => c.forEach((ln, k) => ops.push(lineOps(ln, M + ci * cw + 4, y + h - 3 - (k + 1) * lh + 3, fs))));
           ops.push(`0.8 G 0.4 w ${M} ${y.toFixed(1)} m ${PW - M} ${y.toFixed(1)} l S 0 G`);
         });
         y -= 8;
@@ -802,16 +1014,20 @@
     }
     newPage();
     if (!pages.length) pages.push("");
-    // Objetos: 1 catálogo, 2 páginas, 3-4 fuentes, luego página + contenido.
+    // Número de página abajo al centro.
+    const total = pages.length;
+    for (let i = 0; i < total; i++) { const lbl = `${i + 1} / ${total}`; pages[i] += `\nBT 0.5 g ${(PW / 2 - textW(lbl, 9, false) / 2).toFixed(1)} 30 Td /F1 9 Tf ${pdfStr(lbl)} Tj ET 0 g`; }
+    // Objetos: 1 catálogo, 2 páginas, 3-5 fuentes, luego página + contenido.
     const objs = [];
-    const kidsRef = pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ");
+    const kidsRef = pages.map((_, i) => `${6 + i * 2} 0 R`).join(" ");
     objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
     objs[2] = `<< /Type /Pages /Kids [${kidsRef}] /Count ${pages.length} >>`;
     objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
     objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+    objs[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>";
     pages.forEach((content, i) => {
-      objs[5 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`;
-      objs[6 + i * 2] = `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
+      objs[6 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${7 + i * 2} 0 R >>`;
+      objs[7 + i * 2] = `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
     });
     let out = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
     const offs = [];
@@ -821,12 +1037,12 @@
     out += `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
     const bytes = new Uint8Array(out.length);
     for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 0xff;
-    return new Blob([bytes], { type: "application/octet-stream" });
+    return new Blob([bytes], { type: "application/pdf" });
   }
 
   // ── Nombre seguro y tipo ──
   const KINDS = {
-    docx: ["Word", "doc"], doc: ["Word", "doc"], xlsx: ["Excel", "xls"], xls: ["Excel", "xls"], pdf: ["PDF", "pdf"],
+    pptx: ["PowerPoint", "ppt"], ppt: ["PowerPoint", "ppt"], docx: ["Word", "doc"], doc: ["Word", "doc"], xlsx: ["Excel", "xls"], xls: ["Excel", "xls"], pdf: ["PDF", "pdf"],
     csv: ["CSV (Excel)", "xls"], txt: ["Texto", "txt"], md: ["Markdown", "txt"], json: ["JSON", "code"], html: ["HTML", "code"],
   };
   function safeName(n) {
@@ -834,18 +1050,32 @@
     if (!s) s = "archivo";
     if (!/\.[a-z0-9]{1,5}$/i.test(s)) s += ".txt";
     // Word/Excel viejos: se entregan en el formato nuevo.
-    return s.replace(/\.doc$/i, ".docx").replace(/\.xls$/i, ".xlsx");
+    return s.replace(/\.doc$/i, ".docx").replace(/\.xls$/i, ".xlsx").replace(/\.ppt$/i, ".pptx");
   }
   function info(name) {
     const n = safeName(name), ext = n.split(".").pop().toLowerCase();
     const k = KINDS[ext] || [ext.toUpperCase(), "code"];
     return { name: n, ext, label: k[0], tone: k[1] };
   }
+  // Texto corto para la tarjeta: páginas / diapositivas / filas y tamaño aproximado.
+  function describe(ext, content) {
+    const t = String(content || ""), n = t.length;
+    let unit = "";
+    if (ext === "pdf" || ext === "docx") unit = Math.max(1, Math.round(n / 2600)) + " pág.";
+    else if (ext === "pptx") unit = (t.match(/^#{1,2}\s/gm) || []).length + " diapositivas";
+    else if (ext === "xlsx" || ext === "csv") unit = t.split("\n").filter(l => l.trim()).length + " filas";
+    else unit = t.split("\n").length + " líneas";
+    if (ext === "pdf" || ext === "pptx" || ext === "docx") unit = unit.replace(/^1 diapositivas$/, "1 diapositiva");
+    const bytes = ext === "docx" ? n * 0.6 + 4000 : ext === "pptx" ? 30000 + n * 1.2 : ext === "pdf" ? 1500 + n * 1.05 : ext === "xlsx" ? 4000 + n * 0.8 : n;
+    const size = bytes < 1024 ? "<1 KB" : bytes < 1048576 ? Math.round(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
+    return { unit, size };
+  }
   function build(name, text) {
     const { ext } = info(name);
     if (ext === "docx") return docx(text);
     if (ext === "xlsx") return xlsx(text);
     if (ext === "pdf") return pdf(text);
+    if (ext === "pptx") return pptx(text);
     // Texto: con BOM para que Excel lea bien las tildes del CSV.
     return new Blob([(ext === "csv" ? "﻿" : "") + text], { type: "application/octet-stream" });
   }
@@ -875,5 +1105,5 @@
     }
   });
 
-  window.MangoFiles = { readDocument, videoFrames, build, info, safeName, zip, VIDEO_MAX_BYTES, _test: { docx, xlsx, pdf, parseCsv, zipEntries, rtfToText } };
+  window.MangoFiles = { readDocument, videoFrames, build, info, describe, safeName, zip, VIDEO_MAX_BYTES, _test: { docx, xlsx, pdf, pptx, parseSlides, parseCsv, zipEntries, rtfToText } };
 })();

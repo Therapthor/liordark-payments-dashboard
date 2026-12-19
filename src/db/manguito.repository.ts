@@ -609,6 +609,17 @@ export const giftAi = db.transaction((customerId: number, usd: number): void => 
   grant(customerId, usd);
 });
 
+/** Pone el saldo en 0 y deja el ajuste registrado en la lista de compras (crédito negativo). */
+export const zeroWallet = db.transaction((customerId: number, note: string): number => {
+  const left = Math.max(0, wallet(customerId).credits);
+  if (left <= 0) return 0;
+  db.prepare(`
+    INSERT INTO ai_purchases (customer_id, order_name, kind, amount_soles, usd, status, paid_at) VALUES (?, ?, 'gift', '0', ?, 'paid', datetime('now'))
+  `).run(customerId, `ajuste-${note}-${customerId}-${Date.now()}`, -left);
+  db.prepare(`UPDATE ai_wallets SET credits_usd = 0, credits_ref = 0 WHERE customer_id = ?`).run(customerId);
+  return left;
+});
+
 export function countConversations(customerId: number): number {
   return (db.prepare(`SELECT COUNT(*) AS n FROM ai_conversations WHERE customer_id = ?`).get(customerId) as { n: number }).n;
 }

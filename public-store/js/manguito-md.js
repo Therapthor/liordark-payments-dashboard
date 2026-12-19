@@ -29,12 +29,14 @@
   function fileCard(rawName, content, closed) {
     const F = window.MangoFiles;
     const inf = F ? F.info(rawName) : { name: String(rawName).trim() || "archivo.txt", ext: "txt", label: "Archivo", tone: "txt" };
-    const lines = content ? content.split("\n").length : 0;
-    return '<div class="mg-file" data-name="' + esc(inf.name) + '">' +
+    const d = F && F.describe ? F.describe(inf.ext, content) : { unit: "", size: "" };
+    const head = '<div class="mg-file' + (closed ? "" : " mg-file-busy") + '" data-name="' + esc(inf.name) + '">' +
       '<div class="mg-file-row"><span class="mg-file-ic t-' + esc(inf.tone) + '">' + esc(inf.ext.toUpperCase().slice(0, 4)) + "</span>" +
-      '<span class="mg-file-info"><b>' + esc(inf.name) + "</b><small>" + esc(inf.label) + (closed ? " · " + lines + " línea" + (lines === 1 ? "" : "s") : " · escribiendo…") + "</small></span>" +
-      '<button type="button" class="mg-file-dl" data-mg-dl' + (closed ? "" : " disabled") + ">" + (closed ? "Descargar" : "Creando…") + "</button></div>" +
-      '<details class="mg-file-src"><summary>Ver contenido</summary><pre><code>' + esc(content) + "</code></pre></details></div>";
+      '<span class="mg-file-info"><b>' + esc(inf.name) + "</b><small>" +
+      (closed ? esc(inf.label + (d.unit ? " · " + d.unit : "") + (d.size ? " · " + d.size : "")) : "⏳ Creando archivo… " + esc(d.unit)) + "</small></span>" +
+      '<button type="button" class="mg-file-dl" data-mg-dl' + (closed ? "" : " disabled") + ">" + (closed ? "⬇️ Descargar" : "Creando…") + "</button></div>";
+    // Mientras se escribe no se muestra el texto crudo; ya listo, queda plegado.
+    return head + (closed ? '<details class="mg-file-src"><summary>Ver contenido</summary><pre><code>' + esc(content) + "</code></pre></details>" : "") + "</div>";
   }
 
   // Bloque de código: lenguaje, ruta, números de línea y color (resaltado
@@ -56,7 +58,7 @@
       "<pre><code>" + body + "</code></pre></div>";
   }
 
-  function md(src) {
+  function md(src, opt) {
     const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
     const out = [];
     let i = 0;
@@ -67,7 +69,7 @@
         const buf = [];
         i++;
         while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
-        const closed = i < lines.length; // mientras escribe, el bloque aún no cierra
+        const closed = i < lines.length || !!(opt && opt.final); // mientras escribe, el bloque aún no cierra
         i++;
         const sv = /^svg(\s|$)/i.test(lang) || /^(?:archivo|file)\s*:\s*\S+\.svg$/i.test(lang) || /\btitle\s*=\s*\S+\.svg$/i.test(lang);
         if (sv && window.MangoSVG && (!buf.length || /^\s*(<\?xml|<svg)/i.test(buf.join("\n")))) { out.push(window.MangoSVG.card(buf.join("\n"), closed)); continue; }
