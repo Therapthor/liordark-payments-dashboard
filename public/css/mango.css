@@ -2985,3 +2985,18 @@ button.mp-kpi:active { transform: scale(0.98); }
   .mg2-row .c-name small.m-sub { margin-top: 2px; }
   .mg2-keyform { flex-direction: column; }
 }
+
+/* Saldo estimado de cada conexión de IA */
+.mg2-bal { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--mp-line, #F0E2C8); }
+.mg2-bal-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.mg2-bal-sm { margin: 6px 0; font-size: 12.5px; }
+.mg2-bar { height: 10px; border-radius: 999px; background: var(--mp-soft, #F6EFE4); overflow: hidden; }
+.mg2-bar i { display: block; height: 100%; border-radius: 999px; }
+.mg2-bar i.ok { background: #3FA96B; }
+.mg2-bar i.mid { background: #E8B33A; }
+.mg2-bar i.low { background: #D9533B; }
+.mg2-bal-form { display: grid; gap: 8px; margin: 8px 0; }
+.mg2-bal-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; }
+.mg2-bal-form input { font: inherit; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--mp-field, #F3E2C4); }
+.mg2-bal-btns { display: flex; gap: 8px; }
+.mg2-bal-form[hidden], .mg2-bal [hidden] { display: none; }

@@ -61,6 +61,7 @@
         `<form class="mg2-keyform" data-prov="${prov}" autocomplete="off"><input type="password" placeholder="${esc(P.hint)}" spellcheck="false" autocomplete="new-password" />` +
         `<button class="btn-primary btn-sm" type="submit">${keys.length ? "Cambiar clave" : "Guardar clave"}</button></form>` +
         `<div class="mg2-links"><a href="${P.links[0]}" target="_blank" rel="noopener">🔗 Crear clave</a><a href="${P.links[1]}" target="_blank" rel="noopener">💳 ${esc(P.billing || "Cargar saldo")}</a></div>` +
+        `<div class="mg2-bal" data-bal="${prov}"></div>` +
         `<p class="text-muted mg2-cmsg" id="mgi-msg-${prov}" role="status"></p>`;
     }
     const c = v.cfg;

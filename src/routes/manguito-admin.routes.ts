@@ -8,6 +8,7 @@ import { usageSummary, monthSpendByCredential } from "../db/manguito.repository"
 import {
   adminKeys, adminCreateKey, adminRechargeKey, adminRotateKey, setAccess, revokedList, refundPreview, refundCustomer,
 } from "../services/manguito-keys.service";
+import { balanceView, noteRecharge } from "../services/manguito-balance.service";
 import { listKeyBlocks, clearKeyBlock } from "../services/manguito-key-guard.service";
 
 // ── Configuración › 🥭 Manguito Pro (solo admin) ──
@@ -43,6 +44,14 @@ function view() {
 // Mantenimiento de Manguito Pro (prender/apagar).
 router.get("/maintenance", (_req, res) => { res.json({ on: manguitoInMaintenance() }); });
 router.post("/maintenance", (req, res) => { setManguitoMaintenance(!!req.body?.on); res.json({ on: manguitoInMaintenance() }); });
+
+// Saldo estimado por conexión de IA (Claude, ChatGPT, Gemini).
+router.get("/balance", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json(balanceView()); });
+router.post("/balance/:provider", (req, res) => {
+  const err = noteRecharge(String(req.params.provider), req.body);
+  if (err) { res.status(400).json({ message: err }); return; }
+  res.json(balanceView());
+});
 
 router.get("/", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");

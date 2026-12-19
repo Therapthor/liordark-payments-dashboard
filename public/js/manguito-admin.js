@@ -85,6 +85,7 @@
         `<form class="mg2-keyform" id="mg2-claude-form" autocomplete="off"><input id="mg2-claude-key" type="password" placeholder="Pega la clave (sk-ant-…)" spellcheck="false" autocomplete="new-password" />` +
         `<button class="btn-primary btn-sm" type="submit">${official.length ? "Cambiar clave" : "Guardar clave"}</button></form>` +
         `<div class="mg2-links"><a href="${LINKS.claude[0]}" target="_blank" rel="noopener">🔗 Crear clave</a><a href="${LINKS.claude[1]}" target="_blank" rel="noopener">💳 Cargar saldo</a></div>` +
+        `<div class="mg2-bal" data-bal="claude"></div>` +
         `<p class="text-muted mg2-cmsg" id="mg2-claude-msg" role="status"></p>`;
     }
     const lh = $("mg2-legacy");
