@@ -179,7 +179,10 @@
     if (!f) return;
     let built;
     try { built = window.MangoVisor.buildDoc(files, f); } catch { host.toast("No se pudo preparar la vista previa."); return; }
-    const url = URL.createObjectURL(new Blob([built.html], { type: "text/html;charset=utf-8" }));
+    // Candado extra: la pestaña aparte no puede correr nada aunque algo se colara.
+    const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; media-src data: blob:; style-src \'unsafe-inline\'; font-src data:">';
+    const doc = /<head[^>]*>/i.test(built.html) ? built.html.replace(/<head[^>]*>/i, m => m + csp) : csp + built.html;
+    const url = URL.createObjectURL(new Blob([doc], { type: "text/html;charset=utf-8" }));
     if (lastTabUrl) { const old = lastTabUrl; setTimeout(() => URL.revokeObjectURL(old), 60000); }
     lastTabUrl = url;
     const a = document.createElement("a");
