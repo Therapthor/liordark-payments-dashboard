@@ -2432,10 +2432,6 @@
         const sel = comboSel.get(p.platform);
         if (sel) items.push({ platform: p.platform, qty: sel.qty, months: sel.months });
       }
-      const totalRaw = document.getElementById("combo-order-total").value.replace(",", ".").replace(/[^\d.]/g, "");
-      const totalNum = Number(totalRaw);
-      const totalLine = totalRaw && totalNum > 0 ? "\n\n💰 Total: S/ " + (Number.isInteger(totalNum) ? String(totalNum) : totalNum.toFixed(2)) : "";
-
       if (!phone) { errorEl.textContent = "Falta el celular del cliente."; errorEl.hidden = false; return; }
       if (items.length === 0) { errorEl.textContent = "Elige al menos una plataforma."; errorEl.hidden = false; return; }
 
@@ -2459,7 +2455,7 @@
 
         document.getElementById("combo-order-modal").hidden = true;
         const urls = await Promise.all(sold.map(p => p && (p.profileId || p.id) ? panelUrlFor({ profileId: p.profileId || p.id }) : ""));
-        const comboLink = waLink(phone, buildComboMessage(sold, urls) + totalLine);
+        const comboLink = waLink(phone, buildComboMessage(sold, urls));
         if (waWin) waWin.location = comboLink; else window.open(comboLink, "_blank");
 
         if (failed.length > 0) {
