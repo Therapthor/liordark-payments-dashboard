@@ -17,7 +17,7 @@ import { storeConfig, isAiConfigured, WHOLESALE_DISCOUNT } from "./manguito.serv
 // ─────────────────────────────────────────────────────────────
 // MANGUITO PRO — keys de mayoristas.
 // · El mayorista compra una key con su saldo (precio mayorista del plan
-//   paquete de créditos, S/ 5 menos) y se la da a su cliente. Cada key es un
+//   paquete de créditos, mismo precio que en la tienda) y se la da a su cliente. Cada key es un
 //   saldo de créditos sin vencimiento ni límites por horas; se recarga.
 //   (El plan mensual se retiró en nov-2026: pasó a créditos.)
 // · El cliente entra en liordark.com/manguito/ con la key: queda una sesión

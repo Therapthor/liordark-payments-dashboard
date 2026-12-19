@@ -2028,7 +2028,7 @@ export function publicStoreInfo(phone?: string) {
     enabled: s.enabled && isAiConfigured(),
     name: s.name,
     imageUrl: s.imageUrl,
-    discount, // mayoristas: S/ 5 menos (precios ya descontados)
+    discount, // mayoristas: hoy 0 (pagan lo mismo que en la tienda)
     packs: s.packs.map(p => ({ priceSoles: discounted(p.priceSoles, discount), basePrice: p.priceSoles, usd: p.usd })),
     // Compra solo para uso propio; para otra persona, por WhatsApp.
     forOtherUrl: WHATSAPP_URL + "?text=" + encodeURIComponent("Hola, quiero Manguito Pro para un cliente."),
@@ -2104,7 +2104,7 @@ export function storeAdminView() {
       phone: r.customerId < 0 ? keyDisplay(-r.customerId) : r.phone,
       credits: Math.round(r.credits * 100) / 100, paidSoles: r.paidSoles, giftsUsd: r.giftsUsd,
       costUsd: Math.round(r.costUsd * 10000) / 10000, spentUsd: Math.round(r.spentUsd * 10000) / 10000, monthUsd: Math.round(r.monthUsd * 10000) / 10000,
-      lastAt: r.lastAt, wholesaler: r.customerId < 0 || aiDiscountFor(r.phone) > 0,
+      lastAt: r.lastAt, wholesaler: r.customerId < 0 || isWholesalerPhone(r.phone),
     })),
   };
 }
@@ -2223,13 +2223,16 @@ function sendWalletNotices(): void {
   }
 }
 
-// ── Mayoristas: S/ 5 menos ──
+// ── Mayoristas: pagan lo mismo que en la tienda (sin descuento desde dic-2026) ──
 
-export const WHOLESALE_DISCOUNT = 5;
-export function aiDiscountFor(phone: string | undefined): number {
-  if (!phone) return 0;
+export const WHOLESALE_DISCOUNT = 0;
+export function isWholesalerPhone(phone: string | undefined): boolean {
+  if (!phone) return false;
   const w = findWholesalerByPhone(phone);
-  return w && w.status === "active" ? WHOLESALE_DISCOUNT : 0;
+  return !!w && w.status === "active";
+}
+export function aiDiscountFor(phone: string | undefined): number {
+  return isWholesalerPhone(phone) ? WHOLESALE_DISCOUNT : 0;
 }
 export const discounted = (price: number, discount: number) => Math.max(1, Math.round((price - discount) * 100) / 100);
 
@@ -2242,6 +2245,6 @@ export function manguitoCatalogForAi(wholesale: boolean) {
     nombre: s.name,
     que_es: "Chat de inteligencia artificial (Claude) en liordark.com/manguito. Se paga SOLO con créditos: no hay plan mensual. Los créditos no vencen y no tienen límite por horas ni por semana; se gastan según cuánto se use y se recargan con Yape cuando se acaban.",
     paquetes_de_creditos: s.packs.map(p => ({ precio: "S/ " + discounted(p.priceSoles, d), creditos: "S/ " + p.usd })),
-    ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (precio mayorista) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
+    ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (mismo precio que en la tienda) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
   };
 }
