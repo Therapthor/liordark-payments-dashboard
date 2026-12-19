@@ -36,7 +36,7 @@ export type MediaCfg = {
 };
 export const DEFAULT_CFG: MediaCfg = {
   // imageUsd / imageHdUsd / videoUsd son PRECIOS AL CLIENTE EN SOLES (nombre histórico de los campos).
-  imageUsd: 0.65, imageHdUsd: 2.55, videoUsd: 12.15, videoSeconds: 8, readInPerM: 0.5, readOutPerM: 2.5, // lectura: costo REAL por millón; al cliente se le cobra × multiplicador
+  imageUsd: 0.75, imageHdUsd: 2.8, videoUsd: 12.15, videoSeconds: 8, readInPerM: 0.5, readOutPerM: 2.5, // lectura: costo REAL por millón; al cliente se le cobra × multiplicador
   models: {
     openaiImage: "gpt-image-1", openaiVideo: "sora-2", // Sora 2 (API de OpenAI) se apagó en sep-2026: el video va solo por Gemini
     geminiImage: "gemini-2.5-flash-image", geminiRead: "gemini-2.5-flash", geminiVideo: "veo-3.1-fast-generate-preview",

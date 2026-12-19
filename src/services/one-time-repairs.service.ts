@@ -115,6 +115,7 @@ export function runOneTimeRepairs(): void {
   // El orden importa: primero paquetes y precios, luego se convierten los saldos.
   once("2026-12-19-manguito-x5-paquetes", setManguitoPacksX5);
   once("2026-12-19-manguito-x5-medios", setManguitoMediaPricesX5);
+  once("2026-12-19-manguito-imagen-075", setManguitoImagePrices075);
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
@@ -198,4 +199,14 @@ function disableLegacyManguitoKeys(): string {
   for (const c of list) if (c && c.baseUrl && c.enabled) { c.enabled = false; n++; }
   if (n) db.prepare(`UPDATE admin_settings SET value = ? WHERE key = 'ai_credentials'`).run(JSON.stringify(list));
   return `${n} clave(s) antigua(s) desactivada(s)`;
+}
+
+/** 19-dic-2026 — el dueño subió las imágenes: normal S/ 0.75 y HD S/ 2.80 (gpt-image-1 cuesta más). */
+function setManguitoImagePrices075(): string {
+  const row = db.prepare(`SELECT value FROM admin_settings WHERE key = 'mg_media_cfg'`).get() as { value: string } | undefined;
+  let cfg: any = {};
+  if (row) { try { cfg = JSON.parse(row.value); } catch { return "config de medios ilegible: no se toca"; } }
+  cfg.imageUsd = 0.75; cfg.imageHdUsd = 2.8;
+  db.prepare(`INSERT INTO admin_settings (key, value) VALUES ('mg_media_cfg', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(cfg));
+  return "imagen S/0.75, HD S/2.80";
 }
