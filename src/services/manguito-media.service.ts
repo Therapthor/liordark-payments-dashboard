@@ -237,7 +237,14 @@ async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref,
       body: JSON.stringify({ model, prompt, size, quality, n: 1 }),
     }, 180_000);
   }
-  if (!res.ok) throw await failFrom(res);
+  if (!res.ok) {
+    const err = await failFrom(res);
+    // Si la cuenta no tiene ese modelo, se intenta una vez con el modelo base de imágenes.
+    if (err.kind === "client" && !err.policy && model !== "gpt-image-1" && /model/i.test(err.detail) && !/verif/i.test(err.detail)) {
+      return openaiImage(k, { ...cfg, models: { ...cfg.models, openaiImage: "gpt-image-1" } }, prompt, ref, hd);
+    }
+    throw err;
+  }
   const j: any = await res.json().catch(() => ({}));
   const b64 = j?.data?.[0]?.b64_json;
   if (typeof b64 === "string" && b64) return { buf: Buffer.from(b64, "base64"), mime: "image/png", model };
@@ -327,16 +334,33 @@ export async function testMediaKey(id: string): Promise<{ ok: true; ms: number; 
   if (!k) return { ok: false, message: "Esa clave ya no existe." };
   const t0 = Date.now();
   try {
-    const res = k.provider === "openai"
-      ? await http(`${openaiBase()}/v1/models`, { headers: bearer(k) }, 30_000)
-      : await http(`${geminiBase()}/v1beta/models?pageSize=1`, { headers: gkey(k) }, 30_000);
-    if (!res.ok) throw await failFrom(res);
+    if (k.provider === "openai") {
+      // Prueba de verdad: una imagen mínima (calidad baja, ≈ US$ 0.01). Así se ve si la cuenta puede crear imágenes.
+      const model = mediaCfg().models.openaiImage;
+      const res = await http(`${openaiBase()}/v1/images/generations`, {
+        method: "POST", headers: { ...bearer(k), "Content-Type": "application/json" },
+        body: JSON.stringify({ model, prompt: "Un mango sonriente, ícono simple", size: "1024x1024", quality: "low", n: 1 }),
+      }, 120_000);
+      if (!res.ok) throw await failFrom(res);
+    } else {
+      const res = await http(`${geminiBase()}/v1beta/models?pageSize=1`, { headers: gkey(k) }, 30_000);
+      if (!res.ok) throw await failFrom(res);
+    }
     patchKey(k.id, { failedAt: null, failKind: "", lastOkAt: Date.now() });
     return { ok: true, ms: Date.now() - t0, label: k.label };
   } catch (e: any) {
     if (e instanceof ProviderError && (e.kind === "noquota" || e.kind === "badkey" || e.kind === "rate")) patchKey(k.id, { failedAt: Date.now(), failKind: e.kind });
-    return { ok: false, message: e?.message || "No se pudo probar." };
+    return { ok: false, message: (e?.message || "No se pudo probar.") + (e instanceof ProviderError && e.detail ? " " + explain(e.detail) : "") };
   }
+}
+
+/** Motivo del proveedor en palabras simples (solo para el panel del dueño). */
+function explain(detail: string): string {
+  const d = detail.toLowerCase();
+  if (/verif/.test(d)) return "Motivo: OpenAI pide verificar tu organización. Entra a platform.openai.com/settings/organization/general y toca «Verify organization»; luego espera unos minutos y vuelve a probar.";
+  if (/model/.test(d) && /(not found|does not exist|invalid|access)/.test(d)) return "Motivo: tu cuenta no tiene acceso a ese modelo de imágenes. Detalle: " + detail;
+  if (/quota|billing|credit|balance/.test(d)) return "Motivo: la cuenta no tiene saldo. Carga saldo en Billing.";
+  return "Detalle del proveedor: " + detail;
 }
 
 // ── Almacenamiento de resultados ──
