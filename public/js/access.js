@@ -2326,15 +2326,15 @@
   }
   function comboMaxOf(p) { return Math.max(1, Math.min(p.sellableCount, 10)); }
 
+  // La grilla se arma UNA vez; después solo se cambian clases/textos (sin parpadeo).
   function renderComboGrid() {
     const grid = document.getElementById("combo-order-platforms");
     if (comboPlatforms.length === 0) { grid.innerHTML = `<p class="co-empty">No hay plataformas cargadas en Accesos.</p>`; return; }
     grid.innerHTML = comboPlatforms.map((p, i) => {
       const free = p.sellableCount;
-      const sel = comboSel.get(p.platform);
       const stock = free > 0 ? `${free} ${free === 1 ? "libre" : "libres"}` : "Sin stock";
-      return `<button type="button" class="co-tile${sel ? " on" : ""}" data-i="${i}" ${free > 0 ? "" : "disabled"} style="--c:${comboColor(p.platform)}" aria-pressed="${sel ? "true" : "false"}">
-        ${sel ? `<span class="co-badge">${sel.qty}</span>` : ""}
+      return `<button type="button" class="co-tile" data-i="${i}" ${free > 0 ? "" : "disabled"} style="--c:${comboColor(p.platform)}" aria-pressed="false">
+        <span class="co-badge">1</span>
         <span class="co-ic">${escapeHtml(comboInitial(p.platform))}</span>
         <span class="co-name">${escapeHtml(p.platform)}</span>
         <span class="co-stock${free > 0 && free <= 2 ? " low" : ""}">${stock}</span>
@@ -2342,28 +2342,97 @@
     }).join("");
   }
 
-  function renderComboDetail() {
-    const box = document.getElementById("combo-order-detail");
-    const submit = document.getElementById("combo-order-submit");
-    let total = 0;
-    const rows = [];
-    for (const p of comboPlatforms) {
-      const sel = comboSel.get(p.platform);
-      if (!sel) continue;
-      total += sel.qty;
-      rows.push(`<div class="co-row" data-p="${escapeHtml(p.platform)}">
-        <div class="co-row-top">
-          <span class="co-ic" style="--c:${comboColor(p.platform)}">${escapeHtml(comboInitial(p.platform))}</span>
-          <div class="co-row-n"><b>${escapeHtml(p.platform)}</b><small>vence ${comboExpiry(sel.months)}</small></div>
-          <div class="co-qty"><button type="button" data-act="minus" aria-label="Menos">−</button><span>${sel.qty}</span><button type="button" data-act="plus" aria-label="Más">+</button></div>
-        </div>
-        <div class="co-months">${COMBO_MONTHS.map(m => `<button type="button" data-m="${m}" class="${sel.months === m ? "on" : ""}">${m}</button>`).join("")}</div>
-        ${sel.warn ? `<div class="co-warn">⚠ Máximo ${comboMaxOf(p)} ${comboMaxOf(p) === 1 ? "perfil" : "perfiles"} (solo hay ${p.sellableCount} ${p.sellableCount === 1 ? "libre" : "libres"})</div>` : ""}
-      </div>`);
+  const comboRows = new Map(); // plataforma → nodo de su fila
+
+  function comboCreateRow(p) {
+    const row = document.createElement("div");
+    row.className = "co-row co-enter";
+    row.dataset.p = p.platform;
+    row.innerHTML = `
+      <div class="co-row-top">
+        <span class="co-ic" style="--c:${comboColor(p.platform)}">${escapeHtml(comboInitial(p.platform))}</span>
+        <div class="co-row-n"><b>${escapeHtml(p.platform)}</b><small class="co-exp"></small></div>
+        <div class="co-qty"><button type="button" data-act="minus" aria-label="Menos">−</button><span class="co-qn"></span><button type="button" data-act="plus" aria-label="Más">+</button></div>
+      </div>
+      <div class="co-months">${COMBO_MONTHS.map(m => `<button type="button" data-m="${m}">${m}</button>`).join("")}</div>
+      <div class="co-warn-wrap"><div class="co-warn"></div></div>`;
+    row.addEventListener("animationend", () => row.classList.remove("co-enter"), { once: true });
+    return row;
+  }
+
+  function comboFillRow(row, p, sel, animateQty) {
+    row.querySelector(".co-exp").textContent = "vence " + comboExpiry(sel.months);
+    const qn = row.querySelector(".co-qn");
+    if (qn.textContent !== String(sel.qty)) {
+      const up = Number(qn.textContent || 0) <= sel.qty;
+      qn.textContent = String(sel.qty);
+      if (animateQty && qn.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        qn.animate([{ opacity: 0.2, transform: `translateY(${up ? 7 : -7}px)` }, { opacity: 1, transform: "none" }], { duration: 150, easing: "ease-out" });
+      }
     }
-    box.innerHTML = rows.length ? rows.join("") : `<p class="co-empty">Elige una o más plataformas.</p>`;
+    row.querySelectorAll(".co-months button").forEach(b => b.classList.toggle("on", Number(b.dataset.m) === sel.months));
+    const w = row.querySelector(".co-warn-wrap");
+    row.querySelector(".co-warn").textContent = sel.warn ? `⚠ Máximo ${comboMaxOf(p)} ${comboMaxOf(p) === 1 ? "perfil" : "perfiles"} (solo hay ${p.sellableCount} ${p.sellableCount === 1 ? "libre" : "libres"})` : row.querySelector(".co-warn").textContent;
+    w.classList.toggle("show", !!sel.warn);
+  }
+
+  function comboRemoveRow(platform) {
+    const row = comboRows.get(platform);
+    if (!row) return;
+    comboRows.delete(platform);
+    row.classList.remove("co-enter");
+    row.style.height = row.offsetHeight + "px";
+    row.style.overflow = "hidden";
+    void row.offsetHeight;
+    row.classList.add("co-leave");
+    row.style.height = "0px";
+    const done = () => row.remove();
+    row.addEventListener("transitionend", (e) => { if (e.propertyName === "height") done(); });
+    setTimeout(done, 400);
+  }
+
+  // Actualiza solo lo que cambió: tarjeta, fila, aviso vacío y botón.
+  function comboSync(p, mode) {
+    const sel = comboSel.get(p.platform);
+    const grid = document.getElementById("combo-order-platforms");
+    const tile = grid.querySelector(`.co-tile[data-i="${comboPlatforms.indexOf(p)}"]`);
+    if (tile) {
+      tile.classList.toggle("on", !!sel);
+      tile.setAttribute("aria-pressed", sel ? "true" : "false");
+      if (sel) tile.querySelector(".co-badge").textContent = String(sel.qty);
+    }
+    const box = document.getElementById("combo-order-detail");
+    if (mode === "add" && sel) {
+      const old = comboRows.get(p.platform);
+      if (old) { comboRows.delete(p.platform); old.remove(); }
+      const row = comboCreateRow(p);
+      comboFillRow(row, p, sel, false);
+      // mantener el orden de la grilla
+      const idx = comboPlatforms.indexOf(p);
+      let before = null;
+      for (let j = idx + 1; j < comboPlatforms.length && !before; j++) { const r = comboRows.get(comboPlatforms[j].platform); if (r) before = r; }
+      box.insertBefore(row, before || document.getElementById("co-detail-empty"));
+      comboRows.set(p.platform, row);
+    } else if (mode === "remove") {
+      comboRemoveRow(p.platform);
+    } else if (sel) {
+      const row = comboRows.get(p.platform);
+      if (row) comboFillRow(row, p, sel, true);
+    }
+    let total = 0;
+    comboSel.forEach(v => { total += v.qty; });
+    document.getElementById("co-detail-empty").hidden = comboSel.size > 0;
+    const submit = document.getElementById("combo-order-submit");
     submit.disabled = total === 0;
     submit.textContent = total ? `Asignar y enviar · ${total} ${total === 1 ? "perfil" : "perfiles"}` : "Asignar y enviar";
+  }
+
+  function comboResetDetail() {
+    comboRows.clear();
+    document.getElementById("combo-order-detail").innerHTML = `<p class="co-empty" id="co-detail-empty">Elige una o más plataformas.</p>`;
+    const submit = document.getElementById("combo-order-submit");
+    submit.disabled = true;
+    submit.textContent = "Asignar y enviar";
   }
 
   async function openComboOrderModal() {
@@ -2372,7 +2441,7 @@
     comboSel = new Map();
     comboPlatforms = [];
     document.getElementById("combo-order-platforms").innerHTML = `<p class="co-empty">Cargando plataformas…</p>`;
-    renderComboDetail();
+    comboResetDetail();
     document.getElementById("combo-order-modal").hidden = false;
 
     const { platforms } = await api("/platforms");
@@ -2380,7 +2449,7 @@
       .map((p, i) => ({ ...p, _i: i }))
       .sort((a, b) => ((b.sellableCount > 0) - (a.sellableCount > 0)) || (a._i - b._i));
     renderComboGrid();
-    renderComboDetail();
+    comboResetDetail();
   }
 
   function buildComboMessage(sold, urls) {
@@ -2398,15 +2467,16 @@
       if (!tile || tile.disabled) return;
       const p = comboPlatforms[Number(tile.dataset.i)];
       if (!p) return;
-      if (comboSel.has(p.platform)) comboSel.delete(p.platform);
-      else comboSel.set(p.platform, { qty: 1, months: 1 });
-      renderComboGrid();
-      renderComboDetail();
+      tile.blur();
+      if (comboSel.has(p.platform)) { comboSel.delete(p.platform); comboSync(p, "remove"); }
+      else { comboSel.set(p.platform, { qty: 1, months: 1 }); comboSync(p, "add"); }
     });
 
+    document.getElementById("combo-order-detail").addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
     document.getElementById("combo-order-detail").addEventListener("click", (e) => {
       const row = e.target.closest(".co-row");
-      if (!row) return;
+      if (!row || row.classList.contains("co-leave")) return;
+      e.preventDefault();
       const p = comboPlatforms.find(x => x.platform === row.dataset.p);
       const sel = p && comboSel.get(p.platform);
       if (!sel) return;
@@ -2417,8 +2487,7 @@
         if (sel.qty >= comboMaxOf(p)) sel.warn = true; else sel.qty++;
       } else if (m) { sel.months = m; sel.warn = false; }
       else return;
-      renderComboGrid();
-      renderComboDetail();
+      comboSync(p, "update");
     });
 
     document.getElementById("combo-order-form").addEventListener("submit", async (e) => {
