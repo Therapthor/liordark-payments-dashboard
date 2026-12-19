@@ -222,30 +222,51 @@ function shapeOf(prompt: string): "vertical" | "horizontal" | "cuadrada" {
 const OPENAI_SIZE = { vertical: "1024x1536", horizontal: "1536x1024", cuadrada: "1024x1024" } as const;
 const GEMINI_ASPECT = { vertical: "9:16", horizontal: "16:9", cuadrada: "1:1" } as const;
 
-async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref, hd = false): Promise<Out> {
-  const quality = hd ? "high" : "medium";
-  const size = OPENAI_SIZE[shapeOf(prompt)];
-  const model = cfg.models.openaiImage;
+// Modelos de imágenes que la cuenta de OpenAI de verdad tiene (cambian de nombre con el tiempo).
+const imgModelCache = new Map<string, { at: number; ids: string[] }>();
+async function openaiImageModels(k: MediaKey): Promise<string[] | null> {
+  const c = imgModelCache.get(k.id);
+  if (c && Date.now() - c.at < 10 * 60e3) return c.ids;
+  try {
+    const res = await http(`${openaiBase()}/v1/models`, { headers: bearer(k) }, 30_000);
+    if (!res.ok) return null;
+    const j: any = await res.json().catch(() => ({}));
+    const ids = (Array.isArray(j?.data) ? j.data : []).map((m: any) => String(m?.id || "")).filter((id: string) => /image|dall-e/i.test(id) && !/embed|moderation/i.test(id));
+    imgModelCache.set(k.id, { at: Date.now(), ids });
+    return ids;
+  } catch { return null; }
+}
+/** El configurado si la cuenta lo tiene; si no, el mejor que tenga (gpt-image más nuevo, luego dall-e-3). */
+async function resolveImageModel(k: MediaKey, wanted: string): Promise<string> {
+  const ids = await openaiImageModels(k);
+  if (!ids) return wanted; // no se pudo listar: se intenta con el configurado
+  if (ids.includes(wanted)) return wanted;
+  const rank = (id: string) => (/^gpt-image/.test(id) ? 300 : /^chatgpt-image/.test(id) ? 200 : /^dall-e-3/.test(id) ? 100 : /image/.test(id) ? 50 : 0) - (/mini/.test(id) ? 20 : 0);
+  const best = [...ids].filter(id => rank(id) > 0).sort((a, b) => rank(b) - rank(a) || b.localeCompare(a, "en", { numeric: true }))[0];
+  if (best) return best;
+  throw new ProviderError("client", "Tu cuenta de OpenAI no tiene modelos de imágenes disponibles.",
+    "sin modelos de imágenes en la cuenta: suele ser porque la organización no está verificada o la clave tiene permisos restringidos");
+}
+
+async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref, hd = false, testLow = false): Promise<Out> {
+  const shape = shapeOf(prompt);
+  const model = await resolveImageModel(k, cfg.models.openaiImage);
+  const dalle = /^dall-e/.test(model);
   let res: Response;
-  if (ref) {
+  if (ref && !dalle) {
     const fd = new FormData();
-    fd.append("model", model); fd.append("prompt", prompt); fd.append("size", size); fd.append("quality", quality);
+    fd.append("model", model); fd.append("prompt", prompt); fd.append("size", OPENAI_SIZE[shape]); fd.append("quality", hd ? "high" : "medium");
     fd.append("image", new Blob([new Uint8Array(ref.buf)], { type: ref.mime }), "referencia." + (ref.mime === "image/png" ? "png" : "jpg"));
     res = await http(`${openaiBase()}/v1/images/edits`, { method: "POST", headers: bearer(k), body: fd }, 180_000);
   } else {
+    const body = dalle
+      ? { model, prompt, n: 1, response_format: "b64_json", quality: hd ? "hd" : "standard", size: shape === "vertical" ? "1024x1792" : shape === "horizontal" ? "1792x1024" : "1024x1024" }
+      : { model, prompt, n: 1, size: testLow ? "1024x1024" : OPENAI_SIZE[shape], quality: testLow ? "low" : hd ? "high" : "medium" };
     res = await http(`${openaiBase()}/v1/images/generations`, {
-      method: "POST", headers: { ...bearer(k), "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt, size, quality, n: 1 }),
+      method: "POST", headers: { ...bearer(k), "Content-Type": "application/json" }, body: JSON.stringify(body),
     }, 180_000);
   }
-  if (!res.ok) {
-    const err = await failFrom(res);
-    // Si la cuenta no tiene ese modelo, se intenta una vez con el modelo base de imágenes.
-    if (err.kind === "client" && !err.policy && model !== "gpt-image-1" && /model/i.test(err.detail) && !/verif/i.test(err.detail)) {
-      return openaiImage(k, { ...cfg, models: { ...cfg.models, openaiImage: "gpt-image-1" } }, prompt, ref, hd);
-    }
-    throw err;
-  }
+  if (!res.ok) { imgModelCache.delete(k.id); throw await failFrom(res); }
   const j: any = await res.json().catch(() => ({}));
   const b64 = j?.data?.[0]?.b64_json;
   if (typeof b64 === "string" && b64) return { buf: Buffer.from(b64, "base64"), mime: "image/png", model };
@@ -337,12 +358,9 @@ export async function testMediaKey(id: string): Promise<{ ok: true; ms: number; 
   try {
     if (k.provider === "openai") {
       // Prueba de verdad: una imagen mínima (calidad baja, ≈ US$ 0.01). Así se ve si la cuenta puede crear imágenes.
-      const model = mediaCfg().models.openaiImage;
-      const res = await http(`${openaiBase()}/v1/images/generations`, {
-        method: "POST", headers: { ...bearer(k), "Content-Type": "application/json" },
-        body: JSON.stringify({ model, prompt: "Un mango sonriente, ícono simple", size: "1024x1024", quality: "low", n: 1 }),
-      }, 120_000);
-      if (!res.ok) throw await failFrom(res);
+      const out = await openaiImage(k, mediaCfg(), "Un mango sonriente, ícono simple", null, false, true);
+      patchKey(k.id, { failedAt: null, failKind: "", lastOkAt: Date.now() });
+      return { ok: true, ms: Date.now() - t0, label: `${k.label} · modelo ${out.model}` };
     } else {
       const res = await http(`${geminiBase()}/v1beta/models?pageSize=1`, { headers: gkey(k) }, 30_000);
       if (!res.ok) throw await failFrom(res);

@@ -129,7 +129,7 @@
         const b = e.target.closest("[data-act]"); if (!b) return;
         const id = b.closest("li").dataset.id, act = b.dataset.act;
         try {
-          if (act === "test") { say(prov, "Probando…"); const r = await call("POST", `/keys/${id}/test`); render(r.view); say(prov, r.ok ? `✅ Funciona (${(r.ms / 1000).toFixed(1)} s).` : "❌ Falla: " + r.message); }
+          if (act === "test") { say(prov, "Probando…"); const r = await call("POST", `/keys/${id}/test`); render(r.view); say(prov, r.ok ? `✅ Funciona (${(r.ms / 1000).toFixed(1)} s)${r.label && r.label.includes("modelo") ? " · " + r.label.split(" · ").pop() : ""}.` : "❌ Falla: " + r.message); }
           else if (act === "delete") { if (!confirm("¿Quitar esta clave?")) return; render(await call("DELETE", `/keys/${id}`)); say(prov, "Clave quitada."); }
           else if (act === "reset") { render(await call("PATCH", `/keys/${id}`, { resetPause: true })); say(prov, "Pausa quitada."); }
           else if (act === "toggle") { render(await call("PATCH", `/keys/${id}`, { enabled: b.dataset.on !== "1" })); }
