@@ -219,7 +219,7 @@
           <span class="catalog-tag catalog-tag-ai">Servicio · IA</span>
           ${st.enabled ? "" : '<span class="catalog-tag catalog-tag-off">Apagado</span>'}
         </div>
-        <div class="catalog-desc">Se muestra en la tienda y en mayoristas (mismo precio). Precios (paquetes de créditos): en <b>Manguito Pro</b>.</div>
+        <div class="catalog-desc">Se muestra en la tienda y en mayoristas (ellos pagan 15 % menos). Precios (paquetes de créditos): en <b>Manguito Pro</b>.</div>
       </div>
       <div class="catalog-price">
         ${from ? "Desde S/ " + escapeHtml(String(from)) : ""}

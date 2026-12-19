@@ -387,17 +387,17 @@
     const prices = (info.packs || []).map(p => p.priceSoles).filter(x => x);
     const from = prices.length ? Math.min(...prices) : null;
     // Nombre e imagen: Configuración → Catálogo del panel.
-    const name = info.name || "Manguito Pro · IA con Claude";
+    const name = info.name || "Manguito Pro · 3 IA en 1";
     const custom = !!info.imageUrl;
     return `
       <a class="product-card product-card-exclusive manguito-card" href="/manguito/#tienda" aria-label="${escapeHtml(name)}">
         <div class="product-img-wrap${custom ? "" : " manguito-card-img"}">
           <img src="${escapeHtml(custom ? imgSrc(info.imageUrl) : "/assets/manguito-pro.svg")}" alt="" loading="lazy" decoding="async">
-          <span class="product-badge-overlay badge-exclusive">Nuevo · IA</span>
+          <span class="product-badge-overlay badge-exclusive">Nuevo · 3 IA en 1</span>
         </div>
         <div class="product-body">
           <span class="product-title">${escapeHtml(name)}</span>
-          <span class="product-stock"><i></i>Disponible · solo créditos</span>
+          <span class="product-stock"><i></i>Claude · ChatGPT · Gemini</span>
           <div class="product-buy-row">
             <span class="product-price-big">${from ? `<small>Desde S/</small>${escapeHtml(String(from))}` : ""}</span>
             <span class="product-cta" aria-hidden="true">Ver créditos</span>

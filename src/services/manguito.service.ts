@@ -2028,7 +2028,7 @@ export function publicStoreInfo(phone?: string) {
     enabled: s.enabled && isAiConfigured(),
     name: s.name,
     imageUrl: s.imageUrl,
-    discount, // mayoristas: hoy 0 (pagan lo mismo que en la tienda)
+    discount, // mayoristas: % de descuento (0 = cliente normal)
     packs: s.packs.map(p => ({ priceSoles: discounted(p.priceSoles, discount), basePrice: p.priceSoles, usd: p.usd })),
     // Compra solo para uso propio; para otra persona, por WhatsApp.
     forOtherUrl: WHATSAPP_URL + "?text=" + encodeURIComponent("Hola, quiero Manguito Pro para un cliente."),
@@ -2223,9 +2223,9 @@ function sendWalletNotices(): void {
   }
 }
 
-// ── Mayoristas: pagan lo mismo que en la tienda (sin descuento desde dic-2026) ──
+// ── Mayoristas: 15 % menos que en la tienda (porcentaje, desde dic-2026) ──
 
-export const WHOLESALE_DISCOUNT = 0;
+export const WHOLESALE_DISCOUNT = 15;
 export function isWholesalerPhone(phone: string | undefined): boolean {
   if (!phone) return false;
   const w = findWholesalerByPhone(phone);
@@ -2234,7 +2234,8 @@ export function isWholesalerPhone(phone: string | undefined): boolean {
 export function aiDiscountFor(phone: string | undefined): number {
   return isWholesalerPhone(phone) ? WHOLESALE_DISCOUNT : 0;
 }
-export const discounted = (price: number, discount: number) => Math.max(1, Math.round((price - discount) * 100) / 100);
+/** discount = porcentaje (15 → 15 % menos). */
+export const discounted = (price: number, discount: number) => Math.max(1, Math.round(price * (100 - discount)) / 100);
 
 /** Manguito Pro para la IA de Soporte: solo créditos (precios reales del panel). */
 export function manguitoCatalogForAi(wholesale: boolean) {
@@ -2243,8 +2244,8 @@ export function manguitoCatalogForAi(wholesale: boolean) {
   const d = wholesale ? WHOLESALE_DISCOUNT : 0;
   return {
     nombre: s.name,
-    que_es: "Chat de inteligencia artificial (Claude) en liordark.com/manguito. Se paga SOLO con créditos: no hay plan mensual. Los créditos no vencen y no tienen límite por horas ni por semana; se gastan según cuánto se use y se recargan con Yape cuando se acaban.",
+    que_es: "Chat de inteligencia artificial en liordark.com/manguito: 3 IA en 1 (Claude escribe, analiza y programa; ChatGPT crea imágenes; Gemini hace videos y lee documentos). Se paga SOLO con créditos: no hay plan mensual. Los créditos no vencen y no tienen límite por horas ni por semana; se gastan según cuánto se use y se recargan con Yape cuando se acaban.",
     paquetes_de_creditos: s.packs.map(p => ({ precio: "S/ " + discounted(p.priceSoles, d), creditos: "S/ " + p.usd })),
-    ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (mismo precio que en la tienda) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
+    ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (15 % menos que en la tienda; las revende a precio de tienda) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
   };
 }
