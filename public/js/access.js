@@ -97,10 +97,10 @@
     const perfilLine = (p.profileName ? `\n👤 Perfil: *${p.profileName}*` : "") + (p.pin && p.pinMode !== false ? `\n🔐 PIN: *${p.pin}*` : "");
     return `✅ *${p.platform}*\n\n📧 Correo: *${p.email}*\n🔑 Contraseña: *${p.password}*${perfilLine}\n⏳ Vencimiento: *${fmtDateLong(p.expiresAt)}*` + (panelUrl ? `\n\n🔢 Tus códigos aquí: ${panelUrl}` : "");
   }
-  function msgResumen(items) {
+  function msgResumen(items, urls) {
     const lines = items.map((it, i) => {
       const perfilLine = (it.profileName ? `\n👤 Perfil: ${it.profileName}` : "") + (it.pin ? `\n🔐 PIN: ${it.pin}` : "");
-      return `${i + 1}️⃣ *${it.platform}*${perfilLine}\n📧 Correo: ${it.email}\n🔑 Contraseña: ${it.password}\n⏳ Vence: ${fmtDateLong(it.expiresAt)} (${daysLabel(it.status, it.daysLeft)})`;
+      return `${i + 1}️⃣ *${it.platform}*${perfilLine}\n📧 Correo: ${it.email}\n🔑 Contraseña: ${it.password}\n⏳ Vence: ${fmtDateLong(it.expiresAt)} (${daysLabel(it.status, it.daysLeft)})` + (urls && urls[i] ? `\n🔢 Tus códigos aquí: ${urls[i]}` : "");
     }).join("\n\n");
     return `📋 *Resumen de tus cuentas*\n\n${lines}`;
   }
@@ -2247,11 +2247,14 @@
   }
 
   function initClientSummarySend() {
-    document.getElementById("access-summary-send-btn").addEventListener("click", () => {
-      const all = lastClientProfiles.concat(lastClientOverrides.map(o => ({ ...o, pin: "" })));
+    document.getElementById("access-summary-send-btn").addEventListener("click", async () => {
+      const all = lastClientProfiles.concat(lastClientOverrides.map(o => ({ ...o, pin: "", isOverride: true })));
       if (all.length === 0) return;
       const phone = all[0].clientPhone;
-      window.open(waLink(phone, msgResumen(all)), "_blank");
+      const w = window.open("", "_blank");
+      const urls = await Promise.all(all.map(it => it.id && !it.isOverride ? panelUrlFor({ profileId: it.id }) : panelUrlFor({ platform: it.platform, email: it.email, clientPhone: it.clientPhone })));
+      const link = waLink(phone, msgResumen(all, urls));
+      if (w) w.location = link; else window.open(link, "_blank");
     });
   }
 
@@ -2362,6 +2365,9 @@
       if (!phone) { errorEl.textContent = "Falta el teléfono del cliente."; errorEl.hidden = false; return; }
       if (platforms.length === 0) { errorEl.textContent = "Elige al menos una plataforma."; errorEl.hidden = false; return; }
 
+      // Ventana en blanco al instante (antes de esperar al servidor) para que el
+      // navegador no bloquee WhatsApp; luego se le pone el mensaje con el enlace.
+      const waWin = window.open("", "_blank");
       try {
         const { sold, failed } = await api("/combo-order", {
           method: "POST",
@@ -2371,12 +2377,14 @@
         if (sold.length === 0) {
           errorEl.textContent = "No se pudo vender ninguna plataforma (sin stock).";
           errorEl.hidden = false;
+          if (waWin) waWin.close();
           return;
         }
 
         document.getElementById("combo-order-modal").hidden = true;
-        const urls = await Promise.all(sold.map(p => p && p.id ? panelUrlFor({ profileId: p.id }) : ""));
-        window.open(waLink(phone, buildComboMessage(sold, urls)), "_blank");
+        const urls = await Promise.all(sold.map(p => p && (p.profileId || p.id) ? panelUrlFor({ profileId: p.profileId || p.id }) : ""));
+        const comboLink = waLink(phone, buildComboMessage(sold, urls));
+        if (waWin) waWin.location = comboLink; else window.open(comboLink, "_blank");
 
         if (failed.length > 0) {
           alert("Se vendieron " + sold.length + " perfil(es). Sin stock para: " + failed.join(", ") + ".");
@@ -2384,6 +2392,7 @@
 
         await refresh();
       } catch (err) {
+        if (waWin) waWin.close();
         errorEl.textContent = err.message || "No se pudo crear el pedido.";
         errorEl.hidden = false;
       }
