@@ -434,16 +434,29 @@ router.delete("/accounts/:id", (req, res) => {
 // perfiles uno por uno. Vende de verdad (ocupa perfiles reales). ──
 
 router.post("/combo-order", (req, res) => {
-  const { phone, platforms } = req.body ?? {};
+  const { phone, platforms, items } = req.body ?? {};
   const digits = String(phone ?? "").replace(/\D/g, "");
-
   if (!digits) { res.status(400).json({ message: "Falta el teléfono del cliente." }); return; }
-  if (!Array.isArray(platforms) || platforms.length === 0) {
-    res.status(400).json({ message: "Elige al menos una plataforma." });
-    return;
-  }
 
-  if (platforms.length > 30) { res.status(400).json({ message: "Máximo 30 perfiles por pedido." }); return; }
+  // Formato nuevo: items [{ platform, qty, months }]. Formato viejo: platforms [...] (1 mes).
+  const MONTHS_OK = [1, 2, 3, 6, 12];
+  const queue: { platform: string; months: number }[] = [];
+  if (Array.isArray(items)) {
+    for (const it of items) {
+      const platform = typeof it?.platform === "string" ? it.platform.trim() : "";
+      const qty = Number(it?.qty);
+      const months = Number(it?.months ?? 1);
+      if (!platform || !Number.isInteger(qty) || qty < 1 || qty > 10 || !MONTHS_OK.includes(months)) {
+        res.status(400).json({ message: "Pedido con datos no válidos." });
+        return;
+      }
+      for (let i = 0; i < qty; i++) queue.push({ platform, months });
+    }
+  } else if (Array.isArray(platforms)) {
+    for (const p of platforms) if (typeof p === "string" && p.trim()) queue.push({ platform: p, months: 1 });
+  }
+  if (queue.length === 0) { res.status(400).json({ message: "Elige al menos una plataforma." }); return; }
+  if (queue.length > 30) { res.status(400).json({ message: "Máximo 30 perfiles por pedido." }); return; }
 
   const orderRef = "COMBO-" + digits + "-" + Date.now();
   const sold: SoldProfile[] = [];
@@ -452,10 +465,10 @@ router.post("/combo-order", (req, res) => {
   // misma cuenta mientras le queden perfiles libres.
   const lastAccount = new Map<string, number>();
 
-  for (const platform of platforms) {
-    if (typeof platform !== "string" || !platform.trim()) continue;
+  for (const { platform, months } of queue) {
     const key = platform.trim().toUpperCase();
-    const result = sellProfile(platform, digits, orderRef, lastAccount.get(key) ?? null);
+    const result = sellProfile(platform, digits, orderRef, lastAccount.get(key) ?? null,
+      months > 1 ? { days: months === 12 ? 365 : months * 30, months } : undefined);
     if (result) { sold.push(result); lastAccount.set(key, result.accountId); } else failed.push(platform);
   }
 

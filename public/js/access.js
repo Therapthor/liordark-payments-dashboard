@@ -2300,44 +2300,87 @@
   // que enviar cada cuenta por separado en pedidos combo.
   // ─────────────────────────────────────────────────────────────
 
+  // Estado de la ventana: plataforma → { qty, months }
+  let comboPlatforms = [];
+  let comboSel = new Map();
+  const COMBO_MONTHS = [1, 2, 3, 6, 12];
+  const COMBO_COLORS = [["netflix", "#e0464f"], ["disney", "#3b6fd4"], ["max", "#7b4fc4"], ["hbo", "#7b4fc4"], ["prime", "#2fa4d6"], ["amazon", "#2fa4d6"], ["spotify", "#2aa655"], ["youtube", "#e0464f"], ["chatgpt", "#1d9b85"], ["openai", "#1d9b85"], ["claude", "#d6753b"], ["crunchy", "#e8801a"], ["vix", "#d9a400"], ["paramount", "#2d63c8"], ["apple", "#444b57"], ["canva", "#2bb5c8"], ["capcut", "#333b45"], ["office", "#d9531e"], ["microsoft", "#d9531e"], ["duolingo", "#58b32a"], ["star", "#3b6fd4"], ["iptv", "#6c5ce7"], ["gemini", "#4a7de0"], ["perplexity", "#1f8a9b"], ["tinder", "#e8506a"]];
+  const COMBO_FALLBACK = ["#e0464f", "#3b6fd4", "#7b4fc4", "#2fa4d6", "#2aa655", "#1d9b85", "#d6753b", "#c4437a", "#6c5ce7", "#4f9a2f"];
+  function comboColor(name) {
+    const n = String(name).toLowerCase();
+    for (const [k, c] of COMBO_COLORS) if (n.includes(k)) return c;
+    let h = 0; for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return COMBO_FALLBACK[h % COMBO_FALLBACK.length];
+  }
+  function comboInitial(name) {
+    const t = String(name).trim();
+    if (/^disney/i.test(t)) return "D+";
+    return (t[0] || "?").toUpperCase();
+  }
+  function comboDays(m) { return m === 12 ? 365 : m * 30; }
+  function comboExpiry(m) {
+    const ymd = addDaysISO(todayISO(), comboDays(m));
+    const [y, mo, d] = ymd.split("-").map(Number);
+    const mes = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][mo - 1];
+    return `${String(d).padStart(2, "0")} ${mes} ${y}`;
+  }
+  function comboMaxOf(p) { return Math.max(1, Math.min(p.sellableCount, 10)); }
+
+  function renderComboGrid() {
+    const grid = document.getElementById("combo-order-platforms");
+    if (comboPlatforms.length === 0) { grid.innerHTML = `<p class="co-empty">No hay plataformas cargadas en Accesos.</p>`; return; }
+    grid.innerHTML = comboPlatforms.map((p, i) => {
+      const free = p.sellableCount;
+      const sel = comboSel.get(p.platform);
+      const stock = free > 0 ? `${free} ${free === 1 ? "libre" : "libres"}` : "Sin stock";
+      return `<button type="button" class="co-tile${sel ? " on" : ""}" data-i="${i}" ${free > 0 ? "" : "disabled"} style="--c:${comboColor(p.platform)}" aria-pressed="${sel ? "true" : "false"}">
+        ${sel ? `<span class="co-badge">${sel.qty}</span>` : ""}
+        <span class="co-ic">${escapeHtml(comboInitial(p.platform))}</span>
+        <span class="co-name">${escapeHtml(p.platform)}</span>
+        <span class="co-stock${free > 0 && free <= 2 ? " low" : ""}">${stock}</span>
+      </button>`;
+    }).join("");
+  }
+
+  function renderComboDetail() {
+    const box = document.getElementById("combo-order-detail");
+    const submit = document.getElementById("combo-order-submit");
+    let total = 0;
+    const rows = [];
+    for (const p of comboPlatforms) {
+      const sel = comboSel.get(p.platform);
+      if (!sel) continue;
+      total += sel.qty;
+      rows.push(`<div class="co-row" data-p="${escapeHtml(p.platform)}">
+        <div class="co-row-top">
+          <span class="co-ic" style="--c:${comboColor(p.platform)}">${escapeHtml(comboInitial(p.platform))}</span>
+          <div class="co-row-n"><b>${escapeHtml(p.platform)}</b><small>vence ${comboExpiry(sel.months)}</small></div>
+          <div class="co-qty"><button type="button" data-act="minus" aria-label="Menos">−</button><span>${sel.qty}</span><button type="button" data-act="plus" aria-label="Más">+</button></div>
+        </div>
+        <div class="co-months">${COMBO_MONTHS.map(m => `<button type="button" data-m="${m}" class="${sel.months === m ? "on" : ""}">${m}</button>`).join("")}</div>
+        ${sel.warn ? `<div class="co-warn">⚠ Máximo ${comboMaxOf(p)} ${comboMaxOf(p) === 1 ? "perfil" : "perfiles"} (solo hay ${p.sellableCount} ${p.sellableCount === 1 ? "libre" : "libres"})</div>` : ""}
+      </div>`);
+    }
+    box.innerHTML = rows.length ? rows.join("") : `<p class="co-empty">Elige una o más plataformas.</p>`;
+    submit.disabled = total === 0;
+    submit.textContent = total ? `Asignar y enviar · ${total} ${total === 1 ? "perfil" : "perfiles"}` : "Asignar y enviar";
+  }
+
   async function openComboOrderModal() {
     document.getElementById("combo-order-form").reset();
     document.getElementById("combo-order-error").hidden = true;
-
-    const list = document.getElementById("combo-order-platforms");
-    list.innerHTML = `<li>Cargando plataformas…</li>`;
+    comboSel = new Map();
+    comboPlatforms = [];
+    document.getElementById("combo-order-platforms").innerHTML = `<p class="co-empty">Cargando plataformas…</p>`;
+    renderComboDetail();
     document.getElementById("combo-order-modal").hidden = false;
 
     const { platforms } = await api("/platforms");
-    if (platforms.length === 0) {
-      list.innerHTML = `<li>No hay plataformas cargadas en Accesos.</li>`;
-      return;
-    }
-
-    // Cantidad: a veces el cliente lleva 2 o 3 perfiles iguales (salen de la misma cuenta si alcanza).
-    list.innerHTML = platforms.map(p => {
-      const free = p.sellableCount;
-      const disabled = free > 0 ? "" : "disabled";
-      const max = Math.min(free, 10);
-      const opts = Array.from({ length: Math.max(max, 1) }, (_, i) => `<option value="${i + 1}">×${i + 1}</option>`).join("");
-      return `
-        <li>
-          <label>
-            <input type="checkbox" value="${escapeHtml(p.platform)}" ${disabled} />
-            ${escapeHtml(p.platform)}
-          </label>
-          <select class="combo-qty" aria-label="Cantidad de perfiles de ${escapeHtml(p.platform)}" disabled>${opts}</select>
-          <span class="access-platform-count ${free > 0 ? "has-stock" : "no-stock"}">${free} disponible(s)</span>
-        </li>
-      `;
-    }).join("");
-    list.querySelectorAll("input[type=checkbox]").forEach(cb => {
-      cb.addEventListener("change", () => {
-        const sel = cb.closest("li").querySelector(".combo-qty");
-        sel.disabled = !cb.checked;
-        if (!cb.checked) sel.value = "1";
-      });
-    });
+    comboPlatforms = platforms
+      .map((p, i) => ({ ...p, _i: i }))
+      .sort((a, b) => ((b.sellableCount > 0) - (a.sellableCount > 0)) || (a._i - b._i));
+    renderComboGrid();
+    renderComboDetail();
   }
 
   function buildComboMessage(sold, urls) {
@@ -2350,28 +2393,61 @@
       document.getElementById("combo-order-modal").hidden = true;
     });
 
+    document.getElementById("combo-order-platforms").addEventListener("click", (e) => {
+      const tile = e.target.closest(".co-tile");
+      if (!tile || tile.disabled) return;
+      const p = comboPlatforms[Number(tile.dataset.i)];
+      if (!p) return;
+      if (comboSel.has(p.platform)) comboSel.delete(p.platform);
+      else comboSel.set(p.platform, { qty: 1, months: 1 });
+      renderComboGrid();
+      renderComboDetail();
+    });
+
+    document.getElementById("combo-order-detail").addEventListener("click", (e) => {
+      const row = e.target.closest(".co-row");
+      if (!row) return;
+      const p = comboPlatforms.find(x => x.platform === row.dataset.p);
+      const sel = p && comboSel.get(p.platform);
+      if (!sel) return;
+      const act = e.target.closest("[data-act]")?.dataset.act;
+      const m = Number(e.target.closest("[data-m]")?.dataset.m);
+      if (act === "minus") { sel.qty = Math.max(1, sel.qty - 1); sel.warn = false; }
+      else if (act === "plus") {
+        if (sel.qty >= comboMaxOf(p)) sel.warn = true; else sel.qty++;
+      } else if (m) { sel.months = m; sel.warn = false; }
+      else return;
+      renderComboGrid();
+      renderComboDetail();
+    });
+
     document.getElementById("combo-order-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errorEl = document.getElementById("combo-order-error");
       errorEl.hidden = true;
 
       const phone = document.getElementById("combo-order-phone").value.trim();
-      const platforms = [];
-      document.querySelectorAll("#combo-order-platforms input[type=checkbox]:checked").forEach(cb => {
-        const qty = Math.max(1, Number(cb.closest("li").querySelector(".combo-qty")?.value) || 1);
-        for (let i = 0; i < qty; i++) platforms.push(cb.value);
-      });
+      const items = [];
+      for (const p of comboPlatforms) {
+        const sel = comboSel.get(p.platform);
+        if (sel) items.push({ platform: p.platform, qty: sel.qty, months: sel.months });
+      }
+      const totalRaw = document.getElementById("combo-order-total").value.replace(",", ".").replace(/[^\d.]/g, "");
+      const totalNum = Number(totalRaw);
+      const totalLine = totalRaw && totalNum > 0 ? "\n\n💰 Total: S/ " + (Number.isInteger(totalNum) ? String(totalNum) : totalNum.toFixed(2)) : "";
 
-      if (!phone) { errorEl.textContent = "Falta el teléfono del cliente."; errorEl.hidden = false; return; }
-      if (platforms.length === 0) { errorEl.textContent = "Elige al menos una plataforma."; errorEl.hidden = false; return; }
+      if (!phone) { errorEl.textContent = "Falta el celular del cliente."; errorEl.hidden = false; return; }
+      if (items.length === 0) { errorEl.textContent = "Elige al menos una plataforma."; errorEl.hidden = false; return; }
 
       // Ventana en blanco al instante (antes de esperar al servidor) para que el
       // navegador no bloquee WhatsApp; luego se le pone el mensaje con el enlace.
       const waWin = window.open("", "_blank");
+      const submit = document.getElementById("combo-order-submit");
+      submit.disabled = true;
       try {
         const { sold, failed } = await api("/combo-order", {
           method: "POST",
-          body: JSON.stringify({ phone, platforms }),
+          body: JSON.stringify({ phone, items }),
         });
 
         if (sold.length === 0) {
@@ -2383,7 +2459,7 @@
 
         document.getElementById("combo-order-modal").hidden = true;
         const urls = await Promise.all(sold.map(p => p && (p.profileId || p.id) ? panelUrlFor({ profileId: p.profileId || p.id }) : ""));
-        const comboLink = waLink(phone, buildComboMessage(sold, urls));
+        const comboLink = waLink(phone, buildComboMessage(sold, urls) + totalLine);
         if (waWin) waWin.location = comboLink; else window.open(comboLink, "_blank");
 
         if (failed.length > 0) {
@@ -2395,6 +2471,8 @@
         if (waWin) waWin.close();
         errorEl.textContent = err.message || "No se pudo crear el pedido.";
         errorEl.hidden = false;
+      } finally {
+        submit.disabled = comboSel.size === 0;
       }
     });
   }
