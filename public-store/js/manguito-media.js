@@ -35,14 +35,14 @@
     const q = $("mgm-q");
     if (q) {
       const cur = q.value || "normal";
-      q.innerHTML = `<option value="normal">Normal · ${usd(cfg.imageUsd)}</option><option value="hd">HD · ${usd(cfg.imageHdUsd)}</option>`;
+      q.innerHTML = `<option value="normal">Normal</option><option value="hd">HD</option>`;
       q.value = cur; q.disabled = busy || !cfg.image; q.hidden = !cfg.image;
     }
     bi.disabled = busy || !cfg.image; bv.disabled = busy || !cfg.video;
     bi.textContent = cfg.image ? "🎨 Imagen" : "🎨 Motor no disponible ahora";
     bv.textContent = cfg.video ? "🎬 Video" : "🎬 Motor no disponible ahora";
-    bi.title = cfg.image ? `Crea una imagen con IA con lo que escribas (≈ ${usd(imgPrice())}; solo se cobra si sale bien)` : "Motor no disponible ahora";
-    bv.title = cfg.video ? `Crea un video con IA con lo que escribas (≈ ${usd(cfg.videoUsd)}, tarda unos minutos; solo se cobra si sale bien)` : "Motor no disponible ahora";
+    bi.title = cfg.image ? "Crea una imagen con IA con lo que escribas" : "Motor no disponible ahora";
+    bv.title = cfg.video ? "Crea un video con IA con lo que escribas (tarda unos minutos)" : "Motor no disponible ahora";
     br.hidden = !cfg.read; br.classList.toggle("disabled", busy);
   }
 
@@ -97,7 +97,7 @@
     const kind = kindOf(t);
     if (!kind || !cfg[kind]) { sug.hidden = true; return; }
     sug.dataset.kind = kind;
-    sug.innerHTML = `<span>${kind === "video" ? `🎬 Al enviar se crea como video (≈ ${usd(cfg.videoUsd)})` : `🎨 Al enviar se crea como imagen (≈ ${usd(imgPrice())})`}.</span>
+    sug.innerHTML = `<span>${kind === "video" ? "🎬 Se creará como video" : "🎨 Se creará como imagen"}</span>
       <button type="button" data-x aria-label="Mejor responder en el chat">Mejor en el chat ✕</button>`;
     sug.hidden = false;
   }
@@ -149,8 +149,7 @@
     busy = true; paintButtons(); $("mgm-suggest").hidden = true;
     const ui = appendBubbles((kind === "image" ? "🎨 " : "🎬 ") + prompt, !!fromChat);
     const hd = kind === "image" && $("mgm-q") && $("mgm-q").value === "hd";
-    const price = kind === "image" ? imgPrice() : cfg.videoUsd;
-    ui.set(`${kind === "image" ? "Creando imagen" : "Creando video (puede tardar varios minutos)"}… Costo ${usd(price)}, solo si sale bien.`);
+    ui.set(kind === "image" ? "Creando imagen…" : "Creando video (puede tardar varios minutos)…");
     if (!fromChat) { input.value = ""; input.dispatchEvent(new Event("input")); }
     try {
       const { jobId } = await post("/generate", { kind, prompt, conversationId: ctx.state.convId || undefined, refImage: ref ? ref.id : undefined, hd: hd || undefined });
@@ -188,7 +187,7 @@
       const ui = { set: t => { p.status = t; ctx.renderThumbs(); } };
       const r = await waitJob(jobId, ui, "Gemini está leyendo el archivo…");
       p.id = r.uploadId; p.name = r.name; p.bytes = r.bytes; p.loading = false; p.status = "";
-      ctx.toast(`✓ Leído (${usd(r.costUsd)}). Escribe tu pregunta y envía.`);
+      ctx.toast("✓ Leído. Escribe tu pregunta y envía.");
       ctx.refreshMeter();
     } catch (e) {
       ctx.state.pending = ctx.state.pending.filter(x => x !== p);

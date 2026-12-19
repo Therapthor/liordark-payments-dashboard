@@ -44,7 +44,7 @@ export const DEFAULT_CFG: MediaCfg = {
 };
 // Costos REALES estimados (US$, estimado dic-2026). En ai_usage.cost_usd va el costo real;
 // en charged_usd, lo que paga el cliente (y se descuenta de su saldo).
-const REAL_COST = { openaiImageMedium: 0.063, openaiImageHigh: 0.25, // gpt-image-1, tamaño vertical/horizontal (el cuadrado cuesta menos)
+const REAL_COST = { openaiImageMedium: 0.04, openaiImageHigh: 0.16, // medido dic-2026 (gpt-image-2.6): ≈ US$ 0.04 por imagen normal // gpt-image-1, tamaño vertical/horizontal (el cuadrado cuesta menos)
   geminiImage: 0.039, geminiVideoPerSecond: 0.08 };
 const COOLDOWN: Record<FailKind, number> = { noquota: 30 * 60e3, badkey: 6 * 3600e3, rate: 2 * 60e3 };
 const FAIL_TEXT: Record<FailKind, string> = { noquota: "sin créditos", badkey: "clave rechazada", rate: "límite de velocidad" };
@@ -512,7 +512,7 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
       lastErr = "Error inesperado.";
     }
   }
-  if (!out || !used) { fail(job, active().length ? (lastErr || "No se pudo crear. No se cobró nada.") + " No se cobró nada." : UNAVAILABLE, active().length ? "" : "engine_unavailable"); return; }
+  if (!out || !used) { fail(job, active().length ? (lastErr || "No se pudo crear.") + " No se cobró nada." : UNAVAILABLE, active().length ? "" : "engine_unavailable"); return; }
   if (out.buf.length < 100) { fail(job, "El motor devolvió un archivo vacío. No se cobró nada."); return; }
   // Gemini no tiene calidad HD: se cobra el precio normal. Costo real estimado según el motor usado.
   const price = kind === "image" && used.provider === "gemini" ? cfg.imageUsd : price0;
