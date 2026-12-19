@@ -64,6 +64,7 @@
         : `<p class="text-muted">Todavía no hay uso este mes.</p>`);
     renderBlocks(v.keyBlocks || []);
     renderStore(v);
+    renderOwnerKeys(v);
   }
 
   // ── Conexiones bloqueadas por probar keys ──
@@ -85,6 +86,43 @@
 
   // ── Venta (solo paquetes de créditos) ──
   const PACK_ROWS = 4;
+  // ── Keys del dueño y accesos retirados ──
+  let lastView = null;
+  function renderOwnerKeys(v) {
+    lastView = v;
+    if (!$("mgk-form")) return;
+    const st = v.store || { packs: [] };
+    const cur = $("mgk-pack").value;
+    $("mgk-pack").innerHTML = `<option value="">— a mano —</option>` +
+      (st.packs || []).map((p, i) => `<option value="${i}">S/ ${esc(p.priceSoles)} · US$ ${esc(p.usd)}</option>`).join("");
+    $("mgk-pack").value = cur;
+    const keys = v.ownerKeys || [];
+    $("mgk-list").innerHTML = keys.length ? keys.map(k => {
+      const chip = k.blocked ? `<span class="mgp-chip bad">🚫 Retirado</span>` : `<span class="mgp-chip ok">✅ Activa</span>`;
+      return `<li data-id="${k.id}"><b>${esc(k.label || "Key #" + k.id)}</b> ${chip}` +
+        `<small> · ${esc(k.key)} · saldo ${usd(k.credits)}${k.saleSoles ? " · cobrado S/ " + esc(k.saleSoles) : ""} · último uso ${k.lastLoginAt ? esc(String(k.lastLoginAt).slice(0, 16)) : "nunca"}</small>` +
+        `<div class="mgp-actions"><button type="button" class="btn-secondary" data-kact="recharge">Recargar</button>` +
+        `<button type="button" class="btn-secondary" data-kact="rotate">Cambiar key</button>` +
+        `<button type="button" class="btn-secondary" data-kact="${k.blocked ? "restore" : "revoke"}">${k.blocked ? "Restaurar acceso" : "🚫 Retirar acceso"}</button></div></li>`;
+    }).join("") : `<li class="text-muted">Todavía no generaste keys.</li>`;
+    const rv = v.revoked || [];
+    $("mgk-revoked").innerHTML = rv.length ? rv.map((r, i) =>
+      `<li data-i="${i}">🚫 ${esc(r.name)} <button type="button" class="btn-secondary" data-kact="restore-r">Restaurar acceso</button></li>`).join("") : "";
+  }
+
+  function showCreated(k) {
+    const text = `Tu acceso a Manguito Pro: entra a liordark.com/manguito/ y pega esta key: ${k.key}`;
+    const box = $("mgk-created");
+    box.hidden = false;
+    box.innerHTML = `<p class="mgp-label">Key generada (cópiala ahora, no se vuelve a mostrar completa)</p>` +
+      `<p><code id="mgk-full">${esc(k.key)}</code> <button type="button" class="btn-secondary" id="mgk-copy-key">Copiar key</button></p>` +
+      `<p class="text-muted">${esc(text)}</p><button type="button" class="btn-primary" id="mgk-copy-wa">Copiar texto para WhatsApp</button>`;
+    const cp = (id, val) => $(id).addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(val); $(id).textContent = "✅ Copiado"; } catch { $(id).textContent = "Selecciona y copia a mano"; }
+    });
+    cp("mgk-copy-key", k.key); cp("mgk-copy-wa", text);
+  }
+
   function renderStore(v) {
     const st = v.store;
     if (!st || !$("mgs-form")) return;
@@ -126,7 +164,7 @@
       `<p class="mgp-label">Últimas ventas</p>` +
       (sales.length
         ? `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
-          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual (antes)" : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : "🎁 Regalo") : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${usd(p.usd)}</td></tr>`).join("") +
+          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual (antes)" : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${usd(p.usd)}</td></tr>`).join("") +
           `</tbody></table>`
         : `<p class="text-muted">Todavía no hay ventas.</p>`);
   }
@@ -198,6 +236,60 @@
           $("mgs-g-phone").value = ""; $("mgs-g-usd").value = "";
           msg("✅ Listo, ya lo tiene en su Manguito Pro.", "mgs-msg2");
         } catch (err) { msg("⚠️ " + err.message, "mgs-msg2"); }
+      });
+    }
+    if ($("mgk-form")) {
+      $("mgk-form").addEventListener("submit", async e => {
+        e.preventDefault();
+        msg("Generando…", "mgk-msg");
+        try {
+          const body = { label: $("mgk-label").value, soles: $("mgk-soles").value, phone: $("mgk-phone").value };
+          if ($("mgk-pack").value !== "") body.pack = $("mgk-pack").value; else body.usd = $("mgk-usd").value;
+          const d = await call("POST", "/owner-keys", body);
+          render(d); showCreated(d.created);
+          ["mgk-label", "mgk-usd", "mgk-soles", "mgk-phone"].forEach(id => { $(id).value = ""; });
+          msg("✅ Key lista. Cópiala abajo.", "mgk-msg");
+        } catch (err) { msg("⚠️ " + err.message, "mgk-msg"); }
+      });
+      $("mgk-list").addEventListener("click", async e => {
+        const b = e.target.closest("[data-kact]");
+        if (!b) return;
+        const id = b.closest("li").dataset.id, act = b.dataset.kact;
+        try {
+          if (act === "recharge") {
+            const v = prompt("¿Cuántos créditos en US$ agregar? (ej. 5)");
+            if (!v) return;
+            const s = prompt("¿Cuánto cobraste en S/? (opcional, solo registro)") || "";
+            render(await call("POST", `/owner-keys/${id}/recharge`, { usd: v, soles: s })); msg("✅ Recargada.", "mgk-msg");
+          } else if (act === "rotate") {
+            if (!confirm("¿Cambiar la key? La anterior deja de servir; el historial y el saldo siguen.")) return;
+            const d = await call("POST", `/owner-keys/${id}/rotate`); render(d); showCreated(d.created);
+          } else if (act === "revoke") {
+            if (!confirm("¿Retirar el acceso de esta key? No podrá usar Manguito Pro (sus conversaciones se guardan).")) return;
+            render(await call("POST", "/access", { keyId: id, allowed: false, zero: confirm("¿Poner también su saldo en 0?") })); msg("🚫 Acceso retirado.", "mgk-msg");
+          } else if (act === "restore") {
+            render(await call("POST", "/access", { keyId: id, allowed: true })); msg("✅ Acceso restaurado.", "mgk-msg");
+          }
+        } catch (err) { msg("⚠️ " + err.message, "mgk-msg"); }
+      });
+      $("mgk-access").addEventListener("submit", async e => {
+        e.preventDefault();
+        const phone = $("mgk-a-phone").value;
+        if (!phone.trim()) { msg("⚠️ Escribe el celular.", "mgk-msg2"); return; }
+        if (!confirm("¿Retirar el acceso a Manguito Pro de este cliente? Ya no podrá usarlo.")) return;
+        try {
+          render(await call("POST", "/access", { phone, allowed: false, zero: $("mgk-a-zero").checked }));
+          $("mgk-a-phone").value = ""; $("mgk-a-zero").checked = false;
+          msg("🚫 Acceso retirado.", "mgk-msg2");
+        } catch (err) { msg("⚠️ " + err.message, "mgk-msg2"); }
+      });
+      $("mgk-revoked").addEventListener("click", async e => {
+        const b = e.target.closest("[data-kact]");
+        if (!b) return;
+        const r = (lastView.revoked || [])[Number(b.closest("li").dataset.i)];
+        if (!r) return;
+        try { render(await call("POST", "/access", { keyId: r.keyId, phone: r.phone, allowed: true })); msg("✅ Acceso restaurado.", "mgk-msg2"); }
+        catch (err) { msg("⚠️ " + err.message, "mgk-msg2"); }
       });
     }
     $("mgp-add").addEventListener("submit", async e => {

@@ -93,3 +93,15 @@ export function paidRenewalRecently(phone: string, platform: string, days = 15):
     LIMIT 1
   `).get(last9, platform, `-${Math.max(1, Math.floor(days))} days`);
 }
+
+/** ¿Esa orden de renovación (de ese celular y plataforma) ya está confirmada?
+ *  La usa la página del link de renovar para mostrar el éxito apenas llega el pago. */
+export function renewalOrderPaid(phone: string, platform: string, orderName: string): boolean {
+  const last9 = String(phone).replace(/\D/g, "").slice(-9);
+  if (!last9 || !orderName || orderName.length > 80) return false;
+  return !!db.prepare(`
+    SELECT 1 FROM renewals_log
+    WHERE order_name = ? AND substr(phone, -9) = ? AND UPPER(TRIM(platform)) = UPPER(TRIM(?)) AND status = 'Confirmado'
+    LIMIT 1
+  `).get(orderName, last9, platform);
+}

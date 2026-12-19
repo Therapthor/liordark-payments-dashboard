@@ -4,12 +4,14 @@ import { env } from "../config/env";
 import { db } from "../db/db";
 import {
   createKey, findKey, getKey, keyIdentity, listKeys, normalizeKey, rotateKey, setKeyLabel, setKeyStatus, touchKeyLogin, setKeyMode,
+  ADMIN_OWNER, listAdminKeys, isBlocked, setBlocked, blockedIdentities, keysByPhone, setKeyMeta,
   type AiKey,
 } from "../db/manguito-keys.repository";
-import { createAiPurchase, markAiPurchasePaid, wallet, countConversations } from "../db/manguito.repository";
+import { createAiPurchase, markAiPurchasePaid, wallet, countConversations, zeroWallet } from "../db/manguito.repository";
 import { applyWholesalerCreditChange, hasRecentLedgerEntry } from "../db/wholesaler-credit.repository";
 import { requireCustomerSession, type RequestWithCustomer } from "./customer-auth.service";
-import { findCustomerById } from "../db/customer.repository";
+import { findCustomerById, findCustomerByPhone } from "../db/customer.repository";
+import { normalizePeruPhone } from "../utils/phone.util";
 import { storeConfig, isAiConfigured, WHOLESALE_DISCOUNT } from "./manguito.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -23,6 +25,8 @@ import { storeConfig, isAiConfigured, WHOLESALE_DISCOUNT } from "./manguito.serv
 //   deja de valer y el cliente pone la nueva; su historial sigue igual.
 // · Dada de baja: no entra; sus conversaciones quedan guardadas.
 // ─────────────────────────────────────────────────────────────
+
+export const REVOKED_MSG = "Tu acceso a Manguito Pro fue retirado. Escríbenos si crees que es un error.";
 
 export const KEY_COOKIE = "mg_key_session";
 const KEY_SESSION_DAYS = 180;
@@ -66,6 +70,7 @@ export function loginWithKey(raw: unknown, res: Response): { ok: true } | { ok: 
   const k = findKey(normalizeKey(raw));
   if (!k) return { ok: false, status: 401, message: "Esa key no existe. Revísala (son 12 letras y números) o pídela otra vez." };
   if (k.status !== "active") return { ok: false, status: 403, message: "Esta key fue dada de baja. Pídele una nueva a quien te dio Manguito Pro." };
+  if (isBlocked(keyIdentity(k.id))) return { ok: false, status: 403, message: REVOKED_MSG };
   touchKeyLogin(k.id);
   setKeyCookie(res, k);
   return { ok: true };
@@ -75,7 +80,10 @@ export function loginWithKey(raw: unknown, res: Response): { ok: true } | { ok: 
  *  Si hay key, manda la key (el cliente la puso a propósito en este equipo). */
 export function requireAiUser(req: Request, res: Response, next: NextFunction): void {
   const ks = keySessionOf(req.cookies?.[KEY_COOKIE]);
-  if (ks && ks.ok) {
+  if (ks && ks.ok && isBlocked(keyIdentity(ks.key.id))) {
+    // Acceso retirado: la cookie se queda (si lo restauran, sigue entrando).
+    if (!req.cookies?.ldp_customer_session) { res.status(403).json({ code: "key_off", message: REVOKED_MSG }); return; }
+  } else if (ks && ks.ok) {
     (req as any).aiUser = { id: keyIdentity(ks.key.id), phone: "", keyId: ks.key.id } satisfies AiUser;
     next();
     return;
@@ -87,6 +95,7 @@ export function requireAiUser(req: Request, res: Response, next: NextFunction): 
   }
   requireCustomerSession(req, res, () => {
     const c = findCustomerById((req as RequestWithCustomer).customerId);
+    if (c && isBlocked(c.id)) { res.status(403).json({ code: "key_off", message: REVOKED_MSG }); return; }
     (req as any).aiUser = { id: c!.id, phone: c!.phone, keyId: null } satisfies AiUser;
     next();
   });
@@ -188,7 +197,8 @@ export function keyView(k: AiKey) {
   const who = keyIdentity(k.id);
   const w = wallet(who);
   return {
-    id: k.id, key: k.key, label: k.label, status: k.status, mode: k.mode,
+    id: k.id, key: k.key, label: k.label, status: k.status, mode: k.mode, blocked: isBlocked(who),
+    saleSoles: k.saleSoles, phoneTail: k.phone.slice(-3),
     credits: Math.round(Math.max(0, w.credits) * 100) / 100,
     conversations: countConversations(who), lastLoginAt: k.lastLoginAt, createdAt: k.createdAt,
   };
@@ -196,4 +206,94 @@ export function keyView(k: AiKey) {
 
 export function wholesalerKeys(wholesalerId: number) {
   return listKeys(wholesalerId).map(keyView);
+}
+
+
+// ── Para el dueño (panel › Configuración › Manguito Pro) ──
+// Mismas keys y mismo login que las de mayoristas, con dueño = 0 (sin mayorista).
+// No cobran saldo de nadie: la venta queda en el historial como compra de créditos.
+
+function adminKey(id: number): AiKey {
+  const k = getKey(id);
+  if (!k || k.wholesalerId !== ADMIN_OWNER) throw new KeyError(404, "Esa key no existe.");
+  return k;
+}
+
+/** Créditos y monto cobrado: de un paquete del catálogo (precio de tienda) o a mano. */
+function adminAmounts(body: any): { usd: number; soles: string } {
+  if (body?.pack !== undefined && body?.pack !== null && body?.pack !== "") {
+    const p = storeConfig().packs[Math.floor(Number(body.pack))];
+    if (!p) throw new KeyError(400, "Ese paquete de créditos ya no existe. Recarga la página.");
+    return { usd: p.usd, soles: String(p.priceSoles) };
+  }
+  const usd = Math.round(Number(String(body?.usd ?? "").replace(",", ".")) * 100) / 100;
+  if (!(usd > 0 && usd <= 1000)) throw new KeyError(400, "Pon los créditos (US$ 0.01 a 1000) o elige un paquete.");
+  const raw = String(body?.soles ?? "").replace(",", ".").trim();
+  const n = raw === "" ? 0 : Number(raw);
+  if (!(n >= 0 && n <= 100000)) throw new KeyError(400, "El monto cobrado no es válido.");
+  return { usd, soles: n.toFixed(2).replace(/\.00$/, "") };
+}
+
+function grantAdmin(k: AiKey, a: { usd: number; soles: string }): void {
+  const orderName = `key-${k.id}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+  createAiPurchase({ customerId: keyIdentity(k.id), orderName, kind: "credits", amountSoles: a.soles, usd: a.usd });
+  markAiPurchasePaid(orderName);
+  setKeyMode(k.id, "credits");
+}
+
+export function adminKeys() { return listAdminKeys().map(keyView); }
+
+export function adminCreateKey(body: any): KeyResult {
+  return run(() => db.transaction(() => {
+    const a = adminAmounts(body);
+    const phone = body?.phone ? normalizePeruPhone(String(body.phone)) : "";
+    const k = createKey(ADMIN_OWNER, cleanLabel(body?.label));
+    setKeyMeta(k.id, a.soles === "0" ? "" : a.soles, phone);
+    grantAdmin(k, a);
+    return { ok: true as const, key: keyView(getKey(k.id)!) };
+  })());
+}
+
+export function adminRechargeKey(id: number, body: any): KeyResult {
+  return run(() => db.transaction(() => {
+    const k = adminKey(id);
+    grantAdmin(k, adminAmounts(body));
+    return { ok: true as const, key: keyView(getKey(id)!) };
+  })());
+}
+
+export function adminRotateKey(id: number): KeyResult {
+  return run(() => { adminKey(id); return { ok: true, key: keyView(rotateKey(id)!) }; });
+}
+
+/** Retirar/restaurar el acceso de una key (id > 0) o de un cliente por celular. */
+export function setAccess(target: { keyId?: number | undefined; phone?: string | undefined }, allowed: boolean, zero = false): { ok: true } | { ok: false; status: number; message: string } {
+  const ids: number[] = [];
+  if (target.keyId) {
+    const k = getKey(Number(target.keyId));
+    if (!k) return { ok: false, status: 404, message: "Esa key no existe." };
+    ids.push(keyIdentity(k.id));
+  } else {
+    const phone = normalizePeruPhone(String(target.phone || ""));
+    const c = phone ? findCustomerByPhone(phone) : null;
+    if (!c) return { ok: false, status: 404, message: "No hay un cliente con ese celular en la tienda." };
+    ids.push(c.id);
+    for (const k of keysByPhone(phone)) ids.push(keyIdentity(k.id));
+  }
+  db.transaction(() => {
+    for (const id of ids) {
+      setBlocked(id, !allowed);
+      if (!allowed && zero) zeroWallet(id, "retiro");
+    }
+  })();
+  return { ok: true };
+}
+
+/** Lista de accesos retirados, para el panel. */
+export function revokedList() {
+  return blockedIdentities().map(id => {
+    if (id < 0) { const k = getKey(-id); return { keyId: -id, name: `🔑 ${k?.label || "Key #" + -id}` }; }
+    const c = findCustomerById(id);
+    return { phone: c?.phone || "", name: c?.phone || `Cliente #${id}` };
+  });
 }

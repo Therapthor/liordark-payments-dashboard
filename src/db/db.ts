@@ -237,6 +237,9 @@ ensureColumn("access_accounts", "code_source_secret", "code_source_secret TEXT N
 ensureColumn("access_accounts", "activation_pending", "activation_pending INTEGER NOT NULL DEFAULT 0");
 // Cómo estaba la cuenta antes de una renovación de activación manual: «🗑️ Borrar» la deja así.
 ensureColumn("access_accounts", "activation_prev", "activation_prev TEXT");
+// Renovación pagada de Spotify en «Pedidos pendientes»: el perfil del cliente al
+// que se le suman los días cuando el dueño la marca «✅ Renovada» con el proveedor.
+ensureColumn("access_accounts", "renewal_profile_id", "renewal_profile_id INTEGER");
 
 // Renovación automática por ciclo (ver access.service.ts runRenewalCutover):
 // renewal_cleanup_due_at = fecha en que toca borrar los perfiles que no

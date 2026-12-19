@@ -2174,7 +2174,7 @@
   function showEmailCodeStep(maskedEmail, resendIn) {
     document.getElementById("email-step-input").hidden = true;
     document.getElementById("email-step-code").hidden = false;
-    sentText("email-code-sent", "Te enviamos un código de 4 dígitos a ", maskedEmail, ". Escríbelo para confirmar que es tuyo.");
+    sentText("email-code-sent", "Te enviamos un código de 4 dígitos a ", maskedEmail, ". Escríbelo para confirmar que es tuyo. Si no lo ves en 1 minuto, revisa Spam o Promociones; si el correo está mal escrito, toca «Editar correo».");
     setFormError("email-code-error", "");
     const code = document.getElementById("email-code-input");
     code.value = "";
@@ -2267,7 +2267,7 @@
       try {
         await sendEmailCode(emailTarget);
         const ok = document.getElementById("email-code-error");
-        ok.textContent = "✉️ Te enviamos un código nuevo.";
+        ok.textContent = "✉️ Te enviamos un código nuevo. Revisa también Spam o Promociones.";
         ok.hidden = false;
       } catch (err) {
         setFormError("email-code-error", err.message);

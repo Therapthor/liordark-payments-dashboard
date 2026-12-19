@@ -7,7 +7,7 @@ import { isPublicIp } from "../services/security.service";
 import { newPlaceholderPhone } from "./customer-auth.routes";
 import { db } from "../db/db";
 import { createGuestCheckout, findGuestCheckout, countUnpaidGuestOrders } from "../db/guest-checkout.repository";
-import { paidRenewalRecently } from "../db/renewal-log.repository";
+import { paidRenewalRecently, renewalOrderPaid } from "../db/renewal-log.repository";
 import { isBrainPlatform } from "../db/brain-platforms";
 import { pickRenewalProfile, setRenewalTarget } from "../db/renewal-targets.repository";
 import axios from "axios";
@@ -348,7 +348,7 @@ function renewalCreditInfo(req: any, phone: string, platform: string): { creditB
   return bal > 0 && base > 0 ? { creditBalance: bal, creditBase: base } : {};
 }
 
-function renewalAccountInfo(phone: string, platform: string, req?: any): any {
+function renewalAccountInfo(phone: string, platform: string, req?: any, orderName = ""): any {
   const account = listRenewalAccountsByPhone(phone)
     .find(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase());
   if (!account) return null;
@@ -365,6 +365,8 @@ function renewalAccountInfo(phone: string, platform: string, req?: any): any {
     // se puede renovar — el frontend muestra "comprar cuenta nueva" en vez
     // del formulario de renovación.
     canRenew: renewableToday(left, account.platform),
+    renewalStatus: account.renewalStatus,
+    ...(orderName && renewalOrderPaid(phone, platform, orderName) ? { orderPaid: true } : {}),
     ...renewalCreditInfo(req, phone, account.platform),
   };
 }
@@ -412,7 +414,7 @@ router.get("/renew/:token", (req, res) => {
     return res.status(410).json({ message: "Este link ya venció. Entra a liordark.com para renovar." });
   }
 
-  const info = renewalAccountInfo(payload.phone, payload.platform, req);
+  const info = renewalAccountInfo(payload.phone, payload.platform, req, String(req.query?.order ?? ""));
   if (!info) {
     return res.status(404).json({ message: "Esa cuenta ya no está pendiente de renovar." });
   }
@@ -449,7 +451,7 @@ router.get("/renew-code/:code", (req, res) => {
   }
 
   if (link.platforms.length === 1) {
-    const info = renewalAccountInfo(link.phone, link.platforms[0]!, req);
+    const info = renewalAccountInfo(link.phone, link.platforms[0]!, req, String(req.query?.order ?? ""));
     if (!info) {
       return res.status(404).json({ message: "Esa cuenta ya no está pendiente de renovar." });
     }
@@ -457,7 +459,7 @@ router.get("/renew-code/:code", (req, res) => {
   }
 
   const accounts = link.platforms
-    .map(p => renewalAccountInfo(link.phone, p, req))
+    .map(p => renewalAccountInfo(link.phone, p, req, String(req.query?.order ?? "")))
     .filter((a): a is NonNullable<typeof a> => !!a);
   if (accounts.length === 0) {
     return res.status(404).json({ message: "Esas cuentas ya no están pendientes de renovar." });
