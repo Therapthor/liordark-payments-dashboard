@@ -1103,3 +1103,158 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
 .mgm-media img, .mgm-media video { max-width: min(100%, 520px); border-radius: 12px; border: 1px solid var(--line); background: #000; }
 .mgm-dl { font-size: 13px; font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); color: inherit; }
 .mgm-gone { font-size: 13px; color: var(--muted); }
+
+/* ═══════════════════════════════════════════════════════════════
+   Rediseño: Chat limpio (menú «⋯», botón «+», tarjetas de archivo)
+   y Manguito Code en vivo (conversación + panel de proyecto)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* Saldo en soles, arriba a la derecha */
+.mg-top-saldo { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.15; padding: 0 4px; white-space: nowrap; }
+.mg-top-saldo small { font-size: 11px; font-weight: 700; color: var(--muted); }
+.mg-top-saldo b { font-size: 15px; font-weight: 800; color: var(--ok); font-variant-numeric: tabular-nums; }
+
+/* Menú «⋯» de la barra: lo secundario (Visor, Memoria, Compartir) */
+.mg-more-wrap { position: relative; flex-shrink: 0; }
+.mg-more-btn { border: 1px solid var(--line); background: var(--surface); }
+.mg-more-btn:hover, .mg-more-btn[aria-expanded="true"] { border-color: var(--line-2); background: var(--hover); }
+.mg-more-menu {
+  position: absolute; z-index: 40; right: 0; top: calc(100% + 6px); width: 220px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: var(--shadow-lg); animation: mg-menu-in .18s var(--ease-ios) both;
+}
+.mg-more-menu .mg-share-btn {
+  position: relative; width: 100%; justify-content: flex-start; gap: 10px; border: 0; background: transparent; border-radius: 9px; padding: 9px 11px; font-size: 14px; font-weight: 600;
+}
+.mg-more-menu .mg-share-btn:hover { background: var(--hover); }
+.mg-more-menu .mg-share-btn span { display: inline; }
+.mg-more-menu .mg-share-btn .mg-vicon { width: 18px; text-align: center; }
+.mg-more-menu .mg-dot { top: 11px; right: 12px; }
+
+/* Caja de escribir: «+» agrupa adjuntar, imagen y video */
+.mg-box { position: relative; }
+.mg-box-bar > .mg-tool { display: none; }
+.mgm-tools #mgm-img, .mgm-tools #mgm-vid, .mgm-tools #mgm-q { display: none; }
+.mg-plus-menu #mgm-q { margin: 0 6px 4px 36px; height: 30px; font-size: 13px; width: calc(100% - 42px); }
+.mg-plus {
+  flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border: 1.5px solid var(--line-2); background: var(--surface); color: var(--text-2);
+}
+.mg-plus svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.mg-plus:hover, .mg-plus[aria-expanded="true"] { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.mg-plus[aria-expanded="true"] svg { transform: rotate(45deg); }
+.mg-plus svg { transition: transform .22s var(--ease-ios); }
+.mg-plus-menu {
+  position: absolute; z-index: 40; left: 8px; bottom: calc(100% + 8px); width: 230px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: var(--shadow-lg); animation: mg-menu-in .18s var(--ease-ios) both;
+}
+.mg-plus-menu button { display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: transparent; border-radius: 9px; padding: 9px 11px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.mg-plus-menu button:hover:not(:disabled) { background: var(--accent-soft); }
+.mg-plus-menu button:disabled { opacity: .5; cursor: not-allowed; }
+.mg-plus-menu[hidden], .mg-more-menu[hidden] { display: none; }
+
+/* Tarjeta de archivo: UN botón «Descargar» y menú «⋯» */
+.mg-file { border-radius: 16px; box-shadow: var(--shadow-md); position: relative; overflow: visible; }
+.mg-file-row { padding: 12px 12px 12px 14px; }
+.mg-file-ic { width: 46px; height: 46px; border-radius: 12px; }
+.mg-file-info b { font-size: 15px; font-weight: 800; }
+.mg-file-dl { background: var(--accent); color: #2A1A00; min-height: 40px; font-size: 14px; padding: 0 16px; border-radius: 11px; }
+.mg-file-dl:hover:not(:disabled) { filter: brightness(.97); }
+.mg-file-more {
+  flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px; border: 1px solid var(--line-2); background: var(--surface);
+  font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; color: var(--text-2);
+}
+.mg-file-more:hover, .mg-file-more[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.mg-file-menu {
+  position: absolute; z-index: 20; right: 10px; top: calc(100% - 6px); width: 210px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: var(--shadow-lg); animation: mg-menu-in .18s var(--ease-ios) both;
+}
+.mg-file-menu button { display: flex; align-items: center; gap: 9px; text-align: left; border: 0; background: transparent; border-radius: 9px; padding: 9px 11px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.mg-file-menu button:first-child { background: var(--accent-soft); }
+.mg-file-menu button:hover { background: var(--active); }
+.mg-file-menu[hidden] { display: none; }
+.mg-file-src summary { display: none; }
+.mg-file-src { border-top: 0; }
+.mg-file-src[open] { border-top: 1px solid var(--line); }
+.mg-file-src pre { border-radius: 0 0 16px 16px; }
+
+/* Manguito Code: tema claro; el viejo botón «Archivos / Descargar proyecto» de la barra pasa al panel en vivo */
+.mg-code-tools { display: none !important; }
+.mg-modebar { justify-content: flex-start; }
+
+/* ── Panel de proyecto en vivo ── */
+.mg-mobtabs { display: none; }
+.mg-live { display: none; flex-direction: column; min-width: 0; min-height: 0; background: var(--side); border-left: 1px solid var(--line); }
+.mg-live[hidden] { display: none !important; }
+.mg-live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.mg-live-tabs { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: var(--hover); border: 1px solid var(--line); }
+.mg-live-tabs button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; cursor: pointer; border-radius: 8px; padding: 6px 12px; font-weight: 800; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.mg-live-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line-2); }
+.mg-live-tabs b { background: var(--accent); color: #1A1306; border-radius: 99px; min-width: 18px; padding: 0 5px; font-size: 11px; text-align: center; line-height: 18px; }
+.mg-live-acts { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.mg-live-status { display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 12.5px; font-weight: 700; color: var(--ok); background: var(--ok-soft); border-bottom: 1px solid var(--line); }
+.mg-live-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
+.mg-live-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-weight: 700; }
+.mg-live-status.writing { color: var(--accent-ink); background: var(--accent-soft); }
+.mg-live-status.writing i { background: var(--accent); animation: mg-dot-pulse 1s ease-in-out infinite; }
+.mg-live-status.empty { color: var(--muted); background: transparent; }
+.mg-live-status.empty i { background: var(--line-2); }
+.mg-live-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.mg-live-stage { position: relative; flex: 1; min-height: 0; margin: 12px; border: 1px solid var(--line-2); border-radius: 14px; background: #fff; overflow: hidden; box-shadow: var(--shadow-md); }
+.mg-live-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; opacity: 0; transition: opacity .18s ease; }
+.mg-live-frame.on { opacity: 1; }
+.mg-live-empty { margin: auto; max-width: 320px; padding: 24px; text-align: center; color: var(--text-2); }
+.mg-live-empty b { display: block; font-size: 34px; margin-bottom: 6px; }
+.mg-live-empty p { margin: 0 0 4px; font-weight: 700; }
+.mg-live-empty small { color: var(--muted); font-size: 13px; line-height: 1.4; display: block; }
+.mg-live-tree { flex: 1; overflow: auto; padding: 12px; font-family: var(--font-mono); font-size: 13px; }
+.mg-live-pen { margin-left: auto; font-style: normal; font-size: 11px; color: var(--accent-ink); font-family: var(--font-body); font-weight: 700; }
+.mg-live-codehead { display: flex; align-items: center; gap: 6px; padding: 10px 12px 6px; }
+.mg-live-back { display: none; }
+.mg-live-code { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+.mg-live-code .mg-code { margin: 0; min-height: 100%; }
+.mg-tf-file .mg-live-pen + * { flex-shrink: 0; }
+
+/* Escritorio: conversación a la izquierda, panel a la derecha */
+@media (min-width: 861px) {
+  body.mg-live-on .mg-main { display: grid; grid-template-columns: minmax(340px, 42%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+  body.mg-live-on .mg-main > .mg-top, body.mg-live-on .mg-main > .mg-modebar { grid-column: 1 / -1; }
+  body.mg-live-on .mg-main > .mg-thread { grid-column: 1; grid-row: 3; }
+  body.mg-live-on .mg-main > .mg-banner { grid-column: 1; grid-row: 4; }
+  body.mg-live-on .mg-main > .mg-composer { grid-column: 1; grid-row: 5; }
+  body.mg-live-on .mg-main > .mg-live { display: flex; grid-column: 2; grid-row: 3 / 6; }
+  body.mg-live-on .mg-main > .mg-gate, body.mg-live-on .mg-main > .mg-plans { grid-column: 1 / -1; }
+  body.mg-live-on .mg-thread { padding: 22px 18px 12px; }
+  body.mg-live-on .mg-composer { padding: 0 18px calc(12px + env(safe-area-inset-bottom)); }
+  body.mg-live-on .mg-hello { padding-top: 3vh; }
+  body.mg-live-on .mg-sugg { grid-template-columns: 1fr; }
+  body.mg-live-on .mg-box-hint { visibility: hidden; }
+  .mg-mobtabs { display: none !important; }
+}
+
+/* Celular: pestañas Chat | Vista previa | Archivos */
+@media (max-width: 860px) {
+  .mg-top { gap: 6px; }
+  .mg-top h1 { font-size: 14.5px; }
+  .mg-top-saldo small { display: none; }
+  .mg-top-saldo b { font-size: 13.5px; }
+  .mg-to-store span { display: none; }
+  .mg-to-store { padding: 7px 8px; }
+  .mg-more-menu { right: 0; }
+  .mg-plus-menu { left: 6px; }
+  .mg-mobtabs { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .mg-mobtabs[hidden] { display: none !important; }
+  .mg-mobtabs button { flex: 1; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 6px; font-weight: 800; font-size: 13px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+  .mg-mobtabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #1A1306; }
+  body.mg-live-on .mg-main > .mg-live { display: none; flex: 1; border-left: 0; }
+  body[data-mt="preview"].mg-live-on .mg-main > .mg-live, body[data-mt="files"].mg-live-on .mg-main > .mg-live { display: flex; }
+  body[data-mt="preview"].mg-live-on .mg-thread, body[data-mt="files"].mg-live-on .mg-thread,
+  body[data-mt="preview"].mg-live-on .mg-composer, body[data-mt="files"].mg-live-on .mg-composer,
+  body[data-mt="preview"].mg-live-on .mg-banner, body[data-mt="files"].mg-live-on .mg-banner { display: none; }
+  .mg-live-head .mg-live-tabs { display: none; }
+  .mg-live-head { padding: 8px 10px; }
+  .mg-live-acts { width: 100%; }
+  .mg-live-acts .mg-ctool { flex: 1; justify-content: center; }
+  .mg-live-back { display: inline-flex; }
+  .mg-live-stage { margin: 8px; }
+  .mg-live-codehead .mg-ctool span { display: none; }
+}

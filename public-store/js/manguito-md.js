@@ -34,7 +34,11 @@
       '<div class="mg-file-row"><span class="mg-file-ic t-' + esc(inf.tone) + '">' + esc(inf.ext.toUpperCase().slice(0, 4)) + "</span>" +
       '<span class="mg-file-info"><b>' + esc(inf.name) + "</b><small>" +
       (closed ? esc(inf.label + (d.unit ? " · " + d.unit : "") + (d.size ? " · " + d.size : "")) : "⏳ Creando archivo… " + esc(d.unit)) + "</small></span>" +
-      '<button type="button" class="mg-file-dl" data-mg-dl' + (closed ? "" : " disabled") + ">" + (closed ? "⬇️ Descargar" : "Creando…") + "</button></div>";
+      '<button type="button" class="mg-file-dl" data-mg-dl' + (closed ? "" : " disabled") + ">" + (closed ? "⬇️ Descargar" : "Creando…") + "</button>" +
+      (closed ? '<button type="button" class="mg-file-more" data-mg-more aria-haspopup="menu" aria-expanded="false" aria-label="Más opciones" title="Más opciones">⋯</button>' +
+        '<div class="mg-file-menu" role="menu" hidden><button type="button" role="menuitem" data-mg-act="view">👁️ <span>Ver contenido</span></button>' +
+        (window.MangoVisor && window.MangoVisor.openFile ? '<button type="button" role="menuitem" data-mg-act="visor">🖥️ <span>Abrir en el visor</span></button>' : "") +
+        '<button type="button" role="menuitem" data-mg-act="copy">📋 <span>Copiar</span></button></div>' : "") + "</div>";
     // Mientras se escribe no se muestra el texto crudo; ya listo, queda plegado.
     return head + (closed ? '<details class="mg-file-src"><summary>Ver contenido</summary><pre><code>' + esc(content) + "</code></pre></details>" : "") + "</div>";
   }
@@ -119,5 +123,42 @@
     return out.join("");
   }
 
-  window.MangoMD = { md, esc };
+    // Menú «⋯» de la tarjeta de archivo: Ver contenido · Abrir en el visor · Copiar.
+  function closeFileMenus(except) {
+    document.querySelectorAll(".mg-file-menu:not([hidden])").forEach(m => {
+      if (m === except) return;
+      m.hidden = true;
+      const b = m.parentNode && m.parentNode.querySelector("[data-mg-more]");
+      if (b) b.setAttribute("aria-expanded", "false");
+    });
+  }
+  document.addEventListener("click", e => {
+    const more = e.target.closest && e.target.closest("[data-mg-more]");
+    if (more) {
+      const menu = more.parentNode.querySelector(".mg-file-menu");
+      const open = menu.hidden;
+      closeFileMenus(menu);
+      menu.hidden = !open;
+      more.setAttribute("aria-expanded", open ? "true" : "false");
+      return;
+    }
+    const act = e.target.closest && e.target.closest("[data-mg-act]");
+    if (act) {
+      const card = act.closest(".mg-file"), kind = act.dataset.mgAct;
+      const code = card && card.querySelector("pre code");
+      closeFileMenus(null);
+      if (kind === "view") { const d = card && card.querySelector(".mg-file-src"); if (d) d.open = !d.open; }
+      else if (kind === "visor") { if (window.MangoVisor && window.MangoVisor.openFile) window.MangoVisor.openFile(card.dataset.name); }
+      else if (kind === "copy" && code) {
+        const txt = code.textContent;
+        const ok = () => { const b = card.querySelector("[data-mg-more]"); if (b) { b.textContent = "✓"; setTimeout(() => { b.textContent = "⋯"; }, 1400); } };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, () => {});
+      }
+      return;
+    }
+    closeFileMenus(null);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeFileMenus(null); });
+
+window.MangoMD = { md, esc };
 })();

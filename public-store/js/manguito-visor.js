@@ -236,5 +236,20 @@
     }, { passive: true });
   }
 
-  window.MangoVisor = { init, update, close, open };
+  /** Abre el visor en un archivo por nombre (tarjeta «Abrir en el visor»). */
+  function openFile(name) {
+    const all = host.getFiles(), n = String(name || "");
+    const f = all.find(x => x.path === n) || all.find(x => x.path.split("/").pop() === n.split("/").pop());
+    if (!f) { if (host.toast) host.toast("Ese archivo no tiene vista en el visor."); return; }
+    if (!isOpen()) open();
+    select(f.path);
+  }
+  /** Documento seguro (sin scripts) de un HTML del proyecto, para el panel en vivo. */
+  function buildDoc(list, file) {
+    const keep = files;
+    files = list;
+    try { return buildPreviewDoc(file); } finally { files = keep; }
+  }
+
+  window.MangoVisor = { init, update, close, open, openFile, buildDoc };
 })();

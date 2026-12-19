@@ -432,6 +432,15 @@
     $("mg-gate").hidden = v !== "gate";
     if (v !== "chat") { $("mg-banner").hidden = true; $("mg-share").hidden = true; $("mg-chatmem-btn").hidden = true; }
     else { $("mg-share").hidden = !state.convId; $("mg-chatmem-btn").hidden = !state.convId; renderBanner(); }
+    syncLive();
+  }
+  // Manguito Code «en vivo»: el panel de proyecto solo aparece en modo Code con el chat a la vista.
+  function syncLive() {
+    const live = state.mode === "code" && state.view === "chat";
+    document.body.classList.toggle("mg-live-on", live);
+    const p = $("mg-live"); if (p) p.hidden = !live;
+    const mt = $("mg-mobtabs"); if (mt) mt.hidden = !live;
+    if (window.MangoLive) window.MangoLive.setActive(live);
   }
 
   function gate(title, text, loginBtn, keyBtn) {
@@ -717,7 +726,10 @@
       modeTimer = setTimeout(() => document.body.classList.remove("mg-switching"), 600);
     }
     const code = mode === "code";
-    document.body.classList.toggle("mg-dark", code);
+    // Tema claro por defecto; el oscuro (mg-dark) sigue disponible con mg_theme=dark en el navegador.
+    let darkPref = false; try { darkPref = localStorage.getItem("mg_theme") === "dark"; } catch { /* sin storage */ }
+    const dark = code && darkPref;
+    document.body.classList.toggle("mg-dark", dark);
     const mm = $("mg-modebar").querySelector(".mg-mode");
     mm.dataset.mode = mode;
     for (const b of mm.querySelectorAll("[data-mode]")) b.setAttribute("aria-selected", b.dataset.mode === mode ? "true" : "false");
@@ -728,9 +740,10 @@
     $("mg-sugg-code").hidden = !code;
     $("mg-input").placeholder = code ? "Describe tu proyecto…" : "Escribe tu mensaje…";
     $("mg-foot").textContent = code ? "Manguito Code escribe el código; no lo ejecuta. Revísalo antes de usarlo." : "Manguito Pro puede equivocarse. Revisa la información importante.";
-    const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = code ? "#14110E" : "#FFFFFF";
-    const cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.content = code ? "dark" : "light";
+    const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = dark ? "#14110E" : "#FFFFFF";
+    const cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.content = dark ? "dark" : "light";
     if (!code) closeFiles();
+    syncLive();
     if (!state.convId) $("mg-title").textContent = code ? "Manguito Code" : "Manguito Pro";
     try { localStorage.setItem("mg_mode", mode); } catch { /* sin storage */ }
     if (changed) { renderConversations(); refreshFiles(); }
@@ -760,13 +773,27 @@
   }
   let openedFile = null;
   function refreshFiles(fromResponse) {
-    if (window.MangoVisor) window.MangoVisor.update(fromResponse === true);
+    if (window.MangoVisor && !state.streaming) window.MangoVisor.update(fromResponse === true);
     if (state.mode !== "code") return;
     const files = projectFiles();
     state.files = files;
     $("mg-zip-btn").disabled = !files.length;
     const n = $("mg-files-n"); n.hidden = !files.length; n.textContent = String(files.length);
     if (!$("mg-files").hidden) renderFilesPanel();
+    if (window.MangoLive) window.MangoLive.update(files, state.streaming ? writingPath(state.streamText) : null, !state.streaming);
+  }
+  // Archivo que la IA está escribiendo ahora (bloque con ruta aún sin cerrar).
+  function writingPath(text) {
+    if (!text || !window.MangoCode) return null;
+    const lines = String(text).split("\n");
+    let open = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (open < 0) { if (/^\s*```/.test(lines[i])) open = i; }
+      else if (/^\s*```\s*$/.test(lines[i])) open = -1;
+    }
+    if (open < 0) return null;
+    const f = window.MangoCode.extractFiles(lines.slice(open).join("\n"))[0];
+    return f ? f.path : null;
   }
   const FILE_ICON = { js: "🟨", ts: "🟦", tsx: "🟦", jsx: "🟨", json: "🧾", html: "🌐", css: "🎨", py: "🐍", md: "📝", sh: "⌨️", sql: "🗄️", java: "☕", go: "🐹", rs: "🦀", php: "🐘", yml: "⚙️", yaml: "⚙️" };
   function treeHtml(node, depth) {
@@ -820,7 +847,8 @@
     } catch { toast("No se pudo armar el .zip."); }
   }
   $("mg-zip-btn").addEventListener("click", () => downloadProject(projectFiles()));
-  if (window.MangoVisor) window.MangoVisor.init({ getFiles: projectFiles, copyText: t => copyText(t), downloadProject, closeFiles });
+  if (window.MangoVisor) window.MangoVisor.init({ getFiles: projectFiles, copyText: t => copyText(t), downloadProject, closeFiles, toast });
+  if (window.MangoLive) window.MangoLive.init({ copyText: t => copyText(t), downloadProject, toast });
 
   $("mg-sugg-code").addEventListener("click", e => {
     const b = e.target.closest("[data-prompt]");
@@ -828,6 +856,44 @@
     input.value = b.dataset.prompt;
     autosize(); updateSend(); input.focus();
   });
+
+  // Menú «⋯» de la barra (Visor, Memoria, Compartir) y menú «+» de la caja (adjuntar, imagen, video).
+  function setPop(btn, menu, open) {
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  const moreBtn = $("mg-more-btn"), moreMenu = $("mg-more-menu"), plusBtn = $("mg-plus"), plusMenu = $("mg-plus-menu");
+  moreBtn.addEventListener("click", e => { e.stopPropagation(); setPop(plusBtn, plusMenu, false); setPop(moreBtn, moreMenu, moreMenu.hidden); });
+  moreMenu.addEventListener("click", () => setPop(moreBtn, moreMenu, false));
+  plusBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    setPop(moreBtn, moreMenu, false);
+    if (plusMenu.hidden) {
+      // La calidad de imagen (Normal/HD) vive junto a «Crear imagen».
+      const q = $("mgm-q");
+      if (q && q.parentNode !== plusMenu) plusMenu.insertBefore(q, plusMenu.querySelector('[data-plus="video"]'));
+      // Imagen y video usan los botones de siempre (manguito-media.js); aquí solo se refleja si están disponibles.
+      for (const [k, id, label] of [["image", "mgm-img", "Crear imagen"], ["video", "mgm-vid", "Crear video"]]) {
+        const it = plusMenu.querySelector('[data-plus="' + k + '"]'), src = $(id);
+        it.hidden = !src;
+        if (src) { it.disabled = src.disabled; it.title = src.title || ""; it.querySelector("span").textContent = src.disabled ? label + " (no disponible ahora)" : label; }
+      }
+    }
+    setPop(plusBtn, plusMenu, plusMenu.hidden);
+  });
+  plusMenu.addEventListener("click", e => {
+    const it = e.target.closest("[data-plus]");
+    if (!it || it.disabled) return;
+    setPop(plusBtn, plusMenu, false);
+    const k = it.dataset.plus;
+    if (k === "file") $("mg-file").click();
+    else { const src = $(k === "image" ? "mgm-img" : "mgm-vid"); if (src && !src.disabled) src.click(); }
+  });
+  document.addEventListener("click", e => {
+    if (!moreMenu.hidden && !e.target.closest(".mg-more-wrap")) setPop(moreBtn, moreMenu, false);
+    if (!plusMenu.hidden && !e.target.closest("#mg-plus, #mg-plus-menu")) setPop(plusBtn, plusMenu, false);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") { setPop(moreBtn, moreMenu, false); setPop(plusBtn, plusMenu, false); } });
 
   function setStreaming(on) {
     state.streaming = on;
@@ -862,8 +928,8 @@
     state.pending = []; renderThumbs();
 
     const msg = { text: "", typing: true, label: "", status: "ok" };
-    let frame = 0;
-    const paint = () => { frame = 0; setAssistant(reply, msg); scrollToEnd(false); };
+    let frame = 0, lastLive = 0;
+    const paint = () => { frame = 0; setAssistant(reply, msg); scrollToEnd(false); if (state.mode === "code") { state.streamText = msg.text; const t = Date.now(); if (t - lastLive > 300) { lastLive = t; refreshFiles(); } } };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
 
     setStreaming(true);
@@ -922,6 +988,7 @@
     } finally {
       state.controller = null;
       setStreaming(false);
+      state.streamText = "";
       if (frame) cancelAnimationFrame(frame);
       paint();
       refreshFiles(true);
@@ -959,6 +1026,8 @@
     el.innerHTML = html;
     applyWidths(el);
     el.hidden = !html;
+    const ts = $("mg-top-saldo");
+    if (ts) { ts.hidden = !(m && m.credits); if (m && m.credits) $("mg-top-saldo-amt").textContent = usd(m.credits.balance); }
     $("mg-plan-name").textContent = name || "Sin créditos";
     renderBanner();
     updateSend();

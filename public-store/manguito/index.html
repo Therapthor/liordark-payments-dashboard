@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/assets/manguito-pro-180.png">
 <link rel="preload" href="/fonts/outfit-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/mango-base.css">
-<link rel="stylesheet" href="/css/manguito.css?v=20261219b">
+<link rel="stylesheet" href="/css/manguito.css?v=20261219c">
 </head>
 <body class="mg">
 
@@ -113,16 +113,24 @@
         </button>
         <div class="mg-model-menu" id="mg-model-menu" role="listbox" hidden></div>
       </div>
-      <button class="mg-share-btn mg-visor-btn" id="mg-visor-btn" type="button" aria-expanded="false" aria-controls="mg-visor" aria-label="Visor de proyectos" title="Visor de proyectos: archivos, código y vista previa">
+      <span class="mg-top-saldo" id="mg-top-saldo" hidden title="Tu saldo de créditos"><small>Saldo</small><b id="mg-top-saldo-amt"></b></span>
+      <div class="mg-more-wrap">
+        <button class="mg-icon-btn mg-more-btn" id="mg-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="mg-more-menu" aria-label="Más opciones" title="Más opciones">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>
+        </button>
+        <div class="mg-more-menu" id="mg-more-menu" role="menu" hidden>
+        <button class="mg-share-btn mg-visor-btn" id="mg-visor-btn" type="button" aria-expanded="false" aria-controls="mg-visor" aria-label="Visor de proyectos" title="Visor de proyectos: archivos, código y vista previa">
         <span class="mg-vicon" aria-hidden="true">🗂</span><span>Visor</span><i class="mg-dot" id="mg-visor-dot" hidden></i>
-      </button>
-      <button class="mg-share-btn mg-chatmem-btn" id="mg-chatmem-btn" type="button" hidden title="Memoria de este chat: lo que recuerda Manguito de esta conversación">
+        </button>
+        <button class="mg-share-btn mg-chatmem-btn" id="mg-chatmem-btn" type="button" hidden title="Memoria de este chat: lo que recuerda Manguito de esta conversación">
         <span class="mg-vicon" aria-hidden="true">🧠</span><span>Memoria</span>
-      </button>
-      <button class="mg-share-btn" id="mg-share" type="button" hidden>
+        </button>
+        <button class="mg-share-btn" id="mg-share" type="button" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>
         <span>Compartir</span>
-      </button>
+        </button>
+        </div>
+      </div>
     </header>
 
     <!-- Interruptor Chat | Manguito Code -->
@@ -136,6 +144,13 @@
         <button type="button" class="mg-ctool" id="mg-files-btn" aria-expanded="false" aria-controls="mg-files">📁 <span>Archivos</span><b id="mg-files-n" hidden></b></button>
         <button type="button" class="mg-ctool primary" id="mg-zip-btn" disabled title="Arma un .zip en tu navegador con todos los archivos de la conversación">📦 <span>Descargar proyecto</span></button>
       </div>
+    </div>
+
+    <!-- Celular, Manguito Code: Chat | Vista previa | Archivos -->
+    <div class="mg-mobtabs" id="mg-mobtabs" role="tablist" aria-label="Vista" hidden>
+      <button type="button" role="tab" data-mt="chat" aria-selected="true">💬 Chat</button>
+      <button type="button" role="tab" data-mt="preview" aria-selected="false">👁️ Vista previa</button>
+      <button type="button" role="tab" data-mt="files" aria-selected="false">📁 Archivos</button>
     </div>
 
     <!-- Sin sesión / sin conectar -->
@@ -190,6 +205,14 @@
         <div class="mg-thumbs" id="mg-thumbs" hidden></div>
         <textarea id="mg-input" rows="1" placeholder="Escribe tu mensaje…" maxlength="100000" enterkeyhint="send"></textarea>
         <div class="mg-box-bar">
+          <button class="mg-plus" id="mg-plus" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="mg-plus-menu" aria-label="Agregar" title="Adjuntar archivo, crear imagen o video">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <div class="mg-plus-menu" id="mg-plus-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-plus="file">📎 <span>Adjuntar archivo</span></button>
+            <button type="button" role="menuitem" data-plus="image">🎨 <span>Crear imagen</span></button>
+            <button type="button" role="menuitem" data-plus="video">🎬 <span>Crear video</span></button>
+          </div>
           <label class="mg-tool" title="Adjuntar imagen, documento o video (también puedes pegarlo o arrastrarlo)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15 7.6"/></svg>
             <input type="file" id="mg-file" multiple hidden>
@@ -231,6 +254,23 @@
       </div>
     </aside>
 
+    <!-- Manguito Code en vivo: vista previa | archivos | código, junto a la conversación -->
+    <aside class="mg-live" id="mg-live" aria-label="Proyecto en vivo" hidden>
+      <div class="mg-live-head">
+        <div class="mg-live-tabs" role="tablist" aria-label="Proyecto">
+          <button type="button" role="tab" data-lt="preview" aria-selected="true">👁️ <span>Vista previa</span></button>
+          <button type="button" role="tab" data-lt="files" aria-selected="false">📁 <span>Archivos</span><b id="mg-live-n" hidden></b></button>
+          <button type="button" role="tab" data-lt="code" aria-selected="false">&lt;/&gt; <span>Código</span></button>
+        </div>
+        <span class="mg-live-acts">
+          <button type="button" class="mg-ctool primary" id="mg-live-zip" disabled title="Arma un .zip en tu navegador con todos los archivos">📦 <span>Descargar proyecto (.zip)</span></button>
+          <button type="button" class="mg-ctool" id="mg-live-tab" disabled title="Abre la vista previa en una pestaña nueva">↗ <span>Abrir en pestaña</span></button>
+        </span>
+      </div>
+      <div class="mg-live-status" id="mg-live-status" aria-live="polite"><i></i><span id="mg-live-status-txt">En vivo</span></div>
+      <div class="mg-live-body" id="mg-live-body"></div>
+    </aside>
+
     <div class="mg-drop" id="mg-drop" hidden><span>Suelta tu archivo aquí</span></div>
   </main>
 </div>
@@ -252,8 +292,9 @@
 <script src="/js/manguito-code.js"></script>
 <script src="/js/manguito-svg.js"></script>
 <script src="/js/manguito-media.js?v=x5"></script>
-<script src="/js/manguito-md.js?v=20261219a"></script>
-<script src="/js/manguito-visor.js"></script>
-<script src="/js/manguito.js?v=x5"></script>
+<script src="/js/manguito-md.js?v=20261219b"></script>
+<script src="/js/manguito-visor.js?v=20261219b"></script>
+<script src="/js/manguito-live.js?v=20261219b"></script>
+<script src="/js/manguito.js?v=x6"></script>
 </body>
 </html>
