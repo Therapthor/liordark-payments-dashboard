@@ -12,11 +12,12 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   let ctx = null;
-  let cfg = { image: false, video: false, read: false, imageUsd: 2, videoUsd: 10, videoSeconds: 8 };
+  let cfg = { image: false, video: false, read: false, imageUsd: 0.65, imageHdUsd: 2.55, videoUsd: 12.15, videoSeconds: 8 };
+  const imgPrice = () => ($("mgm-q") && $("mgm-q").value === "hd" ? cfg.imageHdUsd : cfg.imageUsd);
   let cfgAt = 0;
   let busy = false;
 
-  const usd = n => "US$ " + (Number(n) || 0).toFixed(2);
+  const usd = n => "S/ " + (Number(n) || 0).toFixed(2);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   async function call(path, opts) {
@@ -31,10 +32,16 @@
   function paintButtons() {
     const bi = $("mgm-img"), bv = $("mgm-vid"), br = $("mgm-read");
     if (!bi) return;
+    const q = $("mgm-q");
+    if (q) {
+      const cur = q.value || "normal";
+      q.innerHTML = `<option value="normal">Normal · ${usd(cfg.imageUsd)}</option><option value="hd">HD · ${usd(cfg.imageHdUsd)}</option>`;
+      q.value = cur; q.disabled = busy || !cfg.image; q.hidden = !cfg.image;
+    }
     bi.disabled = busy || !cfg.image; bv.disabled = busy || !cfg.video;
     bi.textContent = cfg.image ? "🎨 Imagen" : "🎨 Motor no disponible ahora";
     bv.textContent = cfg.video ? "🎬 Video" : "🎬 Motor no disponible ahora";
-    bi.title = cfg.image ? `Crea una imagen con IA con lo que escribas (≈ ${usd(cfg.imageUsd)}; solo se cobra si sale bien)` : "Motor no disponible ahora";
+    bi.title = cfg.image ? `Crea una imagen con IA con lo que escribas (≈ ${usd(imgPrice())}; solo se cobra si sale bien)` : "Motor no disponible ahora";
     bv.title = cfg.video ? `Crea un video con IA con lo que escribas (≈ ${usd(cfg.videoUsd)}, tarda unos minutos; solo se cobra si sale bien)` : "Motor no disponible ahora";
     br.hidden = !cfg.read; br.classList.toggle("disabled", busy);
   }
@@ -52,6 +59,7 @@
     const wrap = document.createElement("span");
     wrap.className = "mgm-tools";
     wrap.innerHTML = `<button type="button" class="mgm-btn" id="mgm-img">🎨 Imagen</button>
+      <select class="mgm-btn" id="mgm-q" aria-label="Calidad de la imagen"></select>
       <button type="button" class="mgm-btn" id="mgm-vid">🎬 Video</button>
       <label class="mgm-btn" id="mgm-read" hidden title="Gemini lee audios y videos (hasta 14 MB) y se lo pasa al chat como texto">🎧 Leer audio/video<input type="file" id="mgm-readfile" accept="audio/*,video/*" hidden></label>`;
     bar.insertBefore(wrap, $("mg-box-hint"));
@@ -60,6 +68,7 @@
     const box = document.querySelector("#mg-composer .mg-box");
     box.parentNode.insertBefore(sug, box);
     $("mgm-img").addEventListener("click", () => generate("image"));
+    $("mgm-q").addEventListener("change", paintButtons);
     $("mgm-vid").addEventListener("click", () => generate("video"));
     $("mgm-readfile").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readFile(f); });
     sug.addEventListener("click", e => {
@@ -83,7 +92,7 @@
     const vec = /vector|svg/i.test(t);
     sug.dataset.kind = kind;
     sug.innerHTML = `<span>${kind === "video" ? "🎬" : "🎨"} ${vec ? "Si lo quieres en vector, envía el mensaje y el chat te da el SVG. Para una imagen PNG con IA:" : kind === "video" ? "¿Quieres que lo cree como video?" : "¿Quieres que lo cree como imagen?"}</span>
-      <button type="button" data-go>${kind === "video" ? `Crear video (≈ ${usd(cfg.videoUsd)})` : `Crear imagen (≈ ${usd(cfg.imageUsd)})`}</button><button type="button" data-x aria-label="Cerrar">✕</button>`;
+      <button type="button" data-go>${kind === "video" ? `Crear video (≈ ${usd(cfg.videoUsd)})` : `Crear imagen (≈ ${usd(imgPrice())})`}</button><button type="button" data-x aria-label="Cerrar">✕</button>`;
     sug.hidden = false;
   }
 
@@ -124,11 +133,12 @@
     const ref = kind === "image" ? ctx.state.pending.find(p => p.kind === "image" && p.id && !p.loading) : null;
     busy = true; paintButtons(); $("mgm-suggest").hidden = true;
     const ui = appendBubbles((kind === "image" ? "🎨 " : "🎬 ") + prompt);
-    const price = kind === "image" ? cfg.imageUsd : cfg.videoUsd;
+    const hd = kind === "image" && $("mgm-q") && $("mgm-q").value === "hd";
+    const price = kind === "image" ? imgPrice() : cfg.videoUsd;
     ui.set(`${kind === "image" ? "Creando imagen" : "Creando video (puede tardar varios minutos)"}… Costo ${usd(price)}, solo si sale bien.`);
     input.value = ""; input.dispatchEvent(new Event("input"));
     try {
-      const { jobId } = await post("/generate", { kind, prompt, conversationId: ctx.state.convId || undefined, refImage: ref ? ref.id : undefined });
+      const { jobId } = await post("/generate", { kind, prompt, conversationId: ctx.state.convId || undefined, refImage: ref ? ref.id : undefined, hd: hd || undefined });
       if (ref) { ctx.state.pending = ctx.state.pending.filter(p => p !== ref); ctx.renderThumbs(); }
       const r = await waitJob(jobId, ui, kind === "image" ? "Creando imagen…" : "Creando video…");
       ctx.state.convId = r.conversationId;

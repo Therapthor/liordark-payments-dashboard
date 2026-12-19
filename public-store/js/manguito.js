@@ -65,7 +65,7 @@
   }
   const jsonBody = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 
-  const usd = n => "US$ " + (Number(n) || 0).toFixed(2);
+  const usd = n => "S/ " + (Number(n) || 0).toFixed(2);
   const soles = n => "S/ " + (Number(n) % 1 ? Number(n).toFixed(2) : String(Number(n)));
   const hhmm = ms => new Date(ms).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" });
   const dayLabel = ms => new Date(ms).toLocaleDateString("es-PE", { day: "numeric", month: "short" });
@@ -1318,7 +1318,7 @@
     $("mg-model-btn").classList.toggle("danger", !!cur.danger);
     $("mg-model-menu").innerHTML = m.options.map(o => `
       <button type="button" class="mg-model-opt${o.id === m.current ? " on" : ""}${o.danger ? " danger" : ""}" role="option" aria-selected="${o.id === m.current}" data-model="${esc(o.id)}">
-        <b>${esc(o.name)}${o.price ? `<em>US$ ${o.price.in}/${o.price.out} por M</em>` : ""}</b>
+        <b>${esc(o.name)}${o.price ? `<em>S/ ${o.price.in}/${o.price.out} por M</em>` : ""}</b>
         <span>${esc(o.note)}</span>
       </button>`).join("") + (cur.id === "opus" ? `<label class="mg-fast"><input type="checkbox" id="mg-fast-chk"${fastOn() ? " checked" : ""}><span><b>⚡ Modo rápido (2x costo)</b><small>Responde mucho más rápido y gasta el doble de créditos.</small></span></label>` : "") + (cur.danger ? `<div class="mg-model-warn">${esc(m.warning)}</div>` : "");
   }

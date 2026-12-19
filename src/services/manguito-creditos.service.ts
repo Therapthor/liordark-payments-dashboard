@@ -32,7 +32,7 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /** US$ por cada S/ del mejor paquete de créditos (los paquetes del panel, o los de fábrica). */
 export function bestCreditRate(): number {
-  let packs: { priceSoles: number; usd: number }[] = [{ priceSoles: 20, usd: 50 }, { priceSoles: 45, usd: 100 }];
+  let packs: { priceSoles: number; usd: number }[] = [{ priceSoles: 10, usd: 10 }, { priceSoles: 20, usd: 20 }, { priceSoles: 50, usd: 50 }, { priceSoles: 100, usd: 100 }, { priceSoles: 200, usd: 200 }];
   try {
     const raw = getAdminSetting("ai_credit_packs");
     if (raw) {

@@ -227,7 +227,7 @@ function adminAmounts(body: any): { usd: number; soles: string } {
     return { usd: p.usd, soles: String(p.priceSoles) };
   }
   const usd = Math.round(Number(String(body?.usd ?? "").replace(",", ".")) * 100) / 100;
-  if (!(usd > 0 && usd <= 1000)) throw new KeyError(400, "Pon los créditos (US$ 0.01 a 1000) o elige un paquete.");
+  if (!(usd > 0 && usd <= 1000)) throw new KeyError(400, "Pon el saldo (S/ 0.01 a 1000) o elige un paquete.");
   const raw = String(body?.soles ?? "").replace(",", ".").trim();
   const n = raw === "" ? 0 : Number(raw);
   if (!(n >= 0 && n <= 100000)) throw new KeyError(400, "El monto cobrado no es válido.");

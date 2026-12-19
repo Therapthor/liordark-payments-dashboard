@@ -18,7 +18,7 @@ import {
   extractFiles, stripFileBlocks, selectFiles, filesBlock, estTokens, MAX_STORED_FILES, COMPACT_AT_TOKENS, type StoredFile,
 } from "./manguito-contexto";
 import {
-  addMessage, listMessages, logUsage, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
+  addMessage, listMessages, logUsage, chargeMultiplier, chargeRate, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
   setSummary, pruneMessages, conversationsToCompact, conversationsOverLimit, oldUploads,
   deleteConversation, deleteUploadRows, getConversation, customerState, setMemory,
   bumpMessagesSinceMemory, registerPause, pausesToday, chatsSince, spentThisMonthByCustomer,
@@ -75,7 +75,7 @@ export const MODEL_CHOICES: { id: ModelChoiceId; name: string; note: string; tie
 ];
 export const FABLE_WARNING = "⚠️ Todos los créditos de tu plan pueden agotarse sin terminar una tarea compleja.";
 
-/** Lo que ve el navegador: modelos con su precio (US$ por millón de tokens). */
+/** Lo que ve el navegador: modelos con su precio (S/ por millón de tokens cobrados al cliente). */
 export function modelChoicesView(customerId: number) {
   const pref = getModelPrefs(customerId);
   return {
@@ -84,7 +84,7 @@ export function modelChoicesView(customerId: number) {
     warning: FABLE_WARNING,
     options: MODEL_CHOICES.map(c => ({
       id: c.id, name: c.name, note: c.note, danger: !!c.danger,
-      price: c.tier ? { in: PRICES[TIERS[c.tier].model]!.in, out: PRICES[TIERS[c.tier].model]!.out } : null,
+      price: c.tier ? { in: PRICES[TIERS[c.tier].model]!.in * chargeMultiplier() * chargeRate(), out: PRICES[TIERS[c.tier].model]!.out * chargeMultiplier() * chargeRate() } : null,
     })),
   };
 }
@@ -1858,22 +1858,23 @@ export function startManguitoMaintenance(): void {
 export type Source = { kind: UsageSource; left: number };
 const MIN_CREDITS = 0.003;
 
-const SK = { enabled: "ai_store_enabled", packs: "ai_credit_packs", rate: "ai_exchange_rate", name: "ai_store_name", image: "ai_store_image" };
+const SK = { enabled: "ai_store_enabled", packs: "ai_credit_packs", rate: "ai_exchange_rate", mult: "ai_charge_multiplier", name: "ai_store_name", image: "ai_store_image" };
 export type CreditPack = { priceSoles: number; usd: number };
-export type StoreConfig = { enabled: boolean; rate: number; packs: CreditPack[]; name: string; imageUrl: string };
+export type StoreConfig = { enabled: boolean; rate: number; multiplier: number; packs: CreditPack[]; name: string; imageUrl: string };
 // Cómo sale en el catálogo de la tienda y de mayoristas (Configuración → Catálogo).
 export const DEFAULT_PRODUCT_NAME = "Manguito Pro · IA con Claude";
-const DEFAULT_PACKS: CreditPack[] = [{ priceSoles: 20, usd: 50 }, { priceSoles: 45, usd: 100 }];
+const DEFAULT_PACKS: CreditPack[] = [{ priceSoles: 10, usd: 10 }, { priceSoles: 20, usd: 20 }, { priceSoles: 50, usd: 50 }, { priceSoles: 100, usd: 100 }, { priceSoles: 200, usd: 200 }];
+// OJO: en CreditPack, «usd» es el saldo en SOLES (nombre histórico); el cliente recibe lo que paga.
 
 function readJson<T>(key: string, def: T): T {
   try { const v = getAdminSetting(key); return v ? JSON.parse(v) as T : def; } catch { return def; }
 }
 
 export function storeConfig(): StoreConfig {
-  const packs = readJson<CreditPack[]>(SK.packs, DEFAULT_PACKS).filter(p => p && p.priceSoles > 0 && p.usd > 0).slice(0, 4);
+  const packs = readJson<CreditPack[]>(SK.packs, DEFAULT_PACKS).filter(p => p && p.priceSoles > 0 && p.usd > 0).slice(0, 5);
   const image = getAdminSetting(SK.image) || "";
   return {
-    enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.75), packs,
+    enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.8), multiplier: chargeMultiplier(), packs,
     name: (getAdminSetting(SK.name) || "").trim() || DEFAULT_PRODUCT_NAME,
     imageUrl: isLocalMedia(image) && mediaFilePath(image.slice(MEDIA_PREFIX.length)) ? image : "",
   };
@@ -1884,10 +1885,10 @@ export function saveStoreConfig(body: any): string | null {
   const n = (v: unknown) => Number(String(v ?? "").replace(",", "."));
   if (Array.isArray(body?.packs)) {
     const packs: CreditPack[] = [];
-    for (const p of body.packs.slice(0, 4)) {
+    for (const p of body.packs.slice(0, 5)) {
       const price = n(p?.priceSoles), usd = n(p?.usd);
       if (!price && !usd) continue;
-      if (!(price > 0 && price <= 5000 && usd > 0 && usd <= 1000)) return "Revisa los paquetes de créditos (precio en S/ y saldo en US$).";
+      if (!(price > 0 && price <= 5000 && usd > 0 && usd <= 1000)) return "Revisa los paquetes de créditos (precio en S/ y saldo en S/).";
       packs.push({ priceSoles: Math.round(price * 100) / 100, usd: Math.round(usd * 100) / 100 });
     }
     setAdminSetting(SK.packs, JSON.stringify(packs));
@@ -1896,6 +1897,11 @@ export function saveStoreConfig(body: any): string | null {
     const r = n(body.rate);
     if (!(r > 1 && r < 10)) return "Tipo de cambio inválido.";
     setAdminSetting(SK.rate, String(r));
+  }
+  if (body?.multiplier !== undefined) {
+    const m = n(body.multiplier);
+    if (!(m >= 1 && m <= 20)) return "El multiplicador debe estar entre 1 y 20.";
+    setAdminSetting(SK.mult, String(m));
   }
   if (body?.enabled !== undefined) setAdminSetting(SK.enabled, body.enabled ? "1" : "0");
   if (body?.name !== undefined) {
@@ -2033,7 +2039,7 @@ export async function startAiPurchase(customer: { id: number; phone: string }, p
   if (!p) return { ok: false, status: 400, message: "Ese paquete ya no existe. Recarga la página." };
   let price = p.priceSoles;
   const usd = p.usd;
-  let label = `Manguito Pro — Créditos US$ ${p.usd}`;
+  let label = `Manguito Pro — Saldo S/ ${p.usd}`;
   const discount = aiDiscountFor(customer.phone);
   if (discount) { price = discounted(price, discount); label += " (mayorista)"; }
   try {
@@ -2067,11 +2073,11 @@ export function onAiPurchasePaid(orderName: string, amount?: string): { ok: bool
     try {
       const c = findCustomerById(p.customerId);
       if (c?.phone) {
-        createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Pago recibido! Ya están cargados tus créditos de Manguito Pro (US$ ${p.usd}). Entra a Manguito Pro y empieza a conversar 🥭`);
+        createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Pago recibido! Ya están cargados tus créditos de Manguito Pro (S/ ${p.usd}). Entra a Manguito Pro y empieza a conversar 🥭`);
       }
     } catch (err: any) { console.error("⚠️ aviso de compra de Manguito Pro:", safeErr(err)); }
   }
-  return { ok: r.ok, alreadyPaid: !!r.alreadyPaid, label: p ? `Créditos US$ ${p.usd}` : "" };
+  return { ok: r.ok, alreadyPaid: !!r.alreadyPaid, label: p ? `Saldo S/ ${p.usd}` : "" };
 }
 
 // ── Panel ──
@@ -2088,7 +2094,7 @@ export function storeAdminView() {
     subscribers: subscribersSummary().map(r => ({
       phone: r.customerId < 0 ? keyDisplay(-r.customerId) : r.phone,
       credits: Math.round(r.credits * 100) / 100, paidSoles: r.paidSoles, giftsUsd: r.giftsUsd,
-      spentUsd: Math.round(r.spentUsd * 10000) / 10000, monthUsd: Math.round(r.monthUsd * 10000) / 10000,
+      costUsd: Math.round(r.costUsd * 10000) / 10000, spentUsd: Math.round(r.spentUsd * 10000) / 10000, monthUsd: Math.round(r.monthUsd * 10000) / 10000,
       lastAt: r.lastAt, wholesaler: r.customerId < 0 || aiDiscountFor(r.phone) > 0,
     })),
   };
@@ -2101,7 +2107,7 @@ export function giftToPhone(phoneRaw: string, usdRaw: unknown): string | null {
   if (!c) return "No hay un cliente con ese celular en la tienda.";
   const usd = Number(String(usdRaw ?? "").replace(",", "."));
   const amount = usd;
-  if (!(amount > 0 && amount <= 1000)) return "Monto inválido (US$ 0.01 a 1000).";
+  if (!(amount > 0 && amount <= 1000)) return "Monto inválido (S/ 0.01 a 1000).";
   giftAi(c.id, Math.round(amount * 100) / 100);
   return null;
 }
@@ -2198,7 +2204,7 @@ function sendWalletNotices(): void {
     const notify = (msg: string) => createCustomerNotification(w.phone, "manguito", "MANGUITO PRO", "", msg);
     const ref = w.lastCreditsUsd || 0;
     if (ref > 0 && w.credits > MIN_CREDITS && w.credits < ref * 0.1 && !w.noticeLow) {
-      notify(`🔋 Te queda poco saldo de créditos en Manguito Pro (US$ ${w.credits.toFixed(2)}). Recarga cuando quieras.`);
+      notify(`🔋 Te queda poco saldo en Manguito Pro (S/ ${w.credits.toFixed(2)}). Recarga cuando quieras.`);
       setWalletNotice(w.customerId, "notice_low", 1);
     }
     if (ref > 0 && w.credits <= MIN_CREDITS && !w.noticeOut) {
@@ -2226,7 +2232,7 @@ export function manguitoCatalogForAi(wholesale: boolean) {
   return {
     nombre: s.name,
     que_es: "Chat de inteligencia artificial (Claude) en liordark.com/manguito. Se paga SOLO con créditos: no hay plan mensual. Los créditos no vencen y no tienen límite por horas ni por semana; se gastan según cuánto se use y se recargan con Yape cuando se acaban.",
-    paquetes_de_creditos: s.packs.map(p => ({ precio: "S/ " + discounted(p.priceSoles, d), creditos: "US$ " + p.usd })),
+    paquetes_de_creditos: s.packs.map(p => ({ precio: "S/ " + discounted(p.priceSoles, d), creditos: "S/ " + p.usd })),
     ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (precio mayorista) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
   };
 }

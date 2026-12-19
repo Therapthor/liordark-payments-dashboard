@@ -4,7 +4,7 @@ import path from "path";
 import { db } from "../db/db";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
 import {
-  addMessage, createConversation, getConversation, getUpload, logUsage, saveUpload, touchConversation, wallet,
+  addMessage, createConversation, getConversation, getUpload, logUsage, chargeMultiplier, chargeRate, saveUpload, touchConversation, wallet,
 } from "../db/manguito.repository";
 import { UPLOAD_DIR, uploadPath, newUploadId } from "./manguito.service";
 
@@ -31,16 +31,20 @@ export type MediaKey = {
   failedAt: number | null; failKind: FailKind | ""; lastOkAt: number | null; addedAt: number;
 };
 export type MediaCfg = {
-  imageUsd: number; videoUsd: number; videoSeconds: number; readInPerM: number; readOutPerM: number;
+  imageUsd: number; imageHdUsd: number; videoUsd: number; videoSeconds: number; readInPerM: number; readOutPerM: number;
   models: { openaiImage: string; openaiVideo: string; geminiImage: string; geminiRead: string; geminiVideo: string };
 };
 export const DEFAULT_CFG: MediaCfg = {
-  imageUsd: 2, videoUsd: 10, videoSeconds: 8, readInPerM: 1, readOutPerM: 2.5,
+  // imageUsd / imageHdUsd / videoUsd son PRECIOS AL CLIENTE EN SOLES (nombre histórico de los campos).
+  imageUsd: 0.65, imageHdUsd: 2.55, videoUsd: 12.15, videoSeconds: 8, readInPerM: 0.5, readOutPerM: 2.5, // lectura: costo REAL por millón; al cliente se le cobra × multiplicador
   models: {
     openaiImage: "gpt-image-1.5", openaiVideo: "sora-2", // Sora 2 (API de OpenAI) se apagó en sep-2026: el video va solo por Gemini
     geminiImage: "gemini-2.5-flash-image", geminiRead: "gemini-2.5-flash", geminiVideo: "veo-3.1-fast-generate-preview",
   },
 };
+// Costos REALES estimados (US$, estimado dic-2026). En ai_usage.cost_usd va el costo real;
+// en charged_usd, lo que paga el cliente (y se descuenta de su saldo).
+const REAL_COST = { openaiImageMedium: 0.034, openaiImageHigh: 0.133, geminiImage: 0.039, geminiVideoPerSecond: 0.08 };
 const COOLDOWN: Record<FailKind, number> = { noquota: 30 * 60e3, badkey: 6 * 3600e3, rate: 2 * 60e3 };
 const FAIL_TEXT: Record<FailKind, string> = { noquota: "sin créditos", badkey: "clave rechazada", rate: "límite de velocidad" };
 
@@ -59,7 +63,7 @@ export function mediaCfg(): MediaCfg {
   const m = raw.models || {};
   const s = (v: unknown, d: string) => (typeof v === "string" && /^[A-Za-z0-9._:-]{2,80}$/.test(v.trim()) ? v.trim() : d);
   return {
-    imageUsd: n(raw.imageUsd, DEFAULT_CFG.imageUsd, 0.01, 100), videoUsd: n(raw.videoUsd, DEFAULT_CFG.videoUsd, 0.01, 500),
+    imageUsd: n(raw.imageUsd, DEFAULT_CFG.imageUsd, 0.01, 100), imageHdUsd: n(raw.imageHdUsd, DEFAULT_CFG.imageHdUsd, 0.01, 200), videoUsd: n(raw.videoUsd, DEFAULT_CFG.videoUsd, 0.01, 500),
     videoSeconds: n(raw.videoSeconds, DEFAULT_CFG.videoSeconds, 2, 30), readInPerM: n(raw.readInPerM, DEFAULT_CFG.readInPerM, 0, 100),
     readOutPerM: n(raw.readOutPerM, DEFAULT_CFG.readOutPerM, 0, 100),
     models: {
@@ -78,7 +82,7 @@ export function saveMediaCfg(body: any): string | null {
     return Number.isFinite(x) && x >= min && x <= max ? x : `${name}: pon un número entre ${min} y ${max}.`;
   };
   const next: any = { ...cur, models: { ...cur.models } };
-  for (const [f, name, min, max] of [["imageUsd", "Precio de imagen", 0.01, 100], ["videoUsd", "Precio de video", 0.01, 500],
+  for (const [f, name, min, max] of [["imageUsd", "Precio de imagen", 0.01, 100], ["imageHdUsd", "Precio de imagen HD", 0.01, 200], ["videoUsd", "Precio de video", 0.01, 500],
     ["videoSeconds", "Segundos de video", 2, 30], ["readInPerM", "Precio de lectura (entrada)", 0, 100], ["readOutPerM", "Precio de lectura (salida)", 0, 100]] as const) {
     const r = num(body?.[f], name, min, max);
     if (typeof r === "string") return r;
@@ -157,7 +161,7 @@ export function mediaAvailability() {
   const cfg = mediaCfg();
   return {
     image: active().length > 0, video: active("gemini").length > 0, read: active("gemini").length > 0,
-    imageUsd: cfg.imageUsd, videoUsd: cfg.videoUsd, videoSeconds: cfg.videoSeconds,
+    imageUsd: cfg.imageUsd, imageHdUsd: cfg.imageHdUsd, videoUsd: cfg.videoUsd, videoSeconds: cfg.videoSeconds,
   };
 }
 
@@ -204,18 +208,19 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 type Ref = { buf: Buffer; mime: string } | null;
 type Out = { buf: Buffer; mime: string; model: string };
 
-async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref): Promise<Out> {
+async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref, hd = false): Promise<Out> {
+  const quality = hd ? "high" : "medium";
   const model = cfg.models.openaiImage;
   let res: Response;
   if (ref) {
     const fd = new FormData();
-    fd.append("model", model); fd.append("prompt", prompt); fd.append("size", "1024x1024");
+    fd.append("model", model); fd.append("prompt", prompt); fd.append("size", "1024x1024"); fd.append("quality", quality);
     fd.append("image", new Blob([new Uint8Array(ref.buf)], { type: ref.mime }), "referencia." + (ref.mime === "image/png" ? "png" : "jpg"));
     res = await http(`${openaiBase()}/v1/images/edits`, { method: "POST", headers: bearer(k), body: fd }, 180_000);
   } else {
     res = await http(`${openaiBase()}/v1/images/generations`, {
       method: "POST", headers: { ...bearer(k), "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt, size: "1024x1024", n: 1 }),
+      body: JSON.stringify({ model, prompt, size: "1024x1024", quality, n: 1 }),
     }, 180_000);
   }
   if (!res.ok) throw await failFrom(res);
@@ -273,6 +278,8 @@ async function geminiVideo(k: MediaKey, cfg: MediaCfg, prompt: string, setPhase:
   const model = cfg.models.geminiVideo;
   const res = await http(`${geminiBase()}/v1beta/models/${model}:predictLongRunning`, {
     method: "POST", headers: { ...gkey(k), "Content-Type": "application/json" },
+    // Sin audio: la API de Gemini aún no documenta `generateAudio:false` para Veo (solo Vertex),
+    // y un parámetro desconocido la rompería; por eso no se manda. El costo real se estima SIN audio.
     body: JSON.stringify({ instances: [{ prompt }] }),
   }, 60_000);
   if (!res.ok) throw await failFrom(res);
@@ -381,7 +388,7 @@ export function getJob(id: string, customerId: number): Job | null {
 }
 setInterval(() => { for (const [id, j] of jobs) if (Date.now() - j.startedAt > 3600e3 && j.status !== "working") jobs.delete(id); }, 600e3).unref();
 
-const MIN_BALANCE_READ = 0.25;
+const MIN_BALANCE_READ = 1;
 
 function creditsOf(customerId: number): number { return wallet(customerId).credits; }
 
@@ -397,20 +404,21 @@ function fail(j: Job, message: string, code = ""): void { j.status = "error"; j.
 
 const UNAVAILABLE = "Motor no disponible ahora. Inténtalo más tarde; el chat sigue funcionando.";
 
-function chargeFor(customerId: number, kind: "media" | "read", model: string, credId: string, usd: number, tier: string): void {
-  logUsage({ customerId, kind, tier, model, credId, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUsd: usd, source: "credits" });
+function chargeFor(customerId: number, kind: "media" | "read", model: string, credId: string, realUsd: number, chargedPen: number, tier: string): void {
+  logUsage({ customerId, kind, tier, model, credId, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUsd: realUsd, chargedPen, source: "credits" });
 }
 
 /** Pide la imagen o el video. Verifica motores y saldo antes; cobra solo si sale bien. */
-export function startGeneration(customerId: number, opts: { kind: "image" | "video"; prompt: string; conversationId?: number | undefined; refImageId?: string | undefined }): Start {
+export function startGeneration(customerId: number, opts: { kind: "image" | "video"; prompt: string; conversationId?: number | undefined; refImageId?: string | undefined; hd?: boolean | undefined }): Start {
   const prompt = String(opts.prompt || "").replace(/\u0000/g, "").trim().slice(0, 3000);
   if (prompt.length < 3) return { ok: false, status: 400, message: "Describe lo que quieres crear (mínimo unas palabras)." };
   if (busy.has(customerId)) return { ok: false, status: 429, message: "Ya estás creando algo. Espera a que termine." };
   const cfg = mediaCfg();
-  const price = opts.kind === "image" ? cfg.imageUsd : cfg.videoUsd;
+  const hd = opts.kind === "image" && !!opts.hd;
+  const price = opts.kind === "image" ? (hd ? cfg.imageHdUsd : cfg.imageUsd) : cfg.videoUsd;
   if (!candidates(opts.kind === "video" ? "gemini" : undefined).length) return { ok: false, status: 503, message: UNAVAILABLE, code: "engine_unavailable" };
   if (creditsOf(customerId) < price) {
-    return { ok: false, status: 402, message: `Necesitas al menos US$ ${price.toFixed(2)} en créditos para ${opts.kind === "image" ? "crear una imagen" : "crear un video"}. Recarga y vuelve a intentar.`, code: "no_credits" };
+    return { ok: false, status: 402, message: `Necesitas al menos S/ ${price.toFixed(2)} de saldo para ${opts.kind === "image" ? "crear una imagen" : "crear un video"}. Recarga y vuelve a intentar.`, code: "no_credits" };
   }
   let conv = opts.conversationId ? getConversation(customerId, opts.conversationId) : null;
   if (opts.conversationId && !conv) return { ok: false, status: 404, message: "Conversación no encontrada." };
@@ -421,16 +429,16 @@ export function startGeneration(customerId: number, opts: { kind: "image" | "vid
     try { ref = { buf: fs.readFileSync(uploadPath(up.id, up.mediaType)), mime: up.mediaType }; } catch { return { ok: false, status: 400, message: "La imagen de referencia ya no está disponible." }; }
   }
   const job = begin(customerId, opts.kind);
-  void runGeneration(job, opts.kind, prompt, price, ref, conv?.id ?? 0).catch(e => { console.error("⚠️ Manguito media:", e?.message); fail(job, "No se pudo crear. No se cobró nada."); });
+  void runGeneration(job, opts.kind, prompt, price, hd, ref, conv?.id ?? 0).catch(e => { console.error("⚠️ Manguito media:", e?.message); fail(job, "No se pudo crear. No se cobró nada."); });
   return { ok: true, jobId: job.id };
 }
 
-async function runGeneration(job: Job, kind: "image" | "video", prompt: string, price: number, ref: Ref, convId: number): Promise<void> {
+async function runGeneration(job: Job, kind: "image" | "video", prompt: string, price0: number, hd: boolean, ref: Ref, convId: number): Promise<void> {
   const cfg = mediaCfg();
   let out: Out | null = null, used: MediaKey | null = null, lastErr = "";
   for (const k of candidates(kind === "video" ? "gemini" : undefined)) {
     try {
-      if (kind === "image") out = k.provider === "openai" ? await openaiImage(k, cfg, prompt, ref) : await geminiImage(k, cfg, prompt, ref);
+      if (kind === "image") out = k.provider === "openai" ? await openaiImage(k, cfg, prompt, ref, hd) : await geminiImage(k, cfg, prompt, ref);
       else out = k.provider === "openai" ? await openaiVideo(k, cfg, prompt, s => { job.phase = s; }) : await geminiVideo(k, cfg, prompt, s => { job.phase = s; });
       used = k;
       break;
@@ -446,6 +454,10 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
   }
   if (!out || !used) { fail(job, active().length ? (lastErr || "No se pudo crear. No se cobró nada.") + " No se cobró nada." : UNAVAILABLE, active().length ? "" : "engine_unavailable"); return; }
   if (out.buf.length < 100) { fail(job, "El motor devolvió un archivo vacío. No se cobró nada."); return; }
+  // Gemini no tiene calidad HD: se cobra el precio normal. Costo real estimado según el motor usado.
+  const price = kind === "image" && used.provider === "gemini" ? cfg.imageUsd : price0;
+  const real = kind === "video" ? REAL_COST.geminiVideoPerSecond * cfg.videoSeconds
+    : used.provider === "gemini" ? REAL_COST.geminiImage : (hd ? REAL_COST.openaiImageHigh : REAL_COST.openaiImageMedium);
   // Saldo otra vez (pudo gastar mientras esperaba): si no alcanza, no se entrega ni se cobra.
   if (creditsOf(job.customerId) < price) { fail(job, "Tu saldo ya no alcanza para este pedido. No se cobró nada.", "no_credits"); return; }
 
@@ -458,7 +470,7 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
   if (!conv) conv = createConversation(job.customerId, ((kind === "image" ? "🎨 " : "🎬 ") + prompt).replace(/\s+/g, " ").slice(0, 60));
   db.prepare(`INSERT INTO ai_media (id, customer_id, conversation_id, kind, mime, file, prompt, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, job.customerId, conv.id, kind, kind === "video" ? "video/mp4" : out.mime, file, prompt, price);
-  chargeFor(job.customerId, "media", out.model, used.id, price, kind);
+  chargeFor(job.customerId, "media", out.model, used.id, real, price, kind);
   patchKey(used.id, { lastOkAt: Date.now(), failedAt: null, failKind: "" });
   addMessage({ conversationId: conv.id, role: "user", text: `${kind === "image" ? "🎨 Crear imagen" : "🎬 Crear video"}: ${prompt}` });
   const messageId = addMessage({ conversationId: conv.id, role: "assistant", text: `${kind === "image" ? "Aquí está tu imagen." : "Aquí está tu video."}\n\n[[mgmedia:${id}]]`, model: out.model });
@@ -509,7 +521,7 @@ export function startRead(customerId: number, uploadId: string): Start {
   if (!p || p.customerId !== customerId || p.next < p.total) return { ok: false, status: 400, message: "El archivo no terminó de subir. Vuelve a adjuntarlo." };
   if (busy.has(customerId)) return { ok: false, status: 429, message: "Ya estás creando algo. Espera a que termine." };
   if (!candidates("gemini").length) return { ok: false, status: 503, message: UNAVAILABLE, code: "engine_unavailable" };
-  if (creditsOf(customerId) < MIN_BALANCE_READ) return { ok: false, status: 402, message: `Necesitas al menos US$ ${MIN_BALANCE_READ.toFixed(2)} en créditos para leer audio o video.`, code: "no_credits" };
+  if (creditsOf(customerId) < MIN_BALANCE_READ) return { ok: false, status: 402, message: `Necesitas al menos S/ ${MIN_BALANCE_READ.toFixed(2)} de saldo para leer audio o video.`, code: "no_credits" };
   partials.delete(uploadId);
   const job = begin(customerId, "read");
   void runRead(job, p).catch(e => { console.error("⚠️ Manguito lectura:", e?.message); fail(job, "No se pudo leer el archivo. No se cobró nada."); });
@@ -527,7 +539,7 @@ async function runRead(job: Job, p: ReadPart): Promise<void> {
   const cfg = mediaCfg();
   let data: Buffer;
   try { data = fs.readFileSync(p.tmp); } catch { fail(job, "No se pudo leer el archivo subido."); return; }
-  let text = "", used: MediaKey | null = null, usd = 0, lastErr = "";
+  let text = "", used: MediaKey | null = null, usd = 0, real = 0, lastErr = "";
   for (const k of candidates("gemini")) {
     try {
       const res = await http(`${geminiBase()}/v1beta/models/${cfg.models.geminiRead}:generateContent`, {
@@ -540,7 +552,8 @@ async function runRead(job: Job, p: ReadPart): Promise<void> {
       if (!text) throw new ProviderError("client", "Gemini no pudo leer ese archivo.");
       const inTok = Number(j?.usageMetadata?.promptTokenCount) || 0;
       const outTok = (Number(j?.usageMetadata?.candidatesTokenCount) || 0) + (Number(j?.usageMetadata?.thoughtsTokenCount) || 0);
-      usd = Math.max(0.01, Math.round(((inTok * cfg.readInPerM + outTok * cfg.readOutPerM) / 1e6) * 10000) / 10000);
+      real = Math.max(0.002, Math.round(((inTok * cfg.readInPerM + outTok * cfg.readOutPerM) / 1e6) * 10000) / 10000);
+      usd = Math.round(real * chargeMultiplier() * chargeRate() * 10000) / 10000; // soles
       used = k;
       break;
     } catch (e: any) {
@@ -563,7 +576,7 @@ async function runRead(job: Job, p: ReadPart): Promise<void> {
   fs.writeFileSync(uploadPath(id, "text/plain"), buf);
   const name = `Lectura de ${p.name}.txt`.slice(0, 120);
   saveUpload(id, job.customerId, "text/plain", buf.length, "text", name);
-  chargeFor(job.customerId, "read", cfg.models.geminiRead, used.id, usd, "gemini-read");
+  chargeFor(job.customerId, "read", cfg.models.geminiRead, used.id, real, usd, "gemini-read");
   patchKey(used.id, { lastOkAt: Date.now(), failedAt: null, failKind: "" });
   job.result = { uploadId: id, name, bytes: buf.length, costUsd: usd };
   job.status = "done"; finish(job);

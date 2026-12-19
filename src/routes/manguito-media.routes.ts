@@ -22,6 +22,7 @@ router.post("/generate", (req, res) => {
   const r = startGeneration(me(req).id, {
     kind, prompt: req.body?.prompt, conversationId: Number(req.body?.conversationId) || undefined,
     refImageId: kind === "image" && typeof req.body?.refImage === "string" ? req.body.refImage : undefined,
+    hd: kind === "image" && req.body?.hd === true,
   });
   if (!r.ok) { res.status(r.status).json({ message: r.message, code: r.code || "" }); return; }
   res.status(202).json({ jobId: r.jobId });

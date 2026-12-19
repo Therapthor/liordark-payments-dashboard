@@ -112,6 +112,50 @@ export function runOneTimeRepairs(): void {
   once("2026-11-25-manguito-packs", setManguitoCreditPacks);
   once("2026-11-25-manguito-venta", enableManguitoStore);
   once("2026-11-25-manguito-pausa-gratis", pauseManguitoFreeList);
+  // El orden importa: primero paquetes y precios, luego se convierten los saldos.
+  once("2026-12-19-manguito-x5-paquetes", setManguitoPacksX5);
+  once("2026-12-19-manguito-x5-medios", setManguitoMediaPricesX5);
+  once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
+}
+
+/** 19-dic-2026 — el dueño cobra 5 veces el costo real: paquetes nuevos (1 crédito ≈ S/ 3.80). */
+function setManguitoPacksX5(): string {
+  const set = db.prepare(`INSERT INTO admin_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+  set.run("ai_credit_packs", JSON.stringify([{ priceSoles: 10, usd: 10 }, { priceSoles: 20, usd: 20 }, { priceSoles: 50, usd: 50 }, { priceSoles: 100, usd: 100 }, { priceSoles: 200, usd: 200 }]));
+  set.run("ai_exchange_rate", "3.8");
+  return "paquetes en soles S/10, 20, 50, 100, 200 (saldo = lo que paga) y tipo de cambio 3.8";
+}
+
+/** 19-dic-2026 — precios de imagen/video nuevos, solo si siguen los viejos (imagen US$2, video US$10). */
+function setManguitoMediaPricesX5(): string {
+  const row = db.prepare(`SELECT value FROM admin_settings WHERE key = 'mg_media_cfg'`).get() as { value: string } | undefined;
+  if (!row) return "sin config de medios guardada: se usan los nuevos de fábrica";
+  let cfg: any;
+  try { cfg = JSON.parse(row.value); } catch { return "config de medios ilegible: no se toca"; }
+  if (cfg.imageUsd === 2 && cfg.videoUsd === 10) { cfg.imageUsd = 0.65; cfg.videoUsd = 12.15; }
+  if (cfg.imageHdUsd === undefined) cfg.imageHdUsd = 2.55;
+  if (cfg.readInPerM === 1) cfg.readInPerM = 0.5; // ahora es el costo real, no el precio
+  db.prepare(`UPDATE admin_settings SET value = ? WHERE key = 'mg_media_cfg'`).run(JSON.stringify(cfg));
+  return "precios de medios: imagen S/0.65, HD S/2.55, video S/12.15";
+}
+
+/** 19-dic-2026 — saldos de Manguito Pro: US$ → soles (÷10 × 3.8; el monedero ahora es en soles). */
+function convertManguitoWalletsX5(): string {
+  const tx = db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS ai_wallet_conversion (
+      customer_id INTEGER NOT NULL, old_usd REAL NOT NULL, new_usd REAL NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`);
+    const rows = db.prepare(`SELECT customer_id AS id, credits_usd AS usd FROM ai_wallets WHERE credits_usd > 0`).all() as { id: number; usd: number }[];
+    const ins = db.prepare(`INSERT INTO ai_wallet_conversion (customer_id, old_usd, new_usd) VALUES (?, ?, ?)`);
+    const upd = db.prepare(`UPDATE ai_wallets SET credits_usd = ?, credits_ref = ROUND(credits_ref / 10 * 3.8, 2) WHERE customer_id = ?`);
+    let before = 0, after = 0;
+    for (const r of rows) {
+      const nu = Math.round(r.usd / 10 * 3.8 * 100) / 100;
+      ins.run(r.id, r.usd, nu); upd.run(nu, r.id);
+      before += r.usd; after += nu;
+    }
+    return `${rows.length} monederos: total ${before.toFixed(2)} → ${after.toFixed(2)}`;
+  });
+  return tx();
 }
 
 /** 25-nov-2026 — el dueño pidió quitarse el acceso gratis por ahora para ver

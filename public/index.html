@@ -1350,6 +1350,7 @@
               <div class="mgp-packs" id="mgs-packs"></div>
               <div class="mgp-caps">
                 <label>Tipo de cambio (S/ por US$)<input id="mgs-rate" type="number" min="1" max="10" step="0.01" /></label>
+                <label>Se cobra al cliente (veces el costo real)<input id="mgs-mult" type="number" min="1" max="20" step="0.5" /></label>
               </div>
               <div class="mgp-actions"><button class="btn-primary" type="submit">Guardar venta</button></div>
               <p class="text-muted" id="mgs-msg"></p>
@@ -1360,7 +1361,7 @@
               <div class="mgp-caps">
                 <label>Celular<input id="mgs-g-phone" type="tel" placeholder="9XXXXXXXX" /></label>
                 <label>Qué regalar<select id="mgs-g-kind"><option value="credits">Créditos</option></select></label>
-                <label>Monto (US$)<input id="mgs-g-usd" type="number" min="0" step="0.5" placeholder="Ej.: 5" /></label>
+                <label>Monto (S/)<input id="mgs-g-usd" type="number" min="0" step="0.5" placeholder="Ej.: 20" /></label>
               </div>
               <div class="mgp-actions"><button class="btn-secondary" type="submit">Regalar</button></div>
               <p class="text-muted" id="mgs-msg2"></p>
@@ -1372,7 +1373,7 @@
                 <div class="mgp-caps">
                   <label>Etiqueta (comprador o cliente)<input id="mgk-label" type="text" maxlength="60" placeholder="Ej.: Juan - tienda" /></label>
                   <label>Paquete<select id="mgk-pack"></select></label>
-                  <label>Créditos (US$) si no eliges paquete<input id="mgk-usd" type="number" min="0" step="0.5" placeholder="Ej.: 5" /></label>
+                  <label>Saldo (S/) si no eliges paquete<input id="mgk-usd" type="number" min="0" step="0.5" placeholder="Ej.: 20" /></label>
                   <label>Cobrado en S/ (solo registro)<input id="mgk-soles" type="number" min="0" step="0.1" placeholder="Opcional" /></label>
                   <label>Celular del cliente (opcional)<input id="mgk-phone" type="tel" placeholder="Para retirar su acceso por celular" /></label>
                 </div>
@@ -2818,8 +2819,8 @@
   <script src="js/mango-views.js"></script>
   <script src="js/rest.js"></script>
   <script src="js/marketing.js"></script>
-  <script src="js/manguito-admin.js?v=keys1"></script>
-  <script src="js/manguito-media-admin.js?v=2"></script>
+  <script src="js/manguito-admin.js?v=x5"></script>
+  <script src="js/manguito-media-admin.js?v=x5"></script>
   <script src="js/soporte-ia-admin.js"></script>
   <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>

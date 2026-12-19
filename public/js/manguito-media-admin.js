@@ -47,7 +47,7 @@
     list.innerHTML = v.keys.length ? v.keys.map(rowHtml).join("") : `<li class="text-muted">Todavía no hay claves: el botón de imagen y video dirá «Motor no disponible ahora».</li>`;
     $("mgm-status").textContent = v.keys.some(k => k.state === "ok") ? `${v.keys.filter(k => k.state === "ok").length} clave(s) activa(s)` : "Sin motores activos";
     const c = v.cfg;
-    $("mgm-imageUsd").value = c.imageUsd; $("mgm-videoUsd").value = c.videoUsd; $("mgm-videoSeconds").value = c.videoSeconds;
+    $("mgm-imageUsd").value = c.imageUsd; $("mgm-imageHdUsd").value = c.imageHdUsd; $("mgm-videoUsd").value = c.videoUsd; $("mgm-videoSeconds").value = c.videoSeconds;
     $("mgm-readInPerM").value = c.readInPerM; $("mgm-readOutPerM").value = c.readOutPerM;
     for (const [f] of MODELS) $("mgm-m-" + f).value = c.models[f];
   }
@@ -71,13 +71,14 @@
         <button class="btn-primary" type="submit">Agregar clave</button>
       </form>
       <form id="mgm-cfg" autocomplete="off">
-        <label class="mgp-label">Precios para el cliente (en sus créditos, US$)</label>
+        <label class="mgp-label">Precios para el cliente (en soles, S/)</label>
         <div class="mgp-add-row">
-          <label>Imagen <input id="mgm-imageUsd" type="number" step="0.01" min="0.01" /></label>
+          <label>Imagen normal <input id="mgm-imageUsd" type="number" step="0.01" min="0.01" /></label>
+          <label>Imagen HD <input id="mgm-imageHdUsd" type="number" step="0.01" min="0.01" /></label>
           <label>Video (por clip) <input id="mgm-videoUsd" type="number" step="0.01" min="0.01" /></label>
           <label>Segundos por video <input id="mgm-videoSeconds" type="number" step="1" min="2" max="30" /></label>
         </div>
-        <label class="mgp-label">Lectura de audio/video con Gemini (US$ por millón de tokens)</label>
+        <label class="mgp-label">Lectura de audio/video con Gemini: COSTO REAL (US$ por millón de tokens; al cliente se le cobra × multiplicador)</label>
         <div class="mgp-add-row">
           <label>Entrada <input id="mgm-readInPerM" type="number" step="0.01" min="0" /></label>
           <label>Salida <input id="mgm-readOutPerM" type="number" step="0.01" min="0" /></label>
@@ -101,7 +102,7 @@
       const models = {}; for (const [f] of MODELS) models[f] = $("mgm-m-" + f).value;
       try {
         render(await call("POST", "/config", {
-          imageUsd: $("mgm-imageUsd").value, videoUsd: $("mgm-videoUsd").value, videoSeconds: $("mgm-videoSeconds").value,
+          imageUsd: $("mgm-imageUsd").value, imageHdUsd: $("mgm-imageHdUsd").value, videoUsd: $("mgm-videoUsd").value, videoSeconds: $("mgm-videoSeconds").value,
           readInPerM: $("mgm-readInPerM").value, readOutPerM: $("mgm-readOutPerM").value, models,
         }));
         msg("✅ Guardado.");

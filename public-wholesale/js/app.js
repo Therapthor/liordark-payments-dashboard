@@ -874,7 +874,7 @@
   let mgModal = { type: "new", key: null };
   const MG_URL = "https://liordark.com/manguito/";
   const mgMoney = n => "S/ " + Number(n || 0).toFixed(2);
-  const mgUsd = n => "US$ " + Number(n || 0).toFixed(2).replace(/\.00$/, "");
+  const mgUsd = n => "S/ " + Number(n || 0).toFixed(2).replace(/\.00$/, "");
   const mgDay = ms => new Date(ms).toLocaleDateString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", year: "numeric" }).replace(".", "");
 
   function mgAgo(sqlDate) {
@@ -898,7 +898,7 @@
   // Opciones para vender: paquetes de créditos.
   function mgOptions() {
     if (!mgOffer) return [];
-    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `${mgUsd(p.usd)} en créditos`, price: p.priceSoles,
+    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `Saldo ${mgUsd(p.usd)}`, price: p.priceSoles,
       desc: `${mgUsd(p.usd)} de saldo · sin vencimiento ni límites por horas. Puede usarlo todo de golpe y le recargas.` }));
   }
   function mgSelected() {

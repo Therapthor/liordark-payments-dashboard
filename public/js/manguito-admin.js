@@ -6,6 +6,7 @@
   "use strict";
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pen = n => "S/ " + (Number(n) || 0).toFixed(2);
   const usd = n => "US$ " + (Number(n) || 0).toFixed(Number(n) < 1 ? 4 : 2);
   const ago = ms => {
     if (!ms) return "";
@@ -54,8 +55,8 @@
     $("mgp-monthly").value = v.monthlyCap;
     const u = v.usage || { today: {}, month: {}, byTier: [] };
     $("mgp-usage").innerHTML =
-      `<div class="mgp-stats"><div><b>${usd(u.today.usd)}</b><span>Hoy · ${u.today.messages || 0} mensajes</span></div>` +
-      `<div><b>${usd(u.month.usd)}</b><span>Este mes · ${u.month.messages || 0} mensajes</span></div>` +
+      `<div class="mgp-stats"><div><b>${usd(u.today.usd)}</b><span>Hoy (costo real; cobrado ${pen(u.today.chargedPen)}) · ${u.today.messages || 0} mensajes</span></div>` +
+      `<div><b>${usd(u.month.usd)}</b><span>Este mes (costo real; cobrado ${pen(u.month.chargedPen)}) · ${u.month.messages || 0} mensajes</span></div>` +
       `<div><b>${usd(v.monthlyCap)}</b><span>Tope del mes</span></div></div>` +
       (u.byTier.length
         ? `<table class="mgp-table"><thead><tr><th>Modelo</th><th>Usos</th><th>Gasto</th></tr></thead><tbody>` +
@@ -85,7 +86,7 @@
   }
 
   // ── Venta (solo paquetes de créditos) ──
-  const PACK_ROWS = 4;
+  const PACK_ROWS = 5;
   // ── Keys del dueño y accesos retirados ──
   let lastView = null;
   function renderOwnerKeys(v) {
@@ -94,13 +95,13 @@
     const st = v.store || { packs: [] };
     const cur = $("mgk-pack").value;
     $("mgk-pack").innerHTML = `<option value="">— a mano —</option>` +
-      (st.packs || []).map((p, i) => `<option value="${i}">S/ ${esc(p.priceSoles)} · US$ ${esc(p.usd)}</option>`).join("");
+      (st.packs || []).map((p, i) => `<option value="${i}">S/ ${esc(p.priceSoles)} · saldo S/ ${esc(p.usd)}</option>`).join("");
     $("mgk-pack").value = cur;
     const keys = v.ownerKeys || [];
     $("mgk-list").innerHTML = keys.length ? keys.map(k => {
       const chip = k.blocked ? `<span class="mgp-chip bad">🚫 Retirado</span>` : `<span class="mgp-chip ok">✅ Activa</span>`;
       return `<li data-id="${k.id}"><b>${esc(k.label || "Key #" + k.id)}</b> ${chip}` +
-        `<small> · ${esc(k.key)} · saldo ${usd(k.credits)}${k.saleSoles ? " · cobrado S/ " + esc(k.saleSoles) : ""} · último uso ${k.lastLoginAt ? esc(String(k.lastLoginAt).slice(0, 16)) : "nunca"}</small>` +
+        `<small> · ${esc(k.key)} · saldo ${pen(k.credits)}${k.saleSoles ? " · cobrado S/ " + esc(k.saleSoles) : ""} · último uso ${k.lastLoginAt ? esc(String(k.lastLoginAt).slice(0, 16)) : "nunca"}</small>` +
         `<div class="mgp-actions"><button type="button" class="btn-secondary" data-kact="recharge">Recargar</button>` +
         `<button type="button" class="btn-secondary" data-kact="rotate">Cambiar key</button>` +
         `<button type="button" class="btn-secondary" data-kact="${k.blocked ? "restore" : "revoke"}">${k.blocked ? "Restaurar acceso" : "🚫 Retirar acceso"}</button></div></li>`;
@@ -128,11 +129,12 @@
     if (!st || !$("mgs-form")) return;
     $("mgs-enabled").checked = !!st.enabled;
     $("mgs-rate").value = st.rate;
+    $("mgs-mult").value = st.multiplier;
     let rows = "";
     for (let i = 0; i < PACK_ROWS; i++) {
       const p = st.packs[i] || { priceSoles: "", usd: "" };
       rows += `<div class="mgp-pack-row"><input type="number" min="0" step="0.1" placeholder="Precio S/" data-pack="${i}" data-f="priceSoles" value="${esc(p.priceSoles)}" />` +
-        `<input type="number" min="0" step="0.5" placeholder="Saldo US$" data-pack="${i}" data-f="usd" value="${esc(p.usd)}" /><small class="mgp-calc" id="mgs-pc-${i}"></small></div>`;
+        `<input type="number" min="0" step="0.5" placeholder="Saldo S/" data-pack="${i}" data-f="usd" value="${esc(p.usd)}" /><small class="mgp-calc" id="mgs-pc-${i}"></small></div>`;
     }
     $("mgs-packs").innerHTML = rows;
     calcStore();
@@ -143,13 +145,13 @@
     const soles = n => "S/ " + (Number(n) || 0).toFixed(2);
     const subs = v.subscribers || [];
     const subsHtml = subs.length
-      ? `<table class="mgp-table"><thead><tr><th>Cliente</th><th>Tiene</th><th>Pagó</th><th>Gastó (costo)</th><th>Ganancia</th><th>Este mes</th><th>Último uso</th></tr></thead><tbody>` +
+      ? `<table class="mgp-table"><thead><tr><th>Cliente</th><th>Tiene</th><th>Pagó</th><th>Cobrado (costo real)</th><th>Ganancia</th><th>Este mes</th><th>Último uso</th></tr></thead><tbody>` +
         subs.map(r => {
-          const has = r.credits > 0 ? "Créditos " + usd(r.credits) : "Sin saldo";
-          const cost = r.spentUsd * rate;
+          const has = r.credits > 0 ? "Saldo " + pen(r.credits) : "Sin saldo";
+          const cost = (r.costUsd ?? r.spentUsd) * rate;
           const gain = r.paidSoles - cost;
-          return `<tr><td>${esc(r.phone)}${r.wholesaler ? " 🏪" : ""}</td><td>${esc(has)}</td><td>${soles(r.paidSoles)}${r.giftsUsd ? ` <small>+ 🎁 ${usd(r.giftsUsd)}</small>` : ""}</td>` +
-            `<td>${usd(r.spentUsd)} <small>(${soles(cost)})</small></td><td class="${gain >= 0 ? "mgp-good" : "mgp-bad"}">${soles(gain)}</td><td>${usd(r.monthUsd)}</td>` +
+          return `<tr><td>${esc(r.phone)}${r.wholesaler ? " 🏪" : ""}</td><td>${esc(has)}</td><td>${soles(r.paidSoles)}${r.giftsUsd ? ` <small>+ 🎁 ${pen(r.giftsUsd)}</small>` : ""}</td>` +
+            `<td>${pen(r.spentUsd)} <small>(real ${soles(cost)})</small></td><td class="${gain >= 0 ? "mgp-good" : "mgp-bad"}">${soles(gain)}</td><td>${pen(r.monthUsd)}</td>` +
             `<td>${r.lastAt ? esc(String(r.lastAt).slice(0, 16)) : "—"}</td></tr>`;
         }).join("") + `</tbody></table>`
       : `<p class="text-muted">Todavía no hay suscriptores.</p>`;
@@ -157,14 +159,14 @@
     $("mgs-stats").innerHTML =
       `<p class="mgp-label">Control del mes</p>` +
       `<div class="mgp-stats"><div><b>${soles(mo.soles)}</b><span>Vendido este mes · ${mo.sales} venta(s)</span></div>` +
-      `<div><b>${usd(mo.costUsd)}</b><span>Gastaron este mes (≈ ${soles(mo.costUsd * rate)})</span></div>` +
+      `<div><b>${usd(mo.costUsd)}</b><span>Costo real este mes (≈ ${soles(mo.costUsd * rate)}) · cobrado a clientes ${pen(mo.chargedPen)}</span></div>` +
       `<div><b class="${mo.soles - mo.costUsd * rate >= 0 ? "mgp-good" : "mgp-bad"}">${soles(mo.soles - mo.costUsd * rate)}</b><span>Ganancia del mes</span></div></div>` +
-      `<div class="mgp-stats"><div><b>${usd(owed)}</b><span>Saldo de créditos vendido aún sin usar</span></div></div>` +
+      `<div class="mgp-stats"><div><b>${pen(owed)}</b><span>Saldo de créditos vendido aún sin usar</span></div></div>` +
       `<p class="mgp-label">Suscriptores</p>` + subsHtml +
       `<p class="mgp-label">Últimas ventas</p>` +
       (sales.length
         ? `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
-          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual (antes)" : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${usd(p.usd)}</td></tr>`).join("") +
+          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual (antes)" : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${pen(p.usd)}</td></tr>`).join("") +
           `</tbody></table>`
         : `<p class="text-muted">Todavía no hay ventas.</p>`);
   }
@@ -172,7 +174,8 @@
   // Ganancia o pérdida si el cliente usa TODO su saldo.
   function margin(priceSoles, usdAmount) {
     const rate = Number($("mgs-rate").value) || 3.75;
-    const cost = usdAmount * rate;
+    const mult = Number($("mgs-mult") && $("mgs-mult").value) || 5;
+    const cost = usdAmount / mult; // el saldo (en S/) se gasta a «veces el costo real»
     return { cost, diff: priceSoles - cost };
   }
   function calcLine(el, price, amount, extra) {
@@ -223,7 +226,7 @@
         }
         try {
           render(await call("POST", "/store", {
-            enabled: $("mgs-enabled").checked, rate: $("mgs-rate").value, packs,
+            enabled: $("mgs-enabled").checked, rate: $("mgs-rate").value, multiplier: $("mgs-mult").value, packs,
           }));
           msg("✅ Guardado.", "mgs-msg");
         } catch (err) { msg("⚠️ " + err.message, "mgs-msg"); }
@@ -257,7 +260,7 @@
         const id = b.closest("li").dataset.id, act = b.dataset.kact;
         try {
           if (act === "recharge") {
-            const v = prompt("¿Cuántos créditos en US$ agregar? (ej. 5)");
+            const v = prompt("¿Cuánto saldo en S/ agregar? (ej. 20)");
             if (!v) return;
             const s = prompt("¿Cuánto cobraste en S/? (opcional, solo registro)") || "";
             render(await call("POST", `/owner-keys/${id}/recharge`, { usd: v, soles: s })); msg("✅ Recargada.", "mgk-msg");

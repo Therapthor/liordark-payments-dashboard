@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { getAdminSetting } from "./security.repository";
 
 // ─────────────────────────────────────────────────────────────
 // MANGUITO PRO — chat con Claude dentro de liordark.com (prueba privada).
@@ -203,6 +204,22 @@ if (!(db.prepare(`PRAGMA table_info(ai_wallets)`).all() as { name: string }[]).s
 if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).some(c => c.name === "source")) {
   db.exec(`ALTER TABLE ai_usage ADD COLUMN source TEXT NOT NULL DEFAULT ''`);
 }
+// Lo que se le COBRA al cliente, en SOLES (costo real US$ × multiplicador × tipo de cambio).
+// cost_usd queda con el costo real en US$. El monedero (ai_wallets.credits_usd) también guarda SOLES (el nombre de la columna es histórico).
+if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).some(c => c.name === "charged_pen")) {
+  db.exec(`ALTER TABLE ai_usage ADD COLUMN charged_pen REAL NOT NULL DEFAULT 0`);
+  db.exec(`UPDATE ai_usage SET charged_pen = ROUND(cost_usd * 3.8, 4)`); // filas anteriores: costo real en soles
+}
+/** Tipo de cambio S/ por US$ (el cobro al cliente es en soles). */
+export function chargeRate(): number {
+  const n = Number(getAdminSetting("ai_exchange_rate"));
+  return n > 1 && n < 10 ? n : 3.8;
+}
+/** Cuántas veces el costo real se le cobra al cliente (panel › Manguito Pro › Configuración). */
+export function chargeMultiplier(): number {
+  const n = Number(getAdminSetting("ai_charge_multiplier"));
+  return n >= 1 && n <= 20 ? n : 5;
+}
 // Lo «gratis» (celulares de la lista del panel) es lo que cuentan los topes
 // del panel; lo pagado (plan o créditos) tiene sus propios límites.
 const FREE = `source IN ('free', '')`;
@@ -331,14 +348,15 @@ export type UsageSource = "plan" | "credits" | "free";
 /** Guarda el gasto; si salió de los créditos, los descuenta (nunca bajan de 0). */
 export const logUsage = db.transaction((u: {
   customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage" | "digest" | "media" | "read"; tier?: string; model: string; credId?: string;
-  inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUsd: number; source?: UsageSource;
+  inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUsd: number; chargedPen?: number; source?: UsageSource;
 }): void => {
+  const charged = u.chargedPen ?? u.costUsd * chargeMultiplier() * chargeRate();
   db.prepare(`
-    INSERT INTO ai_usage (customer_id, kind, tier, model, cred_id, input_tokens, output_tokens, cache_read, cache_write, cost_usd, source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(u.customerId, u.kind, u.tier ?? "", u.model, u.credId ?? "", u.inputTokens, u.outputTokens, u.cacheRead, u.cacheWrite, u.costUsd, u.source ?? "free");
-  if (u.source === "credits" && u.costUsd > 0) {
-    db.prepare(`UPDATE ai_wallets SET credits_usd = MAX(0, credits_usd - ?) WHERE customer_id = ?`).run(u.costUsd, u.customerId);
+    INSERT INTO ai_usage (customer_id, kind, tier, model, cred_id, input_tokens, output_tokens, cache_read, cache_write, cost_usd, charged_pen, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(u.customerId, u.kind, u.tier ?? "", u.model, u.credId ?? "", u.inputTokens, u.outputTokens, u.cacheRead, u.cacheWrite, u.costUsd, charged, u.source ?? "free");
+  if (u.source === "credits" && charged > 0) {
+    db.prepare(`UPDATE ai_wallets SET credits_usd = MAX(0, credits_usd - ?) WHERE customer_id = ?`).run(charged, u.customerId);
   }
 });
 
@@ -362,21 +380,21 @@ export function spentThisMonth(): number {
 
 export function usageSummary() {
   const today = db.prepare(`
-    SELECT COALESCE(SUM(cost_usd), 0) AS usd, SUM(kind = 'chat') AS messages FROM ai_usage
+    SELECT COALESCE(SUM(cost_usd), 0) AS usd, COALESCE(SUM(charged_pen), 0) AS charged, SUM(kind = 'chat') AS messages FROM ai_usage
     WHERE date(created_at, '-5 hours') = date('now', '-5 hours')
-  `).get() as { usd: number; messages: number | null };
+  `).get() as { usd: number; charged: number; messages: number | null };
   const month = db.prepare(`
-    SELECT COALESCE(SUM(cost_usd), 0) AS usd, SUM(kind = 'chat') AS messages FROM ai_usage
+    SELECT COALESCE(SUM(cost_usd), 0) AS usd, COALESCE(SUM(charged_pen), 0) AS charged, SUM(kind = 'chat') AS messages FROM ai_usage
     WHERE strftime('%Y-%m', created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')
-  `).get() as { usd: number; messages: number | null };
+  `).get() as { usd: number; charged: number; messages: number | null };
   const byTier = db.prepare(`
     SELECT CASE WHEN kind = 'chat' THEN tier ELSE kind END AS tier, COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS usd
     FROM ai_usage WHERE strftime('%Y-%m', created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')
     GROUP BY 1 ORDER BY usd DESC
   `).all() as { tier: string; calls: number; usd: number }[];
   return {
-    today: { usd: today.usd, messages: today.messages ?? 0 },
-    month: { usd: month.usd, messages: month.messages ?? 0 },
+    today: { usd: today.usd, chargedPen: today.charged, messages: today.messages ?? 0 },
+    month: { usd: month.usd, chargedPen: month.charged, messages: month.messages ?? 0 },
     byTier,
   };
 }
@@ -565,7 +583,7 @@ export function planSpentSince(customerId: number, sinceMs: number): number {
 /** Créditos gastados desde `sinceMs` (para el ritmo de gasto). */
 export function creditsSpentSince(customerId: number, sinceMs: number): { usd: number; messages: number } {
   const r = db.prepare(`
-    SELECT COALESCE(SUM(cost_usd), 0) AS usd, SUM(kind = 'chat') AS messages FROM ai_usage
+    SELECT COALESCE(SUM(charged_pen), 0) AS usd, SUM(kind = 'chat') AS messages FROM ai_usage
     WHERE customer_id = ? AND source = 'credits' AND created_at >= datetime(?, 'unixepoch')
   `).get(customerId, Math.floor(sinceMs / 1000)) as { usd: number; messages: number | null };
   return { usd: r.usd, messages: r.messages ?? 0 };
@@ -708,7 +726,7 @@ export function bumpShareViews(token: string): void {
 /** Costo promedio por mensaje del cliente (últimos 30 días; respuesta + selector + resúmenes). */
 export function avgCostPerMessage(customerId: number): number {
   const r = db.prepare(`
-    SELECT COALESCE(SUM(cost_usd), 0) AS usd, SUM(kind = 'chat') AS n FROM ai_usage
+    SELECT COALESCE(SUM(charged_pen), 0) AS usd, SUM(kind = 'chat') AS n FROM ai_usage
     WHERE customer_id = ? AND created_at >= datetime('now', '-30 days')
   `).get(customerId) as { usd: number; n: number | null };
   return r.n && r.n >= 3 ? r.usd / r.n : 0;
@@ -717,15 +735,18 @@ export function avgCostPerMessage(customerId: number): number {
 /** Suscriptores (plan o créditos) con lo que pagaron y lo que gastaron. */
 export function subscribersSummary(): {
   customerId: number; phone: string; planEnd: number; planUsd: number; credits: number;
-  paidSoles: number; giftsUsd: number; spentUsd: number; monthUsd: number; lastAt: string | null;
+  paidSoles: number; giftsUsd: number; spentUsd: number; monthUsd: number; costUsd: number; monthCostUsd: number; lastAt: string | null;
 }[] {
   return db.prepare(`
     SELECT w.customer_id AS customerId, COALESCE(c.phone, '') AS phone, w.plan_end AS planEnd, w.plan_usd AS planUsd, w.credits_usd AS credits,
       (SELECT COALESCE(SUM(CAST(p.amount_soles AS REAL)), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind != 'gift') AS paidSoles,
       (SELECT COALESCE(SUM(p.usd), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind = 'gift') AS giftsUsd,
-      (SELECT COALESCE(SUM(u.cost_usd), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')) AS spentUsd,
-      (SELECT COALESCE(SUM(u.cost_usd), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')
+      (SELECT COALESCE(SUM(u.charged_pen), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')) AS spentUsd,
+      (SELECT COALESCE(SUM(u.charged_pen), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')
          AND strftime('%Y-%m', u.created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')) AS monthUsd,
+      (SELECT COALESCE(SUM(u.cost_usd), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')) AS costUsd,
+      (SELECT COALESCE(SUM(u.cost_usd), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')
+         AND strftime('%Y-%m', u.created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')) AS monthCostUsd,
       (SELECT MAX(u.created_at) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.kind = 'chat') AS lastAt
     FROM ai_wallets w LEFT JOIN customers c ON c.id = w.customer_id
     WHERE w.plan_end > 0 OR w.credits_usd > 0 OR EXISTS (SELECT 1 FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid')
@@ -735,16 +756,16 @@ export function subscribersSummary(): {
 }
 
 /** Ventas y gasto pagado de este mes (hora de Lima). */
-export function salesThisMonth(): { soles: number; sales: number; costUsd: number } {
+export function salesThisMonth(): { soles: number; sales: number; costUsd: number; chargedPen: number } {
   const a = db.prepare(`
     SELECT COALESCE(SUM(CAST(amount_soles AS REAL)), 0) AS soles, COUNT(*) AS sales FROM ai_purchases
     WHERE status = 'paid' AND kind != 'gift' AND strftime('%Y-%m', paid_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')
   `).get() as { soles: number; sales: number };
   const b = db.prepare(`
-    SELECT COALESCE(SUM(cost_usd), 0) AS t FROM ai_usage
+    SELECT COALESCE(SUM(cost_usd), 0) AS t, COALESCE(SUM(charged_pen), 0) AS c FROM ai_usage
     WHERE source IN ('plan', 'credits') AND strftime('%Y-%m', created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')
-  `).get() as { t: number };
-  return { soles: a.soles, sales: a.sales, costUsd: b.t };
+  `).get() as { t: number; c: number };
+  return { soles: a.soles, sales: a.sales, costUsd: b.t, chargedPen: b.c };
 }
 
 export type WalletNoticeRow = {
