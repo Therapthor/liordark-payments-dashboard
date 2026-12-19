@@ -7,7 +7,7 @@ import { autoApproveResult, autoApproveSettings, saveAutoApproveSettings, autoAp
 import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { db } from "../db/db";
-import { replaceOptionsFor, replaceClientTo, undoReplacement, type ReplaceSubject } from "../services/support-reports.service";
+import { completeProviderRenewalPending, replaceOptionsFor, replaceClientTo, undoReplacement, type ReplaceSubject } from "../services/support-reports.service";
 import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.repository";
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
@@ -1206,6 +1206,11 @@ router.get("/activation-pending", (_req, res) => {
 });
 
 router.post("/activation-pending/:id/done", (req, res) => {
+  const renewed = completeProviderRenewalPending(Number(req.params.id));
+  if (renewed.handled) {
+    if (!renewed.ok) { res.status(409).json({ message: renewed.message }); return; }
+    res.json({ ok: true }); return;
+  }
   markActivationDone(Number(req.params.id));
   res.json({ ok: true });
 });

@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { db } from "./db";
-import { getProfileById, setProfileRenewal, limaTodayISOLocal, addDaysISOLocal } from "./access.repository";
+import { getProfileById, setProfileRenewal, markProviderRenewalPending, limaTodayISOLocal, addDaysISOLocal } from "./access.repository";
 import { isBrainPlatform, extendClientDate } from "./brain-platforms";
 import { createCustomerNotification } from "./customer-notifications.repository";
 import { createWholesalerNotification } from "./wholesaler-notifications.repository";
@@ -44,6 +44,18 @@ function queueProviderRenewal(profileId: number, orderName?: string): boolean {
     FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
   `).get(profileId) as { phone: string; wid: number | null; profileName: string; platform: string; email: string; password: string; provider: string } | undefined;
   if (!row) return false;
+  const msg = `🔄 Recibimos el pago de tu renovación de ${row.platform}. La estamos activando con el proveedor y te avisamos apenas esté lista.`;
+  // Spotify: queda en «Pedidos pendientes» (🔁 Renovar Spotify), no en Soportes.
+  if (/spotify/i.test(row.platform)) {
+    const acc = db.prepare(`SELECT account_id AS id FROM access_profiles WHERE id = ?`).get(profileId) as { id: number } | undefined;
+    if (!acc) return false;
+    const already = db.prepare(`SELECT 1 FROM access_accounts WHERE id = ? AND activation_pending = 1 AND renewal_profile_id = ?`).get(acc.id, profileId);
+    if (already) return true;
+    markProviderRenewalPending(acc.id, profileId);
+    if (row.wid !== null) createWholesalerNotification(row.wid, "renewal_active", row.platform, row.email);
+    else if (row.phone) createCustomerNotification(row.phone, "support_update", row.platform, row.email, msg);
+    return true;
+  }
   // Una orden ya en cola no se repite (el bot puede reintentar la confirmación).
   const dup = db.prepare(`SELECT 1 FROM support_tickets WHERE kind = 'renewal' AND profile_id = ? AND status IN ('pending', 'seen')`).get(profileId);
   if (dup) return true;
@@ -52,7 +64,6 @@ function queueProviderRenewal(profileId: number, orderName?: string): boolean {
     accountPassword: row.password, profileName: row.profileName, provider: row.provider, kind: "renewal", profileId,
     problem: "Renovación pagada" + (orderName ? " (" + orderName + ")" : "") + ": la estamos activando con el proveedor. Te avisamos apenas esté lista.",
   });
-  const msg = `🔄 Recibimos el pago de tu renovación de ${row.platform}. La estamos activando con el proveedor y te avisamos apenas esté lista.`;
   if (row.wid !== null) createWholesalerNotification(row.wid, "renewal_active", row.platform, row.email);
   else if (row.phone) createCustomerNotification(row.phone, "support_update", row.platform, row.email, msg);
   return true;
