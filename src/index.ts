@@ -49,6 +49,7 @@ import customerAuthRoutes from "./routes/customer-auth.routes";
 import { startManguitoMaintenance } from "./services/manguito.service";
 import marketingRoutes from "./routes/marketing.routes";
 import manguitoAdminRoutes from "./routes/manguito-admin.routes";
+import { manguitoInMaintenance } from "./services/manguito-maintenance.service";
 import { mediaAdminRouter } from "./routes/manguito-media.routes";
 import { supportAiAdminRoutes } from "./routes/support-ai.routes";
 import telegramRoutes from "./routes/telegram.routes";
@@ -416,6 +417,7 @@ app.get(/^\/cambiar-pin\/[A-Za-z0-9]{6,20}\/?$/, (req, res, next) => {
 
 // liordark.com/manguito/s/<token> — chat de Manguito Pro compartido por un
 // cliente (público o con contraseña). Misma política estricta del chat.
+const MANGUITO_MAINT_PAGE = path.resolve(process.cwd(), "public-store/manguito-mantenimiento.html");
 const MANGUITO_SHARE_PAGE = path.resolve(process.cwd(), "public-store/manguito/compartido.html");
 app.get(/^\/manguito\/s\/[A-Za-z0-9_-]{22}\/?$/, (req, res, next) => {
   if (req.hostname === "mayorista.liordark.com" || req.hostname === "panel.liordark.com") return next();
@@ -454,6 +456,12 @@ app.use((req, res, next) => {
   if (host === "liordark.com" || host === "www.liordark.com") {
     res.setHeader("Content-Security-Policy", req.path.startsWith("/manguito") ? MANGUITO_CSP : SITE_CSP);
     if (req.path.startsWith("/manguito")) res.setHeader("X-Content-Type-Options", "nosniff");
+    // Manguito Pro en mantenimiento: la página principal muestra el aviso.
+    if (req.method === "GET" && /^\/manguito(\/(index\.html)?)?$/.test(req.path) && manguitoInMaintenance()) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(503).sendFile(MANGUITO_MAINT_PAGE);
+      return;
+    }
     storeStatic(req, res, next);
   } else if (host === "mayorista.liordark.com") {
     res.setHeader("Content-Security-Policy", SITE_CSP);

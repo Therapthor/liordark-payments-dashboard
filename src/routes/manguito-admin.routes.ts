@@ -1,3 +1,4 @@
+import { manguitoInMaintenance, setManguitoMaintenance } from "../services/manguito-maintenance.service";
 import { Router } from "express";
 import {
   aiConfig, saveAiConfig, testAiConnection, isAiConfigured, listCredentials, credentialState,
@@ -38,6 +39,10 @@ function view() {
     ...storeAdminView(),
   };
 }
+
+// Mantenimiento de Manguito Pro (prender/apagar).
+router.get("/maintenance", (_req, res) => { res.json({ on: manguitoInMaintenance() }); });
+router.post("/maintenance", (req, res) => { setManguitoMaintenance(!!req.body?.on); res.json({ on: manguitoInMaintenance() }); });
 
 router.get("/", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
