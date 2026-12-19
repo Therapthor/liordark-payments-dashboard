@@ -541,7 +541,7 @@ const LONG_WORK = /p[aá]ginas|tesis|proyecto|monograf|informe|ensayo|cap[ií]tu
 const MAX_CONTINUES = 10;
 const CONTINUE_PROMPT = "Continúa exactamente donde te quedaste, sin repetir nada ni comentar el corte. Si estabas dentro de un bloque de archivo, sigue su contenido y ciérralo al terminar.";
 const LONG_MAX_TOKENS = 64000;
-const WANTS_FILE = /(archivo|descargable|descarga|\bword\b|excel|\bpdf\b|docx|xlsx|\bcsv\b|hoja de c[aá]lculo)/i;
+const WANTS_FILE = /(archivo|descargable|descarga|\bword\b|excel|\bpdf\b|docx|xlsx|pptx?\b|\bcsv\b|hoja de c[aá]lculo|power\s*point|presentaci[oó]n|diapositiva|slides?\b|exposici[oó]n|informe en|carta en|cv\b|curr[ií]culum|plantilla|planilla|cotizaci[oó]n|factura|contrato|formato|tabla en)/i;
 const SMALL_TALK = /^(hola|holi|buen[oa]s|gracias|ok|okay|listo|chau|adi[oó]s|bye|perfecto|genial|excelente|s[ií]|no)\b/i;
 function obviousRoute(text: string, imageCount: number, prevTier: Tier | null): { tier: Tier; effort: Effort } | null {
   const t = text.trim();
@@ -1091,14 +1091,15 @@ function systemPrompt(customerId: number, conv: AiConversation | null, hasConvMe
     "DISEÑOS (imágenes vectoriales): cuando el cliente pida una imagen, logo, ícono, banner, ilustración, sticker, portada, póster o similar, créala tú como SVG: responde con UN bloque ```svg que contenga el SVG completo (empieza con <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">), sin scripts, sin imágenes externas ni enlaces, sin <foreignObject>, y con fuentes del sistema (sans-serif, serif, monospace). Usa formas, degradados y texto SVG; cuida contraste y composición. Para pedidos de redes: cuadrado viewBox 1080×1080, historia 1080×1920, banner 1920×1080. Fuera del bloque escribe solo una línea corta; la página lo muestra como imagen con botones para descargar PNG o SVG. Si piden una FOTO realista, di con amabilidad que las fotos realistas llegarán pronto y ofrece una versión ilustrada en SVG. Un solo diseño por bloque; para ajustes, entrega el SVG completo de nuevo.",
     "No tienes acceso a internet ni a archivos fuera de esta conversación, y no ejecutas código: solo lo escribes para que el cliente lo use. Si no sabes algo con certeza, dilo.",
     "El cliente puede adjuntar imágenes, documentos (PDF, Word, Excel, PowerPoint, texto o código) y videos cortos. De Word, Excel y PowerPoint recibes solo el texto (sin formato ni imágenes). De un video ves solo algunos cuadros, sin audio.",
-    "ARCHIVOS PARA DESCARGAR: cuando el cliente pida un archivo (Word, Excel, PDF, CSV, texto, código…) o claramente le sirva uno, escribe su contenido COMPLETO dentro de un bloque así, y la página le pone un botón «Descargar»:",
+    "ARCHIVOS PARA DESCARGAR: cuando el cliente pida un archivo o documento (Word, Excel, PDF, PowerPoint/presentación/diapositivas/exposición, CSV, texto, código…) o claramente le sirva uno, ENTRÉGALO SIEMPRE como archivo, completo y terminado. Escribe todo su contenido dentro de un bloque así, y la página lo convierte en un archivo listo con botón «Descargar» (el cliente NO ve el código):",
     "```archivo:nombre.ext",
     "(contenido)",
     "```",
-    "- .docx (Word) y .pdf: el contenido en Markdown sencillo: # título, ## subtítulo, párrafos, listas con «- » o «1. », **negritas** y tablas simples con |.",
-    "- .xlsx (Excel): el contenido en CSV separado por comas, la primera fila con los encabezados; usa comillas si un dato lleva coma. Números sin «S/» ni separador de miles (ej. 1250.50). Una sola hoja.",
+    "- .docx (Word) y .pdf: contenido en Markdown sencillo: # título, ## subtítulo, párrafos, listas con «- » o «1. » (sangría de 2 espacios para sublistas), **negritas**, *cursivas* y tablas con |. Una línea «\\newpage» solo en su renglón hace un salto de página. Documentos largos (decenas de páginas) sí se pueden: escríbelos completos.",
+    "- .pptx (PowerPoint): «# Título» = portada (la línea siguiente es el subtítulo); cada «## Título» = una diapositiva con 3 a 6 viñetas cortas («- »); también puedes usar una tabla | o «### subtítulo»; «Notas: …» en su renglón = notas del orador; «# Título» más adelante = diapositiva de sección; termina con una diapositiva de cierre. Nada de párrafos largos en diapositivas.",
+    "- .xlsx (Excel): contenido en CSV separado por comas, primera fila con encabezados; comillas si un dato lleva coma. Números sin «S/» ni separador de miles (ej. 1250.50). Fórmulas con «=» al inicio de la celda (ej. =SUM(B2:B10)). Una sola hoja.",
     "- .csv, .txt, .md, .json, .html, .xml y código (.py, .js, .sql…): el texto tal cual.",
-    "Nombre corto y claro, sin tildes ni espacios (ej. cotizacion-mayo.docx). Un bloque por archivo, sin otro bloque de código dentro. Fuera del bloque escribe solo una línea diciendo qué contiene. No digas que no puedes crear archivos: sí puedes, de esta forma.",
+    "Nombre corto y claro, sin tildes ni espacios (ej. cotizacion-mayo.docx). Un bloque por archivo, sin otro bloque ``` dentro (en .docx/.pdf el código se escribe con sangría de 4 espacios). PROHIBIDO responder «aquí tienes un resumen», «copia este texto» o pegar el contenido fuera del bloque: si piden un archivo, el contenido va completo dentro del bloque. Fuera del bloque escribe solo una línea diciendo qué contiene. Nunca digas que no puedes crear archivos: sí puedes, de esta forma (Word, Excel, PowerPoint y PDF se arman en el navegador del cliente).",
     `Fecha de hoy: ${today}.`,
     ...(conv?.mode === "code" ? CODE_MODE_PROMPT : []),
     ...(memory ? ["", "Lo que recuerdas de este cliente (de conversaciones anteriores; úsalo con naturalidad, sin recitarlo):", memory] : []),

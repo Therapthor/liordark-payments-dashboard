@@ -654,6 +654,7 @@ body.mg-shared { overflow: auto; }
 .t-pdf { background: #D9442B !important; }
 .t-doc { background: #2B66C9 !important; }
 .t-xls { background: #1E7A45 !important; }
+.t-ppt { background: #D35230 !important; }
 .t-txt { background: #8A7A66 !important; }
 .t-code { background: #3D3A35 !important; }
 .t-video { background: #1E1B17 !important; font-size: 14px !important; }
@@ -681,6 +682,8 @@ body.mg-shared { overflow: auto; }
 }
 .mg-file-dl:active { transform: scale(.96); }
 .mg-file-dl:disabled { opacity: .5; cursor: default; }
+.mg-file-dl { min-height: 44px; font-size: 15px; padding: 0 20px; }
+.mg-file-busy .mg-file-row { opacity: .85; }
 .mg-file-src { border-top: 1px solid var(--line); }
 .mg-file-src summary { cursor: pointer; padding: 8px 12px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .mg-file-src pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px 12px; background: var(--code-bg); color: #F4E3C8; font-size: 12.5px; }

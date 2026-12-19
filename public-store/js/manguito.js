@@ -227,7 +227,7 @@
     tier.textContent = m.label || "";
     const answer = el.querySelector(".mg-answer");
     if (m.typing && !m.text) answer.innerHTML = loaderHtml() + (m.queued ? '<div class="mg-queued">⏳ En cola: empieza apenas termine tu respuesta anterior</div>' : "");
-    else answer.innerHTML = md(m.text) || "";
+    else answer.innerHTML = md(m.text, { final: !m.typing }) || "";
     if (m.status === "stopped") answer.insertAdjacentHTML("beforeend", '<div class="mg-note">Respuesta detenida.</div>');
     if (m.status === "error") {
       const buy = m.code && /^(no_balance|no_access)$/.test(m.code) && state.store && state.store.enabled;
