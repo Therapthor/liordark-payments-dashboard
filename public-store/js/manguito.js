@@ -1391,7 +1391,7 @@
     $("mg-model-btn").classList.toggle("danger", !!cur.danger);
     $("mg-model-menu").innerHTML = m.options.map(o => `
       <button type="button" class="mg-model-opt${o.id === m.current ? " on" : ""}${o.danger ? " danger" : ""}" role="option" aria-selected="${o.id === m.current}" data-model="${esc(o.id)}">
-        <b>${esc(o.name)}${o.price ? `<em>S/ ${o.price.in}/${o.price.out} por M</em>` : ""}</b>
+        <b>${esc(o.name)}</b>
         <span>${esc(o.note)}</span>
       </button>`).join("") + (cur.id === "opus" ? `<label class="mg-fast"><input type="checkbox" id="mg-fast-chk"${fastOn() ? " checked" : ""}><span><b>⚡ Modo rápido (2x costo)</b><small>Responde mucho más rápido y gasta el doble de créditos.</small></span></label>` : "") + (cur.danger ? `<div class="mg-model-warn">${esc(m.warning)}</div>` : "");
   }

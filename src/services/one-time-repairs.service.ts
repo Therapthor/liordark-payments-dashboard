@@ -116,6 +116,8 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-paquetes", setManguitoPacksX5);
   once("2026-12-19-manguito-x5-medios", setManguitoMediaPricesX5);
   once("2026-12-19-manguito-imagen-075", setManguitoImagePrices075);
+  once("2026-12-19-manguito-imagen-065", () => { const r = db.prepare(`SELECT value FROM admin_settings WHERE key = 'mg_media_cfg'`).get() as { value: string } | undefined; let c: any = {}; try { c = r ? JSON.parse(r.value) : {}; } catch { return "ilegible"; } c.imageUsd = 0.65; db.prepare(`INSERT INTO admin_settings (key, value) VALUES ('mg_media_cfg', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(c)); return "imagen S/0.65"; });
+  once("2026-12-19-manguito-abierto", () => { db.prepare(`INSERT INTO admin_settings (key, value) VALUES ('ai_maintenance', '0') ON CONFLICT(key) DO UPDATE SET value = '0'`).run(); return "Manguito Pro abierto (sin mantenimiento)"; });
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);

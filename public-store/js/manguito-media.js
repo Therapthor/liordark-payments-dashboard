@@ -12,7 +12,7 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   let ctx = null;
-  let cfg = { image: false, video: false, read: false, imageUsd: 0.75, imageHdUsd: 2.8, videoUsd: 12.15, videoSeconds: 8 };
+  let cfg = { image: false, video: false, read: false, imageUsd: 0.65, imageHdUsd: 2.8, videoUsd: 12.15, videoSeconds: 8 };
   const imgPrice = () => ($("mgm-q") && $("mgm-q").value === "hd" ? cfg.imageHdUsd : cfg.imageUsd);
   let cfgAt = 0;
   let busy = false;

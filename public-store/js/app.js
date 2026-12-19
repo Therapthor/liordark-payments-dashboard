@@ -323,6 +323,8 @@
   // catálogo sale como un producto más (ver manguitoCardHtml). Al entrar
   // por primera vez, un globito señala dónde está (ver showManguitoTour).
   let manguitoInfoP = null;
+  // Si ya compró Manguito Pro para él, no se le muestra como producto: entra directo desde el menú.
+  let manguitoOwned = false;
   function manguitoInfo() {
     if (!manguitoInfoP) {
       manguitoInfoP = fetch("/api/store/ai-public/info", { credentials: "include" }).then(r => r.json()).catch(() => null);
@@ -335,6 +337,8 @@
     const info = await manguitoInfo();
     let allowed = false;
     if (authed) { try { allowed = !!(await api("/ai/access")).allowed; } catch { allowed = false; } }
+    manguitoOwned = allowed;
+    if (allowed) document.querySelectorAll(".manguito-card").forEach(el => el.remove());
     const onSale = !!(info && info.enabled);
     if (link) link.hidden = !(allowed || onSale);
     if (authed && link && !link.hidden) showManguitoTour(link);
@@ -1451,7 +1455,7 @@
       const regularProducts   = sortedProducts.filter(p => !isExclusive(p, "platform") && !inTrend(p));
       // Manguito Pro va primero en «Exclusivos».
       const mgInfo = await manguitoInfo();
-      const mgCard = mgInfo && mgInfo.enabled ? manguitoCardHtml(mgInfo) : "";
+      const mgCard = mgInfo && mgInfo.enabled && !manguitoOwned ? manguitoCardHtml(mgInfo) : "";
       if (exclusiveProducts.length > 0 || mgCard) {
         html += `<div class="section-chip section-chip-exclusive">Exclusivos</div>`;
         html += `<div class="product-grid product-grid-exclusive">${mgCard}${exclusiveProducts.map(p => productCardHtml(p, "platform", { exclusive: true })).join("")}</div>`;
