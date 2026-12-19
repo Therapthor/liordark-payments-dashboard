@@ -15,36 +15,91 @@
   };
   const TIER_NAMES = { rapido: "⚡ Rápido (Haiku)", equilibrado: "🧠 Equilibrado (Sonnet)", experto: "🏆 Experto (Opus)", router: "🧭 Selector de modelo", compact: "📦 Compactar conversaciones", memory: "🧠 Memoria de clientes", test: "🔌 Pruebas de conexión", pdfpage: "🖼️ Describir páginas de PDF", digest: "📖 Lectura de archivos" };
 
-  const msg = (text, id) => { $(id || "mgp-msg").textContent = text || ""; };
+  const msg = (text, id) => { const el = $(id || "mg2-msg"); if (el) el.textContent = text || ""; };
+  const soles = n => "S/ " + (Number(n) || 0).toFixed(2);
+  let V = null;                       // última vista del servidor
+  const ui = { filter: "all", q: "", open: new Set(), tab: "clientes" };
 
-  function keyRow(k, i, n) {
-    const chip = k.state === "ok" ? `<span class="mgp-chip ok">✅ Activa</span>`
-      : k.state === "paused" ? `<span class="mgp-chip warn">⏸️ En pausa: ${esc(k.reason)}${k.failedAt ? " · " + ago(k.failedAt) : ""}</span>`
-      : `<span class="mgp-chip off">Desactivada</span>`;
+  // ── Diálogo propio (usa el modal del panel) ──
+  function ask({ title, body, ok = "Aceptar", danger = false, fields = "", cancel = "Cancelar", onOpen }) {
+    return new Promise(resolve => {
+      const bd = document.createElement("div");
+      bd.className = "modal-backdrop";
+      bd.innerHTML = `<form class="modal-card mg2-dialog"><div class="modal-head"><h3>${esc(title)}</h3><button type="button" class="modal-x" data-x>✕</button></div>` +
+        `<div class="mg2-dialog-body">${body || ""}</div>${fields}` +
+        `<div class="mgp-actions"><button type="submit" class="${danger ? "btn-danger mg2-danger" : "btn-primary"}">${esc(ok)}</button>` +
+        (cancel ? `<button type="button" class="btn-secondary" data-x>${esc(cancel)}</button>` : "") + `</div></form>`;
+      document.body.appendChild(bd);
+      const done = v => { bd.remove(); resolve(v); };
+      bd.addEventListener("click", e => { if (e.target === bd || e.target.closest("[data-x]")) done(null); });
+      bd.querySelector("form").addEventListener("submit", e => {
+        e.preventDefault();
+        const o = {};
+        bd.querySelectorAll("input,select").forEach(i => { if (i.name) o[i.name] = i.type === "checkbox" ? i.checked : i.value; });
+        done(o);
+      });
+      if (onOpen) onOpen(bd);
+      const f = bd.querySelector("input:not([type=checkbox])");
+      if (f) f.focus(); else bd.querySelector("button[type=submit]").focus();
+    });
+  }
+  const confirmAsk = (title, body, ok, danger) => ask({ title, body: `<p>${body}</p>`, ok: ok || "Sí, continuar", danger });
+  const copyBtn = (id, val) => { const b = $(id); if (b) b.addEventListener("click", async () => { try { await navigator.clipboard.writeText(val); b.textContent = "✅ Copiado"; } catch { b.textContent = "Selecciona y copia a mano"; } }); };
+
+  // ── Panel «Conexiones de IA» › Claude (oficial) y antiguas ──
+  const stateChip = k => k.state === "ok" ? `<span class="mgp-chip ok">✅ Funciona</span>`
+    : k.state === "paused" ? `<span class="mgp-chip bad">❌ Falla: ${esc(k.reason)}${k.failedAt ? " · " + ago(k.failedAt) : ""}</span>`
+    : `<span class="mgp-chip off">— Desactivada</span>`;
+  const LINKS = {
+    claude: ["https://platform.claude.com/settings/keys", "https://platform.claude.com/settings/billing"],
+  };
+
+  function keyRow(k, i, n, legacy) {
     return `<li data-id="${esc(k.id)}">
       <div class="mgp-key-main">
-        <b>${i + 1}. ${esc(k.label)}</b>
-        <small>${k.kind === "authToken" ? "Token" : "Clave"} ••••${esc(k.tail)}${k.baseUrl ? " · " + esc(k.baseUrl) : ""} · este mes ${usd(k.monthUsd)}${k.lastOkAt ? " · respondió " + ago(k.lastOkAt) : ""}</small>
-        ${chip}${k.reader ? ` <span class="mgp-chip ok" title="Lee los archivos adjuntos (Haiku). No responde chats; solo es el último respaldo si las demás claves fallan.">📖 Lector de archivos</span>` : ""}
+        <b>${esc(k.label)}</b>
+        <small>${k.kind === "authToken" ? "Token" : "Clave"} ••••${esc(k.tail)}${legacy && k.baseUrl ? " · " + esc(k.baseUrl) : ""} · este mes ${usd(k.monthUsd)}${k.lastOkAt ? " · respondió " + ago(k.lastOkAt) : ""}</small>
+        ${stateChip(k)}
       </div>
       <div class="mgp-key-btns">
-        <button type="button" class="btn-secondary btn-sm" data-act="up" ${i === 0 ? "disabled" : ""} title="Usar antes">↑</button>
-        <button type="button" class="btn-secondary btn-sm" data-act="down" ${i === n - 1 ? "disabled" : ""} title="Usar después">↓</button>
+        ${legacy ? "" : `<button type="button" class="btn-secondary btn-sm" data-act="up" ${i === 0 ? "disabled" : ""} title="Usar antes">↑</button><button type="button" class="btn-secondary btn-sm" data-act="down" ${i === n - 1 ? "disabled" : ""} title="Usar después">↓</button>`}
         <button type="button" class="btn-secondary btn-sm" data-act="test">Probar</button>
         ${k.state === "paused" ? `<button type="button" class="btn-secondary btn-sm" data-act="reset">Quitar pausa</button>` : ""}
-        <button type="button" class="btn-secondary btn-sm" data-act="reader" title="Leer archivos (lector, Haiku)">${k.reader ? "Quitar de lector" : "Usar de lector"}</button>
-        <button type="button" class="btn-secondary btn-sm" data-act="toggle">${k.enabled ? "Desactivar" : "Activar"}</button>
-        <button type="button" class="btn-secondary btn-sm" data-act="delete">Borrar</button>
+        ${legacy ? "" : `<button type="button" class="btn-secondary btn-sm" data-act="toggle">${k.enabled ? "Desactivar" : "Activar"}</button>`}
+        <button type="button" class="btn-secondary btn-sm" data-act="delete">Quitar</button>
       </div>
     </li>`;
   }
 
+  function renderConnections(v) {
+    const all = v.credentials || [];
+    const official = all.filter(k => !k.baseUrl && k.kind !== "authToken");
+    const legacy = all.filter(k => k.baseUrl || k.kind === "authToken");
+    const host = $("mg2-ai-claude");
+    if (host) {
+      const okN = official.filter(k => k.state === "ok").length;
+      const head = !official.length ? `<span class="mgp-chip off">— Sin clave</span>` : okN ? `<span class="mgp-chip ok">✅ Funciona</span>` : `<span class="mgp-chip bad">❌ Falla</span>`;
+      host.innerHTML = `<div class="mg2-conn-head"><b>🤖 Claude (oficial)</b>${head}</div>` +
+        `<p class="text-muted mgp-help">Responde los mensajes de los clientes.</p>` +
+        (official.length ? `<ul class="mgp-keys" id="mgp-keys">${official.map((k, i) => keyRow(k, i, official.length, false)).join("")}</ul>` : "") +
+        `<form class="mg2-keyform" id="mg2-claude-form" autocomplete="off"><input id="mg2-claude-key" type="password" placeholder="Pega la clave (sk-ant-…)" spellcheck="false" autocomplete="new-password" />` +
+        `<button class="btn-primary btn-sm" type="submit">${official.length ? "Cambiar clave" : "Guardar clave"}</button></form>` +
+        `<div class="mg2-links"><a href="${LINKS.claude[0]}" target="_blank" rel="noopener">🔗 Crear clave</a><a href="${LINKS.claude[1]}" target="_blank" rel="noopener">💳 Cargar saldo</a></div>` +
+        `<p class="text-muted mg2-cmsg" id="mg2-claude-msg" role="status"></p>`;
+    }
+    const lh = $("mg2-legacy");
+    if (lh) {
+      lh.innerHTML = legacy.length
+        ? `<div class="mg2-conn mg2-legacy"><div class="mg2-conn-head"><b>🕰️ Antigua (intermediario)</b></div><p class="text-muted mgp-help">Claves con dirección propia. Solo quedan de respaldo: se usan cuando las oficiales fallan o están en pausa. Quítalas cuando ya no las necesites.</p>` +
+          `<ul class="mgp-keys" id="mg2-legacy-keys">${legacy.map((k, i) => keyRow(k, i, legacy.length, true)).join("")}</ul><p class="text-muted mg2-cmsg" id="mg2-legacy-msg" role="status"></p></div>`
+        : "";
+    }
+  }
+
+
   function render(v) {
-    const keys = v.credentials || [];
-    const active = keys.filter(k => k.state === "ok").length;
-    $("mgp-status").textContent = !keys.length ? "Sin claves: agrega la primera abajo."
-      : `${keys.length} clave${keys.length > 1 ? "s" : ""} · ${active} lista${active === 1 ? "" : "s"} para usar`;
-    $("mgp-keys").innerHTML = keys.map((k, i) => keyRow(k, i, keys.length)).join("");
+    V = v;
+    renderConnections(v);
     $("mgp-phones").value = (v.phones || []).join("\n");
     $("mgp-phone-caps").value = v.phoneCaps || "";
     $("mgp-free-paused").checked = !!v.freePaused;
@@ -66,6 +121,153 @@
     renderBlocks(v.keyBlocks || []);
     renderStore(v);
     renderOwnerKeys(v);
+    renderTop(v);
+    renderClients();
+  }
+
+  function renderTop(v) {
+    const rate = Number(v.store && v.store.rate) || 3.8;
+    const mo = v.month || { soles: 0, costUsd: 0 };
+    const cost = mo.costUsd * rate, gain = mo.soles - cost;
+    $("mg2-sold").textContent = soles(mo.soles);
+    $("mg2-cost").textContent = soles(cost);
+    $("mg2-gain").textContent = soles(gain);
+    $("mg2-gain").className = gain >= 0 ? "mgp-good" : "mgp-bad";
+  }
+
+  // ── Clientes: una sola tabla (suscriptores + keys del dueño + retirados) ──
+  function buildRows(v) {
+    const rate = Number(v.store && v.store.rate) || 3.8;
+    const rows = new Map();
+    let extra = 0;
+    for (const s of v.subscribers || []) {
+      rows.set(s.id, { id: s.id, name: s.phone || ("Cliente #" + s.id), isKey: s.id < 0, wholesaler: !!s.wholesaler, credits: s.credits, paid: s.paidSoles, gifts: s.giftsUsd,
+        cost: (s.costUsd ?? s.spentUsd) * rate, refund: s.refundSoles || 0, last: s.lastAt, blocked: !!s.blocked, phone: s.id > 0 ? s.phone : "", ownerKey: null });
+    }
+    for (const k of v.ownerKeys || []) {
+      const id = -k.id;
+      const r = rows.get(id) || { id, name: "", isKey: true, wholesaler: false, credits: k.credits, paid: Number(k.saleSoles) || 0, gifts: 0, cost: 0, refund: 0, last: null, blocked: false, phone: "", ownerKey: null };
+      r.ownerKey = k; r.name = k.label || ("Key #" + k.id); r.isKey = true; r.blocked = !!k.blocked; r.last = r.last || k.lastLoginAt || null;
+      if (!rows.has(id)) r.credits = k.credits;
+      rows.set(id, r);
+    }
+    for (const x of v.revoked || []) {
+      let r = rows.get(x.id);
+      if (!r) { r = { id: x.id, name: x.name, isKey: x.id < 0, wholesaler: false, credits: 0, paid: 0, gifts: 0, cost: 0, refund: 0, last: null, blocked: true, phone: x.phone || "", ownerKey: null }; rows.set(x.id, r); }
+      r.blocked = true;
+    }
+    return [...rows.values()];
+  }
+  const rowName = r => (r.isKey ? (r.ownerKey ? "🔑 " : "🏪 ") : r.wholesaler ? "🏪 " : "") + String(r.name).replace(/^🔑\s*/, "");
+  const lastTxt = r => { if (!r.last) return "—"; const t = Date.parse(String(r.last).replace(" ", "T") + "Z"); return isFinite(t) ? ago(t) : String(r.last).slice(0, 16); };
+
+  function renderClients() {
+    const host = $("mg2-clients");
+    if (!host || !V) return;
+    const all = buildRows(V);
+    const q = ui.q.trim().toLowerCase();
+    const list = all.filter(r => {
+      if (ui.filter === "bal" && !(r.credits > 0 && !r.blocked)) return false;
+      if (ui.filter === "nobal" && !(r.credits <= 0 && !r.blocked)) return false;
+      if (ui.filter === "rev" && !r.blocked) return false;
+      return !q || (r.name + " " + (r.phone || "")).toLowerCase().includes(q);
+    }).sort((a, b) => (a.blocked - b.blocked) || ((b.credits > 0) - (a.credits > 0)) || String(b.last || "").localeCompare(String(a.last || "")));
+    $("mg2-tabbtn-clientes").textContent = "Clientes · " + all.length;
+    if (!list.length) { host.innerHTML = `<p class="text-muted mg2-empty">${all.length ? "Nadie coincide con ese filtro." : "Todavía no hay clientes."}</p>`; return; }
+    host.innerHTML = `<div class="mg2-row mg2-hrow"><span>Cliente</span><span>Saldo</span><span>Pagó</span><span>Gastó (costo real)</span><span>Ganancia</span><span>Último uso</span><span></span></div>` +
+      list.map(r => {
+        const gain = r.paid - r.refund - r.cost;
+        const open = ui.open.has(r.id);
+        return `<div class="mg2-item${r.blocked ? " off" : ""}" data-id="${r.id}"><div class="mg2-row">` +
+          `<span class="c-name"><b>${esc(rowName(r))}</b>${r.blocked ? ` <em class="mg2-tag bad">retirado</em>` : (r.isKey && !r.ownerKey) || (!r.isKey && r.wholesaler) ? ` <em class="mg2-tag">mayorista</em>` : ""}` +
+          `<small class="m-sub">Pagó ${soles(r.paid)} · ${esc(lastTxt(r))}</small></span>` +
+          `<span class="c-bal ${r.credits > 0 ? "mgp-good" : "mg2-zero"}"><b>${soles(r.credits)}</b></span>` +
+          `<span class="c-paid">${soles(r.paid)}${r.gifts ? ` <small>+ 🎁 ${soles(r.gifts)}</small>` : ""}${r.refund ? ` <small>− 💸 ${soles(r.refund)}</small>` : ""}</span>` +
+          `<span class="c-cost">${soles(r.cost)}</span>` +
+          `<span class="c-gain ${gain >= 0 ? "mgp-good" : "mgp-bad"}">${soles(gain)}</span>` +
+          `<span class="c-last">${esc(lastTxt(r))}</span>` +
+          `<span class="c-menu"><button type="button" class="mg2-dots" data-menu="${r.id}" aria-label="Acciones" aria-haspopup="menu">⋯</button></span></div>` +
+          (open ? `<div class="mg2-purch">${purchasesHtml(r)}</div>` : "") + `</div>`;
+      }).join("");
+  }
+
+  function purchaseKind(p) {
+    return p.kind === "plan" ? "Plan mensual (antes)"
+      : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : "Créditos";
+  }
+  function purchasesHtml(r) {
+    const list = (V.purchases || []).filter(p => p.customerId === r.id);
+    const refs = (V.refunds || []).filter(x => x.customerId === r.id);
+    if (!list.length && !refs.length) return `<p class="text-muted">Sin compras en las últimas registradas.</p>`;
+    return `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
+      refs.map(x => `<tr><td>${esc(String(x.createdAt).slice(0, 16))}</td><td>💸 Reembolso</td><td>− ${soles(x.soles)}</td><td>—</td></tr>`).join("") +
+      list.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${purchaseKind(p)}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${pen(p.usd)}</td></tr>`).join("") +
+      `</tbody></table>`;
+  }
+
+  // Menú «⋯» flotante
+  let menuEl = null, menuAt = 0;
+  function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
+  function openMenu(btn, r) {
+    closeMenu();
+    const items = [];
+    if (r.ownerKey || (!r.isKey && r.phone)) items.push(["recharge", "➕ Recargar saldo"]);
+    items.push(["purchases", ui.open.has(r.id) ? "🧾 Ocultar compras" : "🧾 Ver compras"]);
+    if (r.ownerKey) items.push(["rotate", "🔁 Cambiar key"]);
+    items.push("-");
+    items.push(["refund", "💸 Reembolso proporcional"]);
+    items.push([r.blocked ? "restore" : "revoke", r.blocked ? "✅ Restaurar acceso" : "🚫 Quitar acceso", !r.blocked]);
+    menuAt = Date.now();
+    menuEl = document.createElement("div");
+    menuEl.className = "mg2-menu"; menuEl.setAttribute("role", "menu");
+    menuEl.innerHTML = items.map(i => i === "-" ? `<hr>` : `<button type="button" role="menuitem" data-ma="${i[0]}"${i[2] ? ` class="bad"` : ""}>${i[1]}</button>`).join("");
+    document.body.appendChild(menuEl);
+    const b = btn.getBoundingClientRect(), w = menuEl.offsetWidth, h = menuEl.offsetHeight;
+    menuEl.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, b.right - w)) + "px";
+    menuEl.style.top = (b.bottom + h + 12 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4) + "px";
+    menuEl.addEventListener("click", e => { const m = e.target.closest("[data-ma]"); if (m) { closeMenu(); clientAction(m.dataset.ma, r); } });
+  }
+
+  async function clientAction(act, r) {
+    const rowOf = () => rowName(r);
+    try {
+      if (act === "purchases") { ui.open.has(r.id) ? ui.open.delete(r.id) : ui.open.add(r.id); renderClients(); return; }
+      if (act === "recharge") {
+        const owner = !!r.ownerKey;
+        const o = await ask({ title: "➕ Recargar saldo", ok: "Recargar",
+          body: `<p>${esc(rowOf())} tiene ${soles(r.credits)}.</p>`,
+          fields: `<label class="mgp-label">¿Cuánto saldo agregar? (S/)<input name="usd" type="number" min="0" step="0.5" placeholder="Ej.: 20" /></label>` +
+            (owner ? `<label class="mgp-label">¿Cuánto cobraste? (S/, opcional, solo registro)<input name="soles" type="number" min="0" step="0.1" /></label>` : "") });
+        if (!o || !o.usd) return;
+        msg("Recargando…");
+        render(owner ? await call("POST", `/owner-keys/${r.ownerKey.id}/recharge`, { usd: o.usd, soles: o.soles || "" }) : await call("POST", "/gift", { phone: r.phone, usd: o.usd }));
+        msg("✅ Saldo recargado.");
+      } else if (act === "rotate") {
+        if (!await confirmAsk("🔁 Cambiar key", "La key anterior deja de servir; el historial y el saldo siguen.", "Cambiar key")) return;
+        const d = await call("POST", `/owner-keys/${r.ownerKey.id}/rotate`); render(d); showCreated(d.created);
+        const text = `Tu acceso a Manguito Pro: entra a liordark.com/manguito/ y pega esta key: ${d.created.key}`;
+        await ask({ title: "Key nueva", cancel: "", ok: "Listo", body: `<p>Cópiala ahora, no se vuelve a mostrar completa.</p><p><code>${esc(d.created.key)}</code></p><div class="mgp-actions"><button type="button" class="btn-secondary" id="mg2-ck">Copiar key</button><button type="button" class="btn-secondary" id="mg2-cw">Copiar texto para WhatsApp</button></div>`,
+          onOpen: () => { copyBtn("mg2-ck", d.created.key); copyBtn("mg2-cw", text); } });
+      } else if (act === "revoke") {
+        const o = await ask({ title: "🚫 Quitar acceso", ok: "Quitar acceso", danger: true,
+          body: `<p>${esc(rowOf())} ya no podrá usar Manguito Pro (sus conversaciones se guardan).</p>`,
+          fields: `<label class="mgp-check"><input name="zero" type="checkbox" /> Poner su saldo en 0 (queda registrado como ajuste)</label>` });
+        if (!o) return;
+        render(await call("POST", "/access", r.id < 0 ? { keyId: -r.id, allowed: false, zero: !!o.zero } : { phone: r.phone, allowed: false, zero: !!o.zero }));
+        msg("🚫 Acceso retirado.");
+      } else if (act === "restore") {
+        render(await call("POST", "/access", r.id < 0 ? { keyId: -r.id, phone: r.phone, allowed: true } : { phone: r.phone, allowed: true }));
+        msg("✅ Acceso restaurado.");
+      } else if (act === "refund") {
+        const q = await call("GET", `/refund/${r.id}`);
+        const calc = `Pagó ${soles(q.paidSoles - 0)}${q.alreadyRefunded ? ` (ya devuelto ${soles(q.alreadyRefunded)})` : ""} · le quedan ${soles(q.saldo)} de ${soles(q.recibido)} → devolver <b>${soles(q.soles)}</b>`;
+        if (!await ask({ title: "💸 Reembolso proporcional", ok: "Quitar acceso y registrar reembolso", danger: true,
+          body: `<p>${esc(rowOf())}</p><p>${calc}</p><p class="text-muted">Al confirmar: se quita el acceso, el saldo queda en 0 y se anota el reembolso. El dinero lo devuelves tú por Yape.</p>` })) return;
+        const d = await call("POST", "/refund", { customerId: r.id });
+        render(d);
+        await ask({ title: "Reembolso registrado", cancel: "", ok: "Listo", body: `<p class="mg2-big">Devuélvele ${soles(d.refund.soles)} por Yape</p><p class="text-muted">${esc(rowOf())} ya no tiene acceso y su saldo quedó en 0.</p>` });
+      }
+    } catch (err) { msg("⚠️ " + err.message); }
   }
 
   // ── Conexiones bloqueadas por probar keys ──
@@ -142,31 +344,20 @@
     const rate = Number(st.rate) || 3.75;
     const mo = v.month || { soles: 0, sales: 0, costUsd: 0 };
     const owed = o.credits;
-    const soles = n => "S/ " + (Number(n) || 0).toFixed(2);
-    const subs = v.subscribers || [];
-    const subsHtml = subs.length
-      ? `<table class="mgp-table"><thead><tr><th>Cliente</th><th>Tiene</th><th>Pagó</th><th>Cobrado (costo real)</th><th>Ganancia</th><th>Este mes</th><th>Último uso</th></tr></thead><tbody>` +
-        subs.map(r => {
-          const has = r.credits > 0 ? "Saldo " + pen(r.credits) : "Sin saldo";
-          const cost = (r.costUsd ?? r.spentUsd) * rate;
-          const gain = r.paidSoles - cost;
-          return `<tr><td>${esc(r.phone)}${r.wholesaler ? " 🏪" : ""}</td><td>${esc(has)}</td><td>${soles(r.paidSoles)}${r.giftsUsd ? ` <small>+ 🎁 ${pen(r.giftsUsd)}</small>` : ""}</td>` +
-            `<td>${pen(r.spentUsd)} <small>(real ${soles(cost)})</small></td><td class="${gain >= 0 ? "mgp-good" : "mgp-bad"}">${soles(gain)}</td><td>${pen(r.monthUsd)}</td>` +
-            `<td>${r.lastAt ? esc(String(r.lastAt).slice(0, 16)) : "—"}</td></tr>`;
-        }).join("") + `</tbody></table>`
-      : `<p class="text-muted">Todavía no hay suscriptores.</p>`;
-    const sales = v.purchases || [];
+    const sales = (v.purchases || []).slice(0, 30);
+    const refs = v.refunds || [];
     $("mgs-stats").innerHTML =
       `<p class="mgp-label">Control del mes</p>` +
-      `<div class="mgp-stats"><div><b>${soles(mo.soles)}</b><span>Vendido este mes · ${mo.sales} venta(s)</span></div>` +
+      `<div class="mgp-stats"><div><b>${soles(mo.soles)}</b><span>Vendido este mes · ${mo.sales} venta(s)${mo.refunds ? ` · ya restado reembolso ${soles(mo.refunds)}` : ""}</span></div>` +
       `<div><b>${usd(mo.costUsd)}</b><span>Costo real este mes (≈ ${soles(mo.costUsd * rate)}) · cobrado a clientes ${pen(mo.chargedPen)}</span></div>` +
       `<div><b class="${mo.soles - mo.costUsd * rate >= 0 ? "mgp-good" : "mgp-bad"}">${soles(mo.soles - mo.costUsd * rate)}</b><span>Ganancia del mes</span></div></div>` +
       `<div class="mgp-stats"><div><b>${pen(owed)}</b><span>Saldo de créditos vendido aún sin usar</span></div></div>` +
-      `<p class="mgp-label">Suscriptores</p>` + subsHtml +
       `<p class="mgp-label">Últimas ventas</p>` +
-      (sales.length
+      (sales.length || refs.length
         ? `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
-          sales.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${p.kind === "plan" ? "Plan mensual (antes)" : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : "Créditos"}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${pen(p.usd)}</td></tr>`).join("") +
+          [...sales.map(p => ({ at: String(p.paidAt || p.createdAt).slice(0, 16), html: `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${purchaseKind(p)}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${pen(p.usd)}</td></tr>` })),
+            ...refs.map(x => ({ at: String(x.createdAt).slice(0, 16), html: `<tr><td>${esc(String(x.createdAt).slice(0, 16))}</td><td>${esc(x.phone)}</td><td>💸 Reembolso</td><td>− ${soles(x.soles)}</td><td>—</td></tr>` }))]
+            .sort((a, b) => b.at.localeCompare(a.at)).map(x => x.html).join("") +
           `</tbody></table>`
         : `<p class="text-muted">Todavía no hay ventas.</p>`);
   }
@@ -204,16 +395,83 @@
   }
 
   async function load() {
-    try { render(await call("GET", "")); } catch (err) { $("mgp-status").textContent = "⚠️ " + err.message; }
+    try { render(await call("GET", "")); } catch (err) { msg("⚠️ " + err.message); }
   }
 
-  function showTest(r) {
-    if (r.view) render(r.view);
-    msg(r.ok ? `✅ Funciona: «${r.label}» respondió con ${r.model} en ${(r.ms / 1000).toFixed(1)} s.` : "⚠️ " + r.message);
+
+  async function claudeAct(e) {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const li = btn.closest("li"), id = li.dataset.id, act = btn.dataset.act;
+    const legacy = !!btn.closest("#mg2-legacy-keys"), mid = legacy ? "mg2-legacy-msg" : "mg2-claude-msg";
+    const say = t => { const el = $(mid); if (el) el.textContent = t || ""; };
+    try {
+      if (act === "test") {
+        say("Probando…");
+        const r = await call("POST", `/keys/${id}/test`);
+        if (r.view) render(r.view);
+        say(r.ok ? `✅ Funciona: respondió con ${r.model} en ${(r.ms / 1000).toFixed(1)} s.` : "❌ Falla: " + r.message);
+        return;
+      }
+      if (act === "delete") {
+        if (!await confirmAsk("Quitar clave", legacy ? "¿Quitar esta conexión antigua (intermediario)? Ya no servirá de respaldo." : "¿Quitar esta clave de la lista?", "Quitar", true)) return;
+        render(await call("DELETE", `/keys/${id}`)); say("Clave quitada."); return;
+      }
+      const body = act === "up" || act === "down" ? { move: act } : act === "reset" ? { reset: true } : { enabled: btn.textContent.trim() === "Activar" };
+      render(await call("PATCH", `/keys/${id}`, body));
+    } catch (err) { say("⚠️ " + err.message); }
+  }
+
+  function initUi() {
+    // Pestañas
+    document.querySelectorAll("[data-mg2-tab]").forEach(b => b.addEventListener("click", () => {
+      ui.tab = b.dataset.mg2Tab;
+      document.querySelectorAll("[data-mg2-tab]").forEach(x => x.classList.toggle("on", x === b));
+      ["clientes", "ventas", "ajustes"].forEach(t => { $("mg2-pane-" + t).hidden = t !== ui.tab; });
+    }));
+    $("mg2-filters").addEventListener("click", e => {
+      const b = e.target.closest("[data-f]"); if (!b) return;
+      ui.filter = b.dataset.f;
+      $("mg2-filters").querySelectorAll(".mg2-chip").forEach(x => x.classList.toggle("on", x === b));
+      renderClients();
+    });
+    $("mg2-search").addEventListener("input", e => { ui.q = e.target.value; renderClients(); });
+    $("mg2-clients").addEventListener("click", e => {
+      const b = e.target.closest("[data-menu]");
+      if (!b) return;
+      e.stopPropagation();
+      if (menuEl && menuEl.dataset.for === b.dataset.menu) { closeMenu(); return; }
+      const r = buildRows(V).find(x => String(x.id) === b.dataset.menu);
+      if (r) { openMenu(b, r); menuEl.dataset.for = b.dataset.menu; }
+    });
+    document.addEventListener("click", e => { if (menuEl && !e.target.closest(".mg2-menu")) closeMenu(); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
+    window.addEventListener("scroll", () => { if (Date.now() - menuAt > 600) closeMenu(); }, true);
+    window.addEventListener("resize", closeMenu);
+    // Contenedores de conexiones (Claude aquí; ChatGPT y Gemini los llena manguito-media-admin.js)
+    $("mg2-ai").innerHTML = `<div class="mg2-conn" id="mg2-ai-claude"></div><div class="mg2-conn" id="mg2-ai-openai"></div><div class="mg2-conn" id="mg2-ai-gemini"></div>`;
+    $("mg2-ai").addEventListener("click", claudeAct);
+    $("mg2-ai").addEventListener("submit", async e => {
+      if (e.target.id !== "mg2-claude-form") return;
+      e.preventDefault();
+      const key = $("mg2-claude-key").value.trim(), say = t => { $("mg2-claude-msg").textContent = t; };
+      if (!key) { say("⚠️ Pega la clave de la API."); return; }
+      const official = (V.credentials || []).filter(k => !k.baseUrl && k.kind !== "authToken");
+      say("Guardando…");
+      try {
+        let d = await call("POST", "/keys", { label: official.length ? "Claude " + (official.length + 1) : "Claude", apiKey: key });
+        // Cambiar clave: si había una sola oficial, la nueva la reemplaza.
+        if (official.length === 1) d = await call("DELETE", `/keys/${official[0].id}`);
+        render(d);
+        $("mg2-claude-msg").textContent = official.length === 1 ? "✅ Clave cambiada. Toca «Probar» para confirmar que tiene saldo." : "✅ Clave agregada. Toca «Probar» para confirmar que tiene saldo.";
+      } catch (err) { say("⚠️ " + err.message); }
+    });
+    $("mg2-legacy").addEventListener("click", claudeAct);
   }
 
   function init() {
-    if (!$("mgp-add")) return;
+    if (!$("mg2")) return;
+    initUi();
     if ($("mgs-form")) {
       $("mgs-form").addEventListener("input", calcStore);
       $("mgs-form").addEventListener("submit", async e => {
@@ -295,20 +553,6 @@
         catch (err) { msg("⚠️ " + err.message, "mgk-msg2"); }
       });
     }
-    $("mgp-add").addEventListener("submit", async e => {
-      e.preventDefault();
-      const body = { label: $("mgp-label").value, baseUrl: $("mgp-base").value, reader: $("mgp-reader").checked };
-      if ($("mgp-key").value.trim()) body.apiKey = $("mgp-key").value.trim();
-      else if ($("mgp-token").value.trim()) body.authToken = $("mgp-token").value.trim();
-      else { msg("⚠️ Pega la clave de la API (o el token)."); return; }
-      msg("Guardando…");
-      try {
-        render(await call("POST", "/keys", body));
-        ["mgp-label", "mgp-key", "mgp-token", "mgp-base"].forEach(id => { $(id).value = ""; });
-        $("mgp-reader").checked = false;
-        msg("✅ Clave agregada. Tócale «Probar» para confirmar que tiene saldo.");
-      } catch (err) { msg("⚠️ " + err.message); }
-    });
     if ($("mgp-unblock")) {
       $("mgp-unblock").addEventListener("submit", async e => {
         e.preventDefault();
@@ -322,28 +566,6 @@
         if (b && confirm("¿Quitar el bloqueo de esta conexión?")) unblock(b.dataset.unblock);
       });
     }
-    $("mgp-test").addEventListener("click", async () => {
-      msg("Probando…");
-      try { showTest(await call("POST", "/test")); } catch (err) { msg("⚠️ " + err.message); }
-    });
-    $("mgp-keys").addEventListener("click", async e => {
-      const btn = e.target.closest("[data-act]");
-      if (!btn) return;
-      const id = btn.closest("li").dataset.id;
-      const act = btn.dataset.act;
-      try {
-        if (act === "test") { msg("Probando…"); showTest(await call("POST", `/keys/${id}/test`)); return; }
-        if (act === "delete") {
-          if (!confirm("¿Borrar esta clave de la lista?")) return;
-          render(await call("DELETE", `/keys/${id}`)); msg("Clave borrada."); return;
-        }
-        const enabled = btn.textContent.trim() === "Activar";
-        const body = act === "up" || act === "down" ? { move: act } : act === "reset" ? { reset: true }
-          : act === "reader" ? { reader: btn.textContent.trim() === "Usar de lector" } : { enabled };
-        render(await call("PATCH", `/keys/${id}`, body));
-        msg("");
-      } catch (err) { msg("⚠️ " + err.message); }
-    });
     $("mgp-form").addEventListener("submit", async e => {
       e.preventDefault();
       msg("Guardando…", "mgp-msg2");

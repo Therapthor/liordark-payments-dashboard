@@ -13,7 +13,7 @@ import { createSystemIncident } from "../db/support-tickets.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "./product-media.service";
-import { getKey, keyDisplay } from "../db/manguito-keys.repository";
+import { getKey, keyDisplay, blockedIdentities } from "../db/manguito-keys.repository";
 import { convertWalletPlan } from "./manguito-creditos.service";
 import {
   extractFiles, stripFileBlocks, selectFiles, filesBlock, estTokens, MAX_STORED_FILES, COMPACT_AT_TOKENS, type StoredFile,
@@ -25,7 +25,7 @@ import {
   bumpMessagesSinceMemory, registerPause, pausesToday, chatsSince, spentThisMonthByCustomer,
   wallet, creditsSpentSince, createAiPurchase, findAiPurchase, markAiPurchasePaid,
   giftAi, hasPaidAiPurchase, recentAiPurchases, outstandingBalance, cleanupPendingAiPurchases, avgCostPerMessage,
-  subscribersSummary, salesThisMonth, walletsForNotices, setWalletNotice, countConversations,
+  subscribersSummary, salesThisMonth, recentRefunds, walletsForNotices, setWalletNotice, countConversations,
   attachmentIds, setMessageDigest, getModelPrefs, saveModelPrefs,
   getConvMemory, setConvMemory, listConvFiles, upsertConvFiles,
   type AiMessage, type AiConversation, type UsageSource, type AiWallet, type AiFile,
@@ -397,8 +397,10 @@ async function trackKey<T>(id: string, fn: () => Promise<T>): Promise<T> {
     if (n > 0) keyInFlight.set(id, n); else keyInFlight.delete(id);
   }
 }
+/** Primero las oficiales (sin dirección personalizada), repartidas por carga; las antiguas (intermediario) quedan de respaldo. */
 const byLoad = (list: AiCredential[]): AiCredential[] =>
-  list.map((c, i) => ({ c, i })).sort((a, b) => ((keyInFlight.get(a.c.id) || 0) - (keyInFlight.get(b.c.id) || 0)) || a.i - b.i).map(x => x.c);
+  list.map((c, i) => ({ c, i })).sort((a, b) =>
+    ((a.c.baseUrl ? 1 : 0) - (b.c.baseUrl ? 1 : 0)) || ((keyInFlight.get(a.c.id) || 0) - (keyInFlight.get(b.c.id) || 0)) || a.i - b.i).map(x => x.c);
 
 /** Claves de respaldo (las de Soporte IA, también de Anthropic); las registra support-ai.service. */
 let backupKeysFn: () => AiCredential[] = () => [];
@@ -410,14 +412,15 @@ function backupKeys(): AiCredential[] { try { return backupKeysFn(); } catch { r
 function credentialPool(pool: "writer" | "reader", only?: string): AiCredential[] {
   const enabled = listCredentials().filter(c => c.enabled && (!only || c.id === only));
   if (only) return enabled;
-  if (pool === "reader") return enabled.filter(c => c.reader);
+  // Ya no hay «lector»: sin claves marcadas, la lectura de archivos usa el pool normal.
+  if (pool === "reader") { const r = enabled.filter(c => c.reader); return r.length ? r : enabled; }
   const writers = enabled.filter(c => !c.reader);
   return writers.length ? writers : enabled;
 }
 
 /** Lector de archivos disponible ahora (activo, marcado y fuera de pausa). */
 function readerCredential(): AiCredential | null {
-  return credentialPool("reader").find(c => !isCoolingDown(c)) ?? null;
+  return credentialPool("reader").find(c => !isCoolingDown(c)) ?? credentialPool("writer").find(c => !isCoolingDown(c)) ?? null;
 }
 
 /**
@@ -438,7 +441,7 @@ async function withCredential<T>(
   // Todas en pausa: se reintenta la que lleva más tiempo en pausa (un 400/401 no cobra).
   if (!candidates.length) candidates = [...all].sort((a, b) => (a.failedAt ?? 0) - (b.failedAt ?? 0)).slice(0, 1);
   let lastErr: unknown = null;
-  if (!only && pool === "writer") candidates = byLoad(candidates);
+  if (!only) candidates = byLoad(candidates);
   for (const cred of candidates) {
     try {
       const value = await trackKey(cred.id, () => fn(clientFor(cred), cred));
@@ -1484,7 +1487,7 @@ export async function runChat(opts: {
         }
       }
       if (!served) {
-      if (!hasWriters || !credentialPool("reader").length) throw err;
+      if (!hasWriters || !credentialPool("reader").some(c => c.reader)) throw err;
       console.warn(`⚠️ Manguito Pro: las claves de respuesta fallaron (${safeErr(err)}); responde el lector con el nivel rápido`);
       tier = "rapido"; cfg = TIERS.rapido; model = cfg.model; notice = "";
       base = buildBase("rapido", "low");
@@ -2088,13 +2091,16 @@ export function onAiPurchasePaid(orderName: string, amount?: string): { ok: bool
 export function storeAdminView() {
   const s = storeConfig();
   const now = Date.now();
+  const blocked = new Set(blockedIdentities());
   return {
     store: s,
     outstanding: outstandingBalance(),
     month: salesThisMonth(),
     // Keys de mayoristas (id negativo): «🔑 Nombre · mayorista» en vez de celular.
-    purchases: recentAiPurchases(30).map(p => p.customerId < 0 ? { ...p, phone: keyDisplay(-p.customerId) } : p),
+    purchases: recentAiPurchases(150).map(p => p.customerId < 0 ? { ...p, phone: keyDisplay(-p.customerId) } : p),
+    refunds: recentRefunds(30).map(r => ({ ...r, phone: r.customerId < 0 ? keyDisplay(-r.customerId) : (findCustomerById(r.customerId)?.phone || "") })),
     subscribers: subscribersSummary().map(r => ({
+      id: r.customerId, blocked: blocked.has(r.customerId), refundSoles: Math.round(r.refundSoles * 100) / 100,
       phone: r.customerId < 0 ? keyDisplay(-r.customerId) : r.phone,
       credits: Math.round(r.credits * 100) / 100, paidSoles: r.paidSoles, giftsUsd: r.giftsUsd,
       costUsd: Math.round(r.costUsd * 10000) / 10000, spentUsd: Math.round(r.spentUsd * 10000) / 10000, monthUsd: Math.round(r.monthUsd * 10000) / 10000,

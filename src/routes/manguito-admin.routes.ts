@@ -6,7 +6,7 @@ import {
 } from "../services/manguito.service";
 import { usageSummary, monthSpendByCredential } from "../db/manguito.repository";
 import {
-  adminKeys, adminCreateKey, adminRechargeKey, adminRotateKey, setAccess, revokedList,
+  adminKeys, adminCreateKey, adminRechargeKey, adminRotateKey, setAccess, revokedList, refundPreview, refundCustomer,
 } from "../services/manguito-keys.service";
 import { listKeyBlocks, clearKeyBlock } from "../services/manguito-key-guard.service";
 
@@ -94,6 +94,18 @@ router.post("/access", (req, res) => {
   const r = setAccess({ keyId: Number(req.body?.keyId) || undefined, phone: req.body?.phone }, allowed, req.body?.zero === true);
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.json(view());
+});
+
+// Reembolso proporcional (customerId negativo = key). El dinero lo devuelve el dueño por Yape.
+router.get("/refund/:customerId", (req, res) => {
+  const r = refundPreview(Number(req.params.customerId));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json(r.quote);
+});
+router.post("/refund", (req, res) => {
+  const r = refundCustomer(Number(req.body?.customerId));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json({ ...view(), refund: r.quote });
 });
 
 // Lista de claves: agregar, editar (activar, subir/bajar, quitar pausa), borrar, probar.

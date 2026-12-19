@@ -2,7 +2,8 @@
 (function () {
   const box = document.getElementById("mgm-on"), st = document.getElementById("mgm-status");
   if (!box) return;
-  const paint = on => { box.checked = !!on; st.textContent = on ? "🛠️ En mantenimiento: los clientes no pueden usarlo." : "✅ Abierto para los clientes."; };
+  const chip = document.getElementById("mg2-maint");
+  const paint = on => { box.checked = !!on; if (chip) chip.hidden = !on; st.textContent = on ? "🛠️ En mantenimiento: los clientes no pueden usarlo." : "✅ Abierto para los clientes."; };
   async function call(method, body) {
     const res = await fetch("/api/manguito-admin/maintenance", {
       method, credentials: "include",

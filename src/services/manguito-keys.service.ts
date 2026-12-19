@@ -7,7 +7,7 @@ import {
   ADMIN_OWNER, listAdminKeys, isBlocked, setBlocked, blockedIdentities, keysByPhone, setKeyMeta,
   type AiKey,
 } from "../db/manguito-keys.repository";
-import { createAiPurchase, markAiPurchasePaid, wallet, countConversations, zeroWallet } from "../db/manguito.repository";
+import { createAiPurchase, markAiPurchasePaid, wallet, countConversations, zeroWallet, refundQuote, recordRefund, type RefundQuote } from "../db/manguito.repository";
 import { applyWholesalerCreditChange, hasRecentLedgerEntry } from "../db/wholesaler-credit.repository";
 import { requireCustomerSession, type RequestWithCustomer } from "./customer-auth.service";
 import { findCustomerById, findCustomerByPhone } from "../db/customer.repository";
@@ -292,8 +292,29 @@ export function setAccess(target: { keyId?: number | undefined; phone?: string |
 /** Lista de accesos retirados, para el panel. */
 export function revokedList() {
   return blockedIdentities().map(id => {
-    if (id < 0) { const k = getKey(-id); return { keyId: -id, name: `🔑 ${k?.label || "Key #" + -id}` }; }
+    if (id < 0) { const k = getKey(-id); return { id, keyId: -id, name: `🔑 ${k?.label || "Key #" + -id}` }; }
     const c = findCustomerById(id);
-    return { phone: c?.phone || "", name: c?.phone || `Cliente #${id}` };
+    return { id, phone: c?.phone || "", name: c?.phone || `Cliente #${id}` };
   });
+}
+
+/** Reembolso proporcional: cálculo (para mostrarlo antes de confirmar). customerId negativo = key. */
+export function refundPreview(customerId: number): { ok: true; quote: RefundQuote } | { ok: false; status: number; message: string } {
+  if (!Number.isInteger(customerId) || customerId === 0) return { ok: false, status: 400, message: "Cliente inválido." };
+  if (customerId < 0 ? !getKey(-customerId) : !findCustomerById(customerId)) return { ok: false, status: 404, message: "Ese cliente ya no existe." };
+  return { ok: true, quote: refundQuote(customerId) };
+}
+
+/** Confirma el reembolso: quita el acceso, deja el saldo en 0 y lo anota. El dinero lo devuelve el dueño por Yape. */
+export function refundCustomer(customerId: number): { ok: true; quote: RefundQuote } | { ok: false; status: number; message: string } {
+  const p = refundPreview(customerId);
+  if (!p.ok) return p;
+  const target = customerId < 0 ? { keyId: -customerId } : { phone: findCustomerById(customerId)!.phone };
+  db.transaction(() => {
+    const r = setAccess(target, false, false);
+    if (!r.ok) throw new Error(r.message);
+    zeroWallet(customerId, "reembolso");
+    recordRefund(customerId, p.quote);
+  })();
+  return p;
 }

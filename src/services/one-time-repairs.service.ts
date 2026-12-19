@@ -116,6 +116,20 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-paquetes", setManguitoPacksX5);
   once("2026-12-19-manguito-x5-medios", setManguitoMediaPricesX5);
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
+  once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
+}
+
+/** 19-dic-2026 — se quitó el rol «lector»: todas las claves quedan como normales. */
+function removeManguitoReaderRole(): string {
+  const row = db.prepare(`SELECT value FROM admin_settings WHERE key = 'ai_credentials'`).get() as { value: string } | undefined;
+  if (!row) return "sin claves guardadas";
+  let list: any[];
+  try { list = JSON.parse(row.value); } catch { return "claves ilegibles: no se tocan"; }
+  if (!Array.isArray(list)) return "claves ilegibles: no se tocan";
+  let n = 0;
+  for (const c of list) if (c && c.reader) { c.reader = false; n++; }
+  if (n) db.prepare(`UPDATE admin_settings SET value = ? WHERE key = 'ai_credentials'`).run(JSON.stringify(list));
+  return `${n} clave(s) dejaron de ser lector`;
 }
 
 /** 19-dic-2026 — el dueño cobra 5 veces el costo real: paquetes nuevos (1 crédito ≈ S/ 3.80). */

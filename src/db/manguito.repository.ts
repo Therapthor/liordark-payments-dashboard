@@ -638,6 +638,52 @@ export const zeroWallet = db.transaction((customerId: number, note: string): num
   return left;
 });
 
+// ── Reembolsos proporcionales (el dinero lo devuelve el dueño a mano por Yape) ──
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_refunds (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    soles       REAL    NOT NULL,
+    saldo       REAL    NOT NULL,
+    recibido    REAL    NOT NULL,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_refunds_customer ON ai_refunds(customer_id);
+  CREATE TABLE IF NOT EXISTS ai_wallet_conversion (
+    customer_id INTEGER NOT NULL, old_usd REAL NOT NULL, new_usd REAL NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')));
+`);
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export type RefundQuote = { paidSoles: number; alreadyRefunded: number; saldo: number; recibido: number; soles: number };
+
+/** Reembolso = lo que pagó (en soles) × min(1, saldo actual ÷ saldo recibido). Todo en la unidad actual (soles):
+ *  lo recibido antes de la conversión de saldos valía US$ ÷ 10 × 3.8. */
+export function refundQuote(customerId: number): RefundQuote {
+  const paid = (db.prepare(`SELECT COALESCE(SUM(CAST(amount_soles AS REAL)), 0) AS t FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind != 'gift'`).get(customerId) as { t: number }).t;
+  const refunded = (db.prepare(`SELECT COALESCE(SUM(soles), 0) AS t FROM ai_refunds WHERE customer_id = ?`).get(customerId) as { t: number }).t;
+  const conv = db.prepare(`SELECT MAX(at) AS at FROM ai_wallet_conversion WHERE customer_id = ?`).get(customerId) as { at: string | null };
+  const rows = db.prepare(`
+    SELECT usd, paid_at AS paidAt FROM ai_purchases
+    WHERE customer_id = ? AND status = 'paid' AND usd > 0 AND order_name NOT LIKE 'ajuste-%'
+  `).all(customerId) as { usd: number; paidAt: string | null }[];
+  let recibido = 0;
+  for (const r of rows) recibido += conv.at && r.paidAt && r.paidAt <= conv.at ? r.usd / 10 * 3.8 : r.usd;
+  recibido = round2(recibido);
+  const saldo = round2(Math.max(0, wallet(customerId).credits));
+  const net = Math.max(0, paid - refunded);
+  const soles = recibido > 0 ? round2(net * Math.min(1, saldo / recibido)) : 0;
+  return { paidSoles: round2(paid), alreadyRefunded: round2(refunded), saldo, recibido, soles };
+}
+
+export function recordRefund(customerId: number, q: RefundQuote): void {
+  db.prepare(`INSERT INTO ai_refunds (customer_id, soles, saldo, recibido) VALUES (?, ?, ?, ?)`).run(customerId, q.soles, q.saldo, q.recibido);
+}
+
+export function recentRefunds(limit = 30): { customerId: number; soles: number; createdAt: string }[] {
+  return db.prepare(`SELECT customer_id AS customerId, soles, created_at AS createdAt FROM ai_refunds ORDER BY id DESC LIMIT ?`).all(limit) as any[];
+}
+
 export function countConversations(customerId: number): number {
   return (db.prepare(`SELECT COUNT(*) AS n FROM ai_conversations WHERE customer_id = ?`).get(customerId) as { n: number }).n;
 }
@@ -735,12 +781,13 @@ export function avgCostPerMessage(customerId: number): number {
 /** Suscriptores (plan o créditos) con lo que pagaron y lo que gastaron. */
 export function subscribersSummary(): {
   customerId: number; phone: string; planEnd: number; planUsd: number; credits: number;
-  paidSoles: number; giftsUsd: number; spentUsd: number; monthUsd: number; costUsd: number; monthCostUsd: number; lastAt: string | null;
+  paidSoles: number; giftsUsd: number; refundSoles: number; spentUsd: number; monthUsd: number; costUsd: number; monthCostUsd: number; lastAt: string | null;
 }[] {
   return db.prepare(`
     SELECT w.customer_id AS customerId, COALESCE(c.phone, '') AS phone, w.plan_end AS planEnd, w.plan_usd AS planUsd, w.credits_usd AS credits,
       (SELECT COALESCE(SUM(CAST(p.amount_soles AS REAL)), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind != 'gift') AS paidSoles,
-      (SELECT COALESCE(SUM(p.usd), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind = 'gift') AS giftsUsd,
+      (SELECT COALESCE(SUM(p.usd), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind = 'gift' AND p.usd > 0) AS giftsUsd,
+      (SELECT COALESCE(SUM(r.soles), 0) FROM ai_refunds r WHERE r.customer_id = w.customer_id) AS refundSoles,
       (SELECT COALESCE(SUM(u.charged_pen), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')) AS spentUsd,
       (SELECT COALESCE(SUM(u.charged_pen), 0) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.source IN ('plan', 'credits')
          AND strftime('%Y-%m', u.created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')) AS monthUsd,
@@ -756,7 +803,7 @@ export function subscribersSummary(): {
 }
 
 /** Ventas y gasto pagado de este mes (hora de Lima). */
-export function salesThisMonth(): { soles: number; sales: number; costUsd: number; chargedPen: number } {
+export function salesThisMonth(): { soles: number; sales: number; costUsd: number; chargedPen: number; refunds: number } {
   const a = db.prepare(`
     SELECT COALESCE(SUM(CAST(amount_soles AS REAL)), 0) AS soles, COUNT(*) AS sales FROM ai_purchases
     WHERE status = 'paid' AND kind != 'gift' AND strftime('%Y-%m', paid_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')
@@ -765,7 +812,8 @@ export function salesThisMonth(): { soles: number; sales: number; costUsd: numbe
     SELECT COALESCE(SUM(cost_usd), 0) AS t, COALESCE(SUM(charged_pen), 0) AS c FROM ai_usage
     WHERE source IN ('plan', 'credits') AND strftime('%Y-%m', created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')
   `).get() as { t: number; c: number };
-  return { soles: a.soles, sales: a.sales, costUsd: b.t, chargedPen: b.c };
+  const rf = (db.prepare(`SELECT COALESCE(SUM(soles), 0) AS t FROM ai_refunds WHERE strftime('%Y-%m', created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')`).get() as { t: number }).t;
+  return { soles: Math.round((a.soles - rf) * 100) / 100, sales: a.sales, costUsd: b.t, chargedPen: b.c, refunds: Math.round(rf * 100) / 100 };
 }
 
 export type WalletNoticeRow = {
