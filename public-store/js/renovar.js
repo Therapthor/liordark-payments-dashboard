@@ -16,12 +16,27 @@
     ));
   }
 
+  // Nunca se queda cargando para siempre: si el servidor no responde a
+  // tiempo, se corta y se muestra un mensaje claro.
+  const TIMEOUT_MS = 30000;
   async function api(path, options = {}) {
-    const res = await fetch("/api/store" + path, {
-      method: options.method || "GET",
-      headers: { "Content-Type": "application/json" },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    });
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), options.timeout || TIMEOUT_MS) : null;
+    let res;
+    try {
+      res = await fetch("/api/store" + path, {
+        method: options.method || "GET",
+        headers: { "Content-Type": "application/json" },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+    } catch (e) {
+      const err = new Error(e && e.name === "AbortError"
+        ? "Esto está tardando más de lo normal. Revisa tu conexión y vuelve a intentar. Si ya pagaste, abre este link otra vez: verás la confirmación apenas se registre."
+        : "No hay conexión con la tienda. Revisa tu internet e intenta de nuevo.");
+      err.status = 0;
+      throw err;
+    } finally { if (timer) clearTimeout(timer); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data.message || "Algo salió mal. Intenta de nuevo.");
@@ -82,20 +97,58 @@
     pollTimer = null;
   }
 
+  // El pedido pagado se recuerda: si el cliente cierra la página y vuelve, ve el éxito.
+  const orderKey = "renew_order:" + (token || code);
+  function rememberOrder(name) { try { localStorage.setItem(orderKey, JSON.stringify({ name, at: Date.now(), platform: selectedPlatform || "" })); } catch { /* sin almacenamiento */ } }
+  function forgetOrder() { try { localStorage.removeItem(orderKey); } catch { /* sin almacenamiento */ } }
+  function savedOrder() {
+    try {
+      const o = JSON.parse(localStorage.getItem(orderKey) || "null");
+      return o && o.name && Date.now() - o.at < 36 * 3600e3 ? o : null;
+    } catch { return null; }
+  }
+  const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  function newDateText(days) {
+    if (!(days >= 0) || days > 400) return "";
+    const d = new Date(Date.now() + days * 86400e3);
+    return d.getDate() + " de " + MONTHS[d.getMonth()];
+  }
+  function renewalSuccess(current) {
+    stopPolling();
+    forgetOrder();
+    const date = current && Number(current.daysLeft) >= 0 && initialDaysLeft !== null && current.daysLeft > initialDaysLeft ? newDateText(current.daysLeft) : "";
+    document.getElementById("renew-success-text").textContent = date
+      ? "✅ Renovación exitosa. Tu nueva fecha es el " + date + ". 🙌"
+      : "✅ Renovación exitosa. Recibimos tu pago y se aplica a tu cuenta con la misma que ya tenías. 🙌";
+    showState("renew-success");
+  }
+  let currentOrder = "";
+  let pollFails = 0;
+
+  async function pollOnce() {
+    try {
+      const info = await api(renewBase + (currentOrder ? "?order=" + encodeURIComponent(currentOrder) : ""), { timeout: 15000 });
+      pollFails = 0;
+      const current = selectedPlatform
+        ? (info.accounts || []).find(a => a.platform === selectedPlatform)
+        : info;
+      if (current && (current.orderPaid || (initialDaysLeft !== null && current.daysLeft > initialDaysLeft))) renewalSuccess(current);
+    } catch (err) {
+      pollFails++;
+      // Link vencido o cuenta ya no pendiente tras pagar: se explica en vez de seguir «esperando».
+      if (err.status === 410 || err.status === 404) {
+        stopPolling();
+        showError(currentOrder
+          ? "Ya no podemos mostrar el estado de esta renovación desde este link. Si ya pagaste, tu renovación se registra sola; entra a liordark.com › Mis cuentas para ver tu fecha, o escríbenos por WhatsApp."
+          : err.message);
+      }
+    }
+  }
+
   function startPolling() {
     stopPolling();
-    pollTimer = setInterval(async () => {
-      try {
-        const info = await api(renewBase);
-        const current = selectedPlatform
-          ? (info.accounts || []).find(a => a.platform === selectedPlatform)
-          : info;
-        if (current && initialDaysLeft !== null && current.daysLeft > initialDaysLeft) {
-          stopPolling();
-          showState("renew-success");
-        }
-      } catch { /* red momentánea o ya vencido el link — sigue intentando */ }
-    }, POLL_MS);
+    pollTimer = setInterval(pollOnce, POLL_MS);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && pollTimer) pollOnce(); });
   }
 
   // Cliente con sesión y saldo: primero elige usar su saldo o pagar todo con Yape.
@@ -151,11 +204,13 @@
         body: { clientEmail, clientPassword, platform: selectedPlatform || undefined, ...(useCredit !== undefined ? { useCredit } : {}) },
       });
 
+      if (order.orderName) { currentOrder = String(order.orderName); rememberOrder(currentOrder); }
       // Pagada entera con saldo: sin Yape; el servidor ya aplicó la renovación.
       if (order.paidWithCredit) {
+        forgetOrder();
         document.getElementById("renew-success-text").textContent = order.processing
-          ? "Tu pago con saldo se está procesando; en unos segundos se suman los días a tu cuenta. 🙌"
-          : "Pagaste con tu saldo. Se renovó con la misma cuenta que ya tenías. 🙌";
+          ? "✅ Pago con saldo recibido. Se está procesando; en unos segundos se suman los días a tu cuenta. 🙌"
+          : "✅ Renovación exitosa. Pagaste con tu saldo y se renovó con la misma cuenta que ya tenías. 🙌";
         showState("renew-success");
         return;
       }
@@ -473,7 +528,12 @@
     if (!token && !code) return initLookup();
 
     try {
-      const info = await api(renewBase);
+      const saved = savedOrder();
+      const info = await api(renewBase + (saved ? "?order=" + encodeURIComponent(saved.name) : ""));
+      if (saved) {
+        const mine = info.multi ? (info.accounts || []).find(a => a.orderPaid) : info;
+        if (mine && mine.orderPaid) { renewalSuccess(null); return; }
+      }
       if (info.multi) {
         renderPicker(info.accounts);
         return;
@@ -486,5 +546,6 @@
     }
   }
 
+  document.getElementById("renew-error-retry").addEventListener("click", () => { location.reload(); });
   init();
 })();

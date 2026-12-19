@@ -111,6 +111,7 @@
     setTimeout(() => el.remove(), 1800);
   }
 
+  let failedNote = "";
   function showClosed(state) {
     clearInterval(timerId);
     const timer = document.getElementById("timer");
@@ -121,6 +122,13 @@
       if (window.LiordarkCat) window.LiordarkCat.set(document.getElementById("closed-icon"), "sad");
       document.getElementById("closed-title").textContent = expiredNote ? "No llegó el código" : "Este link ya venció";
       document.getElementById("closed-text").textContent = expiredNote || "Si todavía necesitas tu código, abre una consulta nueva desde «Códigos» en tu cuenta.";
+    }
+    if (state === "failed") {
+      document.getElementById("closed-label").textContent = "SIN RESPUESTA";
+      if (window.LiordarkCat) window.LiordarkCat.set(document.getElementById("closed-icon"), "sad");
+      document.getElementById("closed-title").textContent = "No pudimos obtener tu código";
+      document.getElementById("closed-text").textContent = failedNote || "Ya avisamos a soporte. Vuelve a intentarlo en unos minutos o escríbenos por WhatsApp.";
+      timer.textContent = "Sin respuesta";
     }
     show("s-closed");
   }
@@ -257,6 +265,9 @@
         if (data.value !== lastValue && lastValue && !manual) toast("Llegó un código nuevo");
         lastValue = data.value;
         show("s-found");
+      } else if (data.status === "failed") {
+        failedNote = data.note || "";
+        showClosed("failed");
       } else if (data.status === "advisor") {
         show("s-advisor");
       } else {

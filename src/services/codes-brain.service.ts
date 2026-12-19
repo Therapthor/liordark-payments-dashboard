@@ -1,4 +1,5 @@
 import { db, ensureColumn } from "../db/db";
+import { systemAlert, scrub } from "./system-alerts.service";
 import {
   onLookup, withLookupContext, lookupCode, fetchListedEmail, codeSourceLabel, listCodeSources,
   isAccountChangeResult, deliversEverything, parseProviderDate, sanitizeEmailHtml, LIST_SOURCES, TOTP_SOURCE_ID,
@@ -309,7 +310,36 @@ function recordInbox(e: LookupEvent): void {
   if (pending.length) fetchBodiesLater(e.sourceId, e.email, e.ctx.origin, pending);
 }
 
+// ── Fuente rota (error permanente, p. ej. link de bandeja 404) ──
+// No se reintenta cada 8 s: se recuerda un rato, el pedido del cliente se
+// cierra con aviso claro y el dueño recibe UN aviso por fuente cada 6 h.
+const BROKEN_COOLDOWN_MS = 10 * 60 * 1000;
+const BROKEN_ALERT_EVERY_MS = 6 * 3600 * 1000;
+const brokenAt = new Map<string, { at: number; message: string }>();
+const brokenAlertedAt = new Map<string, number>();
+const brokenKey = (sourceId: string, email: string) => sourceId + "|" + String(email).trim().toLowerCase();
+
+function noteBroken(sourceId: string, email: string, message: string, platform = ""): void {
+  brokenAt.set(brokenKey(sourceId, email), { at: Date.now(), message });
+  if (Date.now() - (brokenAlertedAt.get(sourceId) ?? 0) < BROKEN_ALERT_EVERY_MS) return;
+  brokenAlertedAt.set(sourceId, Date.now());
+  systemAlert("Códigos", `Códigos: la fuente ${sourceId} está fallando`,
+    `${scrub(message)}\n\nLos clientes que piden código de esta fuente ven «No pudimos obtener tu código; ya avisamos a soporte». ` +
+    `Revisa o pega el link nuevo en Accesos › Editar cuenta (si son varias bandejas a la vez, pide a tu proveedor los links nuevos). ` +
+    `Este aviso no se repite hasta dentro de 6 h.${platform ? " Plataforma: " + scrub(platform) : ""}`);
+}
+
+/** Si esta fuente+correo falló de forma permanente hace poco, devuelve el mensaje (sin volver a consultar al proveedor). */
+export function recentBrokenSource(sourceId: string, email: string): string | null {
+  const b = brokenAt.get(brokenKey(sourceId, email));
+  if (!b) return null;
+  if (Date.now() - b.at > BROKEN_COOLDOWN_MS) { brokenAt.delete(brokenKey(sourceId, email)); return null; }
+  return b.message;
+}
+
 onLookup(e => {
+  if (e.error?.permanent) noteBroken(e.sourceId, e.email, e.error.message);
+  else if (!e.error) brokenAt.delete(brokenKey(e.sourceId, e.email));
   const status = statusOf(e);
   const message = messageOf(e, status);
   const ok = !e.error;
@@ -478,6 +508,7 @@ export async function runCodeWatch(): Promise<{ checked: number }> {
       if (seen.has(key)) continue;
       seen.add(key);
       if (a.codeSource.startsWith("juanpa_") && Date.now() - (lastWatchedAt.get(key) ?? 0) < JUANPA_WATCH_EVERY_MS) continue;
+      if (recentBrokenSource(a.codeSource, a.email)) continue;
       lastWatchedAt.set(key, Date.now());
       await withLookupContext({ origin: "vigilante", accountId: a.id }, () => lookupCode(a.codeSource!, a.email)).catch(() => {});
       checked++;

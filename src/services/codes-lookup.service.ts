@@ -67,12 +67,12 @@ export type ListedEmail = { ref: string; subject: string; receivedAt?: string; e
 export type ProviderProblemKind = "session" | "provider" | "network" | "timeout";
 
 export class ProviderError extends Error {
-  constructor(public kind: ProviderProblemKind, message: string) { super(message); }
+  constructor(public kind: ProviderProblemKind, message: string, public permanent = false) { super(message); }
 }
 
 /** Cualquier error de una consulta → tipo + mensaje entendible. */
-export function describeLookupError(err: any): { kind: ProviderProblemKind; message: string } {
-  if (err instanceof ProviderError) return { kind: err.kind, message: err.message };
+export function describeLookupError(err: any): { kind: ProviderProblemKind; message: string; permanent?: boolean } {
+  if (err instanceof ProviderError) return { kind: err.kind, message: err.message, ...(err.permanent ? { permanent: true } : {}) };
   const code = String(err?.code || "");
   const status = Number(err?.response?.status || 0);
   if (code === "ECONNABORTED" || code === "ETIMEDOUT" || /timeout/i.test(String(err?.message))) {
@@ -111,7 +111,7 @@ export type LookupOrigin = "cliente" | "panel" | "busqueda" | "asistente" | "vig
 export type LookupContext = { origin: LookupOrigin; accountId?: number | null };
 export type LookupEvent = {
   sourceId: string; email: string; ctx: LookupContext; ms: number;
-  result?: CodeLookupResult; error?: { kind: ProviderProblemKind; message: string };
+  result?: CodeLookupResult; error?: { kind: ProviderProblemKind; message: string; permanent?: boolean };
 };
 
 const lookupContext = new AsyncLocalStorage<LookupContext>();
@@ -1529,14 +1529,14 @@ function juanpaInboxUrl(email: string, sourceId: string): string | null {
 
 async function juanpaFetch(email: string, sourceId = "juanpa_bandeja"): Promise<JuanpaMail[]> {
   const url = juanpaInboxUrl(email, sourceId);
-  if (!url) throw new ProviderError("provider", "Juanpa: falta pegar el link de la bandeja de esta cuenta (Accesos › Editar cuenta).");
+  if (!url) throw new ProviderError("provider", "Juanpa: falta pegar el link de la bandeja de esta cuenta (Accesos › Editar cuenta).", true);
   const res = await axios.get(url, {
     headers: { "User-Agent": JP_UA, Accept: "text/html,application/xhtml+xml" },
     // La bandeja arma la página leyendo el correo en ese momento: puede
     // tardar, sobre todo si se le piden muchas seguidas.
     timeout: 25_000, responseType: "text", transformResponse: r => r, validateStatus: () => true,
   });
-  if (res.status === 404) throw new ProviderError("provider", "Juanpa: el link de la bandeja ya no existe (404). Pídele el nuevo al proveedor.");
+  if (res.status === 404) throw new ProviderError("provider", "Juanpa: el link de la bandeja ya no existe (404). Pídele el nuevo al proveedor.", true);
   if (res.status >= 400) {
     const err: any = new ProviderError("provider", `Juanpa respondió con error ${res.status}.`);
     err.response = { status: res.status };
@@ -1613,7 +1613,7 @@ async function mrGet(pathAndQuery: string): Promise<{ status: number; data: any 
 
 function mrError(status: number, data: any): ProviderError {
   const msg = typeof data === "object" && data ? String(data.message || data.error || "") : "";
-  if (status === 404 || /not.?found|invalid uuid/i.test(msg)) return new ProviderError("provider", "Bandeja mailreader: el link ya no existe o está mal (revisa el link en Accesos).");
+  if (status === 404 || /not.?found|invalid uuid/i.test(msg)) return new ProviderError("provider", "Bandeja mailreader: el link ya no existe o está mal (revisa el link en Accesos).", true);
   if (status === 429) return new ProviderError("provider", "Bandeja mailreader: muchas consultas seguidas, espera un minuto.");
   return new ProviderError("provider", `Bandeja mailreader respondió con error ${status}` + (msg ? ` («${msg.slice(0, 60)}»)` : "") + ".");
 }
@@ -1721,7 +1721,7 @@ export function __spotpreResetForTests(): void { spBlockedUntil = 0; spListCache
 function spError(status: number, data: any): ProviderError {
   const detail = data && typeof data === "object" ? String(data.detail ?? data.message ?? "") : "";
   if (/expir/i.test(detail)) return new ProviderError("provider", "Bandeja Qwerty Store: el link de la bandeja venció, pide uno nuevo y revísalo en Accesos.");
-  if (status === 404 || (status === 403 && /no access/i.test(detail))) return new ProviderError("provider", "Bandeja Qwerty Store: el link de la bandeja ya no sirve, revísalo en Accesos.");
+  if (status === 404 || (status === 403 && /no access/i.test(detail))) return new ProviderError("provider", "Bandeja Qwerty Store: el link de la bandeja ya no sirve, revísalo en Accesos.", true);
   return new ProviderError("provider", `Bandeja Qwerty Store respondió con error ${status}.`);
 }
 
