@@ -182,7 +182,7 @@
           `<span class="c-name"><b>${esc(rowName(r))}</b>${r.blocked ? ` <em class="mg2-tag bad">retirado</em>` : (r.isKey && !r.ownerKey) || (!r.isKey && r.wholesaler) ? ` <em class="mg2-tag">mayorista</em>` : ""}` +
           `<small class="m-sub">Pagó ${soles(r.paid)} · ${esc(lastTxt(r))}</small></span>` +
           `<span class="c-bal ${r.credits > 0 ? "mgp-good" : "mg2-zero"}"><b>${soles(r.credits)}</b></span>` +
-          `<span class="c-paid">${soles(r.paid)}${r.gifts ? ` <small>+ 🎁 ${soles(r.gifts)}</small>` : ""}${r.refund ? ` <small>− 💸 ${soles(r.refund)}</small>` : ""}</span>` +
+          `<span class="c-paid">${soles(r.paid)}${r.refund ? ` <small>− 💸 ${soles(r.refund)}</small>` : ""}</span>` +
           `<span class="c-cost">${soles(r.cost)}</span>` +
           `<span class="c-gain ${gain >= 0 ? "mgp-good" : "mgp-bad"}">${soles(gain)}</span>` +
           `<span class="c-last">${esc(lastTxt(r))}</span>` +
