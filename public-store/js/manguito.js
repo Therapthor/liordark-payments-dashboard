@@ -909,6 +909,8 @@
     const text = input.value.trim();
     const ready = state.pending.filter(p => !p.loading && (p.id || (p.frames && p.frames.length)));
     if (!text && !ready.length) return;
+    // Pide una imagen o un video: se crea directo (ChatGPT / Gemini), sin pasar por el chat.
+    if (text && window.MangoMedia && window.MangoMedia.intercept && window.MangoMedia.intercept(text)) return;
 
     const imgs = ready.filter(p => p.kind === "image");
     const images = imgs.map(p => p.id);
@@ -981,6 +983,7 @@
         }
       }
       if (msg.typing) { msg.typing = false; }
+      if (msg.status !== "error" && window.MangoMedia && window.MangoMedia.fromAnswer) window.MangoMedia.fromAnswer(msg.text, text);
     } catch (err) {
       msg.typing = false;
       if (err.name === "AbortError") msg.status = "stopped";

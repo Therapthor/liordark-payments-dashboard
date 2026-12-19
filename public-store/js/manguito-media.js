@@ -72,7 +72,6 @@
     $("mgm-vid").addEventListener("click", () => generate("video"));
     $("mgm-readfile").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readFile(f); });
     sug.addEventListener("click", e => {
-      if (e.target.closest("[data-go]")) generate(sug.dataset.kind);
       if (e.target.closest("[data-x]")) { sug.hidden = true; sug.dataset.off = $("mg-input").value; }
     });
     $("mg-input").addEventListener("input", detect);
@@ -81,26 +80,42 @@
   }
 
   // ── Detección de intención en el texto ──
-  const VIDEO_RE = /\b(haz(me)?|crea(me)?|genera(me)?|produce|quiero|necesito)\b[^.\n]{0,40}\b(video|vídeo|clip|animaci[oó]n)\b/i;
-  const IMAGE_RE = /\b(haz(me)?|crea(me)?|genera(me)?|dibuja(me)?|dise[ñn]a(me)?|ilustra|quiero|necesito)\b[^.\n]{0,40}\b(imagen|foto|logo|logotipo|dibujo|ilustraci[oó]n|vector|[ií]cono|icono|banner|sticker|p[oó]ster|poster|afiche|flyer|portada)\b/i;
+  // Si el cliente PIDE una imagen o un video, se crea directo al enviar (sin preguntar):
+  // imágenes con ChatGPT, videos con Gemini. Si pide SVG, vector o código, va al chat.
+  const VERB = "(haz(me|nos)?|h[aá]game|cr[eé]a(me|nos)?|cr[eé]ame|genera(me|nos)?|g[eé]nerame|dibuja(me)?|d[ií]bujame|dise[ñn]a(me)?|ilustra(me)?|pinta(me)?|quiero|quisiera|necesito|dame|convierte|transforma|edita|p[aá]same|mu[eé]strame)";
+  const VIDEO_RE = new RegExp("\\b" + VERB + "\\b[^.\\n]{0,60}\\b(video|v[ií]deo|clip|animaci[oó]n|reel|tiktok)\\b", "i");
+  const IMAGE_RE = new RegExp("\\b" + VERB + "\\b[^.\\n]{0,60}\\b(imagen|im[aá]genes|foto|fotos|fotograf[ií]a|dibujo|ilustraci[oó]n|pixel ?art|logo|logotipo|[ií]cono|banner|sticker|p[oó]ster|afiche|flyer|portada|wallpaper|fondo de pantalla|retrato|avatar|meme|caricatura|render)\\b", "i");
+  const CODE_RE = /\b(svg|vector|vectorial|html|css|c[oó]digo|p[aá]gina|web|landing|componente|react|script|programa)\b/i;
+  function kindOf(t) {
+    if (!t || t.length < 8 || t.length > 1500 || CODE_RE.test(t)) return "";
+    return VIDEO_RE.test(t) ? "video" : IMAGE_RE.test(t) ? "image" : "";
+  }
   function detect() {
     const sug = $("mgm-suggest"); if (!sug) return;
     const t = $("mg-input").value;
-    if (busy || t.length < 8 || t.length > 600 || sug.dataset.off === t) { sug.hidden = true; return; }
-    const kind = VIDEO_RE.test(t) ? "video" : IMAGE_RE.test(t) ? "image" : "";
+    if (busy || sug.dataset.off === t) { sug.hidden = true; return; }
+    const kind = kindOf(t);
     if (!kind || !cfg[kind]) { sug.hidden = true; return; }
-    const vec = /vector|svg/i.test(t);
     sug.dataset.kind = kind;
-    sug.innerHTML = `<span>${kind === "video" ? "🎬" : "🎨"} ${vec ? "Si lo quieres en vector, envía el mensaje y el chat te da el SVG. Para una imagen PNG con IA:" : kind === "video" ? "¿Quieres que lo cree como video?" : "¿Quieres que lo cree como imagen?"}</span>
-      <button type="button" data-go>${kind === "video" ? `Crear video (≈ ${usd(cfg.videoUsd)})` : `Crear imagen (≈ ${usd(imgPrice())})`}</button><button type="button" data-x aria-label="Cerrar">✕</button>`;
+    sug.innerHTML = `<span>${kind === "video" ? `🎬 Al enviar se crea como video (≈ ${usd(cfg.videoUsd)})` : `🎨 Al enviar se crea como imagen (≈ ${usd(imgPrice())})`}.</span>
+      <button type="button" data-x aria-label="Mejor responder en el chat">Mejor en el chat ✕</button>`;
     sug.hidden = false;
+  }
+  /** Al enviar: si pide una imagen o un video, se crea directo. Devuelve true si se encargó. */
+  function intercept(text) {
+    const sug = $("mgm-suggest");
+    if (!ctx || busy || (sug && sug.dataset.off === text)) return false;
+    const kind = kindOf(text);
+    if (!kind || !cfg[kind]) return false;
+    generate(kind);
+    return true;
   }
 
   // ── Mensajes de progreso en el chat ──
-  function appendBubbles(userText) {
+  function appendBubbles(userText, noUser) {
     const box = $("mg-messages");
     $("mg-hello").hidden = true;
-    box.appendChild(ctx.userMessageEl({ text: userText }));
+    if (!noUser) box.appendChild(ctx.userMessageEl({ text: userText }));
     const el = document.createElement("div");
     el.className = "mg-msg assistant";
     el.innerHTML = '<div class="mg-who"><img src="/assets/manguito-pro.svg" alt=""><b>Manguito</b></div><div class="mg-answer"><div class="mgm-prog"><span class="mg-spin"></span><span class="mgm-txt"></span></div></div>';
@@ -123,20 +138,20 @@
     }
   }
 
-  async function generate(kind) {
+  async function generate(kind, fromChat) {
     if (!ctx || busy) return;
     await refreshConfig(true);
     if (!cfg[kind]) { ctx.toast("Motor no disponible ahora."); return; }
     const input = $("mg-input");
-    const prompt = input.value.trim();
+    const prompt = fromChat ? fromChat.trim() : input.value.trim();
     if (prompt.length < 3) { ctx.toast("Escribe primero lo que quieres crear."); input.focus(); return; }
     const ref = kind === "image" ? ctx.state.pending.find(p => p.kind === "image" && p.id && !p.loading) : null;
     busy = true; paintButtons(); $("mgm-suggest").hidden = true;
-    const ui = appendBubbles((kind === "image" ? "🎨 " : "🎬 ") + prompt);
+    const ui = appendBubbles((kind === "image" ? "🎨 " : "🎬 ") + prompt, !!fromChat);
     const hd = kind === "image" && $("mgm-q") && $("mgm-q").value === "hd";
     const price = kind === "image" ? imgPrice() : cfg.videoUsd;
     ui.set(`${kind === "image" ? "Creando imagen" : "Creando video (puede tardar varios minutos)"}… Costo ${usd(price)}, solo si sale bien.`);
-    input.value = ""; input.dispatchEvent(new Event("input"));
+    if (!fromChat) { input.value = ""; input.dispatchEvent(new Event("input")); }
     try {
       const { jobId } = await post("/generate", { kind, prompt, conversationId: ctx.state.convId || undefined, refImage: ref ? ref.id : undefined, hd: hd || undefined });
       if (ref) { ctx.state.pending = ctx.state.pending.filter(p => p !== ref); ctx.renderThumbs(); }
@@ -147,7 +162,7 @@
       ctx.loadConversations(); ctx.refreshMeter();
     } catch (e) {
       ui.fail(e.message || "No se pudo crear.");
-      input.value = prompt; input.dispatchEvent(new Event("input"));
+      if (!fromChat) { input.value = prompt; input.dispatchEvent(new Event("input")); }
     } finally { busy = false; refreshConfig(true); }
   }
 
@@ -210,13 +225,31 @@
       }).catch(() => note());
     }
   }
+  // El chat pide crear una imagen/video con «[[crear-imagen]] descripción»: se muestra corto.
+  const ASK = /\[\[crear-(imagen|video)\]\]/;
+  function tidy(root) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const hits = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (ASK.test(n.nodeValue)) hits.push(n);
+    for (const n of hits) n.nodeValue = n.nodeValue.replace(/\[\[crear-imagen\]\]\s*/g, "🎨 Imagen: ").replace(/\[\[crear-video\]\]\s*/g, "🎬 Video: ");
+  }
   function watch() {
     const box = $("mg-messages"); if (!box) return;
-    fill(box);
-    new MutationObserver(() => { if (MARK.test(box.textContent || "")) fill(box); }).observe(box, { childList: true, subtree: true });
+    fill(box); tidy(box);
+    new MutationObserver(() => { const t = box.textContent || ""; if (MARK.test(t)) fill(box); if (ASK.test(t)) tidy(box); }).observe(box, { childList: true, subtree: true });
+  }
+  /** Respuesta terminada del chat: si trae el pedido de imagen/video, se crea solo. */
+  function fromAnswer(text, userText) {
+    const m = String(text || "").match(/\[\[crear-(imagen|video)\]\]\s*([^\n]*)/);
+    if (!m) return false;
+    const kind = m[1] === "video" ? "video" : "image";
+    if (!cfg[kind]) return false;
+    generate(kind, (m[2] || "").trim() || userText || "");
+    return true;
   }
 
   window.MangoMedia = {
     bind(c) { ctx = c; build(); watch(); refreshConfig(true); },
+    intercept, fromAnswer,
   };
 })();
