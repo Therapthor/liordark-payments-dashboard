@@ -1,5 +1,4 @@
 import { db, ensureColumn } from "../db/db";
-import { systemAlert, scrub } from "./system-alerts.service";
 import {
   onLookup, withLookupContext, lookupCode, fetchListedEmail, codeSourceLabel, listCodeSources,
   isAccountChangeResult, deliversEverything, parseProviderDate, sanitizeEmailHtml, LIST_SOURCES, TOTP_SOURCE_ID,
@@ -311,23 +310,22 @@ function recordInbox(e: LookupEvent): void {
 }
 
 // ── Fuente rota (error permanente, p. ej. link de bandeja 404) ──
-// No se reintenta cada 8 s: se recuerda un rato, el pedido del cliente se
-// cierra con aviso claro y el dueño recibe UN aviso por fuente cada 6 h.
+// No se reintenta cada 8 s: se recuerda un rato y el pedido del cliente se
+// cierra con aviso claro. Sin avisos al dueño en Soportes (dic-2026: esas
+// bandejas son de cuentas que ya no se usan; él no quiere esas alertas).
 const BROKEN_COOLDOWN_MS = 10 * 60 * 1000;
-const BROKEN_ALERT_EVERY_MS = 6 * 3600 * 1000;
 const brokenAt = new Map<string, { at: number; message: string }>();
-const brokenAlertedAt = new Map<string, number>();
 const brokenKey = (sourceId: string, email: string) => sourceId + "|" + String(email).trim().toLowerCase();
 
-function noteBroken(sourceId: string, email: string, message: string, platform = ""): void {
+function noteBroken(sourceId: string, email: string, message: string, _platform = ""): void {
   brokenAt.set(brokenKey(sourceId, email), { at: Date.now(), message });
-  if (Date.now() - (brokenAlertedAt.get(sourceId) ?? 0) < BROKEN_ALERT_EVERY_MS) return;
-  brokenAlertedAt.set(sourceId, Date.now());
-  systemAlert("Códigos", `Códigos: la fuente ${sourceId} está fallando`,
-    `${scrub(message)}\n\nLos clientes que piden código de esta fuente ven «No pudimos obtener tu código; ya avisamos a soporte». ` +
-    `Revisa o pega el link nuevo en Accesos › Editar cuenta (si son varias bandejas a la vez, pide a tu proveedor los links nuevos). ` +
-    `Este aviso no se repite hasta dentro de 6 h.${platform ? " Plataforma: " + scrub(platform) : ""}`);
 }
+
+// Cierra los avisos «la fuente … está fallando» que ya se habían creado.
+try {
+  db.prepare(`UPDATE support_tickets SET status = 'attended', attended_at = datetime('now'), resolution = 'solved'
+    WHERE kind = 'system' AND status != 'attended' AND problem LIKE 'Códigos: la fuente % está fallando'`).run();
+} catch { /* no crítico */ }
 
 /** Si esta fuente+correo falló de forma permanente hace poco, devuelve el mensaje (sin volver a consultar al proveedor). */
 export function recentBrokenSource(sourceId: string, email: string): string | null {

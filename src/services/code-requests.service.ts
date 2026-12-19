@@ -224,7 +224,7 @@ type Outcome =
   | { state: "found"; result: CodeLookupResult; value: string }
   | { state: "not_found" | "old" | "problem" | "not_login"; note: string; message: string };
 
-export const FAILED_NOTE = "No pudimos obtener tu código por ahora; ya avisamos a soporte. Vuelve a intentarlo en unos minutos o escríbenos por WhatsApp.";
+export const FAILED_NOTE = "No pudimos obtener tu código por ahora. Vuelve a intentarlo en unos minutos o escríbenos por WhatsApp.";
 const NOT_LOGIN_NOTE = "Llegó un correo que no es de inicio de sesión. Pide el código o link de inicio de sesión en la app y espera aquí.";
 
 function evaluate(req: CodeRequestRow, result: CodeLookupResult, problem: { message: string } | null): Outcome {
