@@ -1117,7 +1117,8 @@
           <li>Ves cuánto te queda y a qué ritmo gastas</li>
           <li>Uso personal y privado: nadie más tiene acceso a tus chats</li>
         </ul>
-        <button class="mg-btn-solid" type="button" data-buy="credits">${buyLabel || "Comprar créditos"}</button></div>`;
+        <button class="mg-btn-solid" type="button" data-buy="credits">${buyLabel || "Comprar créditos"}</button>
+        <p class="mg-for-other">🙋 Los créditos son <b>solo para tu cuenta</b>.${s.forOtherUrl ? ` ¿Lo quieres para otra persona o un cliente? <a href="${String(s.forOtherUrl).replace(/[^\w:/?=&%.~+-]/g, "")}" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>.` : ""}</p></div>`;
     }
     grid.innerHTML = html;
     const note = $("mg-plans-discount");

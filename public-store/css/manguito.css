@@ -1258,3 +1258,5 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
   .mg-live-stage { margin: 8px; }
   .mg-live-codehead .mg-ctool span { display: none; }
 }
+.mg-for-other{margin:12px 0 0;font-size:13px;line-height:1.45;color:var(--mg-muted,#6b6b6b);text-align:center}
+.mg-for-other a{color:inherit;font-weight:600;text-decoration:underline}

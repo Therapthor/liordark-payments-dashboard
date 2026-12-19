@@ -1,4 +1,5 @@
 import { isInternalPhone } from "../utils/phone.util";
+import { WHATSAPP_URL } from "./mango-email";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -2026,6 +2027,8 @@ export function publicStoreInfo(phone?: string) {
     imageUrl: s.imageUrl,
     discount, // mayoristas: S/ 5 menos (precios ya descontados)
     packs: s.packs.map(p => ({ priceSoles: discounted(p.priceSoles, discount), basePrice: p.priceSoles, usd: p.usd })),
+    // Compra solo para uso propio; para otra persona, por WhatsApp.
+    forOtherUrl: WHATSAPP_URL + "?text=" + encodeURIComponent("Hola, quiero Manguito Pro para un cliente."),
   };
 }
 
