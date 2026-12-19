@@ -38,13 +38,14 @@ export const DEFAULT_CFG: MediaCfg = {
   // imageUsd / imageHdUsd / videoUsd son PRECIOS AL CLIENTE EN SOLES (nombre histórico de los campos).
   imageUsd: 0.65, imageHdUsd: 2.55, videoUsd: 12.15, videoSeconds: 8, readInPerM: 0.5, readOutPerM: 2.5, // lectura: costo REAL por millón; al cliente se le cobra × multiplicador
   models: {
-    openaiImage: "gpt-image-1.5", openaiVideo: "sora-2", // Sora 2 (API de OpenAI) se apagó en sep-2026: el video va solo por Gemini
+    openaiImage: "gpt-image-1", openaiVideo: "sora-2", // Sora 2 (API de OpenAI) se apagó en sep-2026: el video va solo por Gemini
     geminiImage: "gemini-2.5-flash-image", geminiRead: "gemini-2.5-flash", geminiVideo: "veo-3.1-fast-generate-preview",
   },
 };
 // Costos REALES estimados (US$, estimado dic-2026). En ai_usage.cost_usd va el costo real;
 // en charged_usd, lo que paga el cliente (y se descuenta de su saldo).
-const REAL_COST = { openaiImageMedium: 0.034, openaiImageHigh: 0.133, geminiImage: 0.039, geminiVideoPerSecond: 0.08 };
+const REAL_COST = { openaiImageMedium: 0.063, openaiImageHigh: 0.25, // gpt-image-1, tamaño vertical/horizontal (el cuadrado cuesta menos)
+  geminiImage: 0.039, geminiVideoPerSecond: 0.08 };
 const COOLDOWN: Record<FailKind, number> = { noquota: 30 * 60e3, badkey: 6 * 3600e3, rate: 2 * 60e3 };
 const FAIL_TEXT: Record<FailKind, string> = { noquota: "sin créditos", badkey: "clave rechazada", rate: "límite de velocidad" };
 
@@ -67,7 +68,7 @@ export function mediaCfg(): MediaCfg {
     videoSeconds: n(raw.videoSeconds, DEFAULT_CFG.videoSeconds, 2, 30), readInPerM: n(raw.readInPerM, DEFAULT_CFG.readInPerM, 0, 100),
     readOutPerM: n(raw.readOutPerM, DEFAULT_CFG.readOutPerM, 0, 100),
     models: {
-      openaiImage: s(m.openaiImage, DEFAULT_CFG.models.openaiImage), openaiVideo: s(m.openaiVideo, DEFAULT_CFG.models.openaiVideo),
+      openaiImage: (v => v === "gpt-image-1.5" ? DEFAULT_CFG.models.openaiImage : v)(s(m.openaiImage, DEFAULT_CFG.models.openaiImage)) /* «gpt-image-1.5» no existe en la API */, openaiVideo: s(m.openaiVideo, DEFAULT_CFG.models.openaiVideo),
       geminiImage: s(m.geminiImage, DEFAULT_CFG.models.geminiImage), geminiRead: s(m.geminiRead, DEFAULT_CFG.models.geminiRead),
       geminiVideo: s(m.geminiVideo, DEFAULT_CFG.models.geminiVideo),
     },
