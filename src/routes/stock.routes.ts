@@ -2,6 +2,7 @@ import { onLivePassPaid, LIVE_PASS_COURSE_ID } from "../services/directos.servic
 import { sameSecret } from "../utils/safe-compare.util";
 import { settleHold } from "../db/customer-credit.repository";
 import { Router } from "express";
+import { codesUrlForProfile } from "../services/code-panel.service";
 import { createPendingAssignment } from "../db/pending-assignments.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { normalizePeruPhone } from "../utils/phone.util";
@@ -139,6 +140,7 @@ router.post("/sell", (req, res) => {
       res.status(201).json({ success: true, renewed: true, account: {
         profileId: own.profileId, platform: own.platform, email: own.email, password: own.password,
         profileName: withPin(own.profileName, own.pin), pin: own.pin || "", expiresAt: own.clientExpiresAt,
+        codesUrl: codesUrlForProfile(own.profileId),
       } });
       return;
     }
@@ -164,6 +166,7 @@ router.post("/sell", (req, res) => {
       profileName: withPin(sold.profileName, sold.pin),
       pin:         sold.pin || "",
       expiresAt:   sold.expiresAt,
+      codesUrl:    codesUrlForProfile(sold.profileId),
     },
   });
 });
@@ -195,6 +198,7 @@ router.get("/profile/:id", (req, res) => {
     pin:         profile.pin || "",
     clientPhone: profile.clientPhone,
     expiresAt:   profile.clientExpiresAt ?? account.expiresAt,
+    codesUrl:    codesUrlForProfile(profile.id),
   });
 });
 

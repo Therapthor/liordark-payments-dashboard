@@ -4,7 +4,7 @@ import { getAccountCodeSource, ADMIN_ONLY_CODE_SOURCES } from "../db/codes.repos
 import { getOrCreateCodePanel, CODE_PANEL_TOKEN_RE } from "../db/code-panels.repository";
 import { countClientLinksToday, findOpenClientLink } from "../db/code-links.repository";
 import { openClientCodeLink, CODES_PER_ACCOUNT_PER_DAY } from "../services/client-codes.service";
-import { resolveCodePanel, panelHistory } from "../services/code-panel.service";
+import { resolveCodePanel, panelHistory, makeCodePanelUrl as make } from "../services/code-panel.service";
 import { TOTP_SOURCE_ID, describeLookupError } from "../services/codes-lookup.service";
 import { OZARK_ID, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
 import { requestClientCodesReset } from "../services/support-reports.service";
@@ -88,18 +88,6 @@ codePanelRoutes.post("/:token/reset-request", (req, res) => {
 });
 
 // ═════════ ADMIN ═════════
-
-const PANEL_BASE = "https://liordark.com/mis-codigos/";
-
-function make(phone: string, accountId: number, platform: string): { url: string | null; reason?: string } {
-  const digits = String(phone ?? "").replace(/\D/g, "");
-  if (digits.length < 9) return { url: null, reason: "El perfil no tiene celular." };
-  const sourceId = getAccountCodeSource(accountId);
-  if (!sourceId) return { url: null, reason: "La cuenta no tiene fuente de códigos." };
-  if (ADMIN_ONLY_CODE_SOURCES.includes(sourceId)) return { url: null, reason: "Los códigos de esta cuenta son solo para ti." };
-  const panel = getOrCreateCodePanel(digits, platform, accountId);
-  return { url: PANEL_BASE + panel.token };
-}
 
 // POST /api/code-panels  {profileId} | {accountId, clientPhone}
 codePanelAdminRoutes.post("/", (req, res) => {

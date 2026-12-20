@@ -2,6 +2,34 @@ import { db } from "../db/db";
 import { findCodePanel, updateCodePanelAccount, type CodePanel } from "../db/code-panels.repository";
 import { clientCodesAccounts } from "./client-codes.service";
 import { limaTodayISO } from "./access.service";
+import { getAccountById, getProfileById } from "../db/access.repository";
+import { getAccountCodeSource, ADMIN_ONLY_CODE_SOURCES } from "../db/codes.repository";
+import { getOrCreateCodePanel } from "../db/code-panels.repository";
+
+const PANEL_BASE = "https://liordark.com/mis-codigos/";
+
+/** Enlace del panel de códigos del cliente. Misma regla para el panel admin y las entregas del bot. */
+export function makeCodePanelUrl(phone: string, accountId: number, platform: string): { url: string | null; reason?: string } {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  if (digits.length < 9) return { url: null, reason: "El perfil no tiene celular." };
+  const sourceId = getAccountCodeSource(accountId);
+  if (!sourceId) return { url: null, reason: "La cuenta no tiene fuente de códigos." };
+  if (ADMIN_ONLY_CODE_SOURCES.includes(sourceId)) return { url: null, reason: "Los códigos de esta cuenta son solo para ti." };
+  const panel = getOrCreateCodePanel(digits, platform, accountId);
+  return { url: PANEL_BASE + panel.token };
+}
+
+/** Para las rutas /api/stock: nunca lanza; "" si no hay enlace (mayorista, sin fuente, error). */
+export function codesUrlForProfile(profileId: number | null | undefined): string {
+  try {
+    if (!profileId) return "";
+    const profile = getProfileById(profileId);
+    if (!profile || profile.wholesalerId !== null) return "";
+    const account = getAccountById(profile.accountId);
+    if (!account) return "";
+    return makeCodePanelUrl(profile.clientPhone, account.id, account.platform).url ?? "";
+  } catch { return ""; }
+}
 
 // Panel de códigos permanente: la vigencia se calcula en vivo con la fecha
 // de vencimiento del CLIENTE (perfil: expires_override si existe; si no, la
