@@ -112,6 +112,25 @@
     return el;
   }
 
+  // Bandejas rápidas (Juanpa, correos conectados): el servidor revisa una vez
+  // y avisa con `retry`; aquí se repite cada 4 s hasta 15 veces (1 minuto)
+  // y se corta apenas aparece el código. onTick(segundos) pinta «Buscando… (Ns)».
+  async function lookupNowPolling(id, body, isCancelled, onTick) {
+    const started = Date.now();
+    let res;
+    for (let i = 0; i < 15; i++) {
+      res = await api("/codes/" + id + "/lookup-now", { method: "POST", body: JSON.stringify(body || {}) });
+      if (!res.retry || (isCancelled && isCancelled())) return res;
+      if (i === 14) break;
+      for (let w = 0; w < 4; w++) {
+        if (onTick) onTick(Math.floor((Date.now() - started) / 1000));
+        await new Promise(r => setTimeout(r, 1000));
+        if (isCancelled && isCancelled()) return res;
+      }
+    }
+    return res;
+  }
+
   function startTimer(el, remainingSeconds = RETRY_TOTAL_SECONDS, totalSeconds = remainingSeconds) {
     let remaining = remainingSeconds;
     const numEl = el.querySelector(".codes-timer-num");
@@ -442,10 +461,8 @@
       const stopTimer = startTimer(timerEl);
       setRowStatus(id, "searching", "<strong>Buscando el código…</strong>");
       try {
-        const result = await api("/codes/" + id + "/lookup-now", {
-          method: "POST",
-          body: JSON.stringify(actionId ? { actionId } : {}),
-        });
+        const result = await lookupNowPolling(id, actionId ? { actionId } : {}, null,
+          secs => setRowStatus(id, "searching", `<strong>Buscando… (${secs}s)</strong>`));
         if (!result.found) {
           if (!setRowStatus(id, "sad", "<strong>Todavía no hay código nuevo para esa cuenta.</strong><span>Pide el código en la app y vuelve a consultar.</span>")) {
             alert("Todavía no hay código nuevo para esa cuenta.");
@@ -752,7 +769,7 @@
     quickTimer = setInterval(paintElapsed, 1000);
     try {
       const res = target.account
-        ? await api("/codes/" + target.account.id + "/lookup-now", { method: "POST", body: JSON.stringify(target.actionId ? { actionId: target.actionId } : {}) })
+        ? await lookupNowPolling(target.account.id, target.actionId ? { actionId: target.actionId } : {}, () => seq !== quickSeq)
         : await api("/codes/lookup", { method: "POST", body: JSON.stringify({ email: target.email }) });
       if (seq !== quickSeq) return;
       quick.result = res;

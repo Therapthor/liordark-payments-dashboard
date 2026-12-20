@@ -261,11 +261,14 @@ const WINDOW_MS = 3 * 60 * 60 * 1000; // últimas 3 horas
 // cuentas seguidas con el mismo buzón (ej. 11 cuentas de Claude) y Gmail
 // bloquea si se entra demasiadas veces. Una consulta que llega dentro de
 // esos 20 s usa la misma lista.
+// Cuando un cliente o el panel esperan un código (`fresh`), solo se reusa lo
+// de hace ≤3 s: el correo nuevo aparece en el siguiente intento (cada 4 s).
 const RECENT_TTL_MS = 20_000;
+const RECENT_TTL_FRESH_MS = 3_000;
 const recentCache = new Map<number, { at: number; list: Promise<ConnectedMail[]> }>();
-function recentFor(row: any): Promise<ConnectedMail[]> {
+function recentFor(row: any, fresh = false): Promise<ConnectedMail[]> {
   const hit = recentCache.get(row.id);
-  if (hit && Date.now() - hit.at < RECENT_TTL_MS) return hit.list;
+  if (hit && Date.now() - hit.at < (fresh ? RECENT_TTL_FRESH_MS : RECENT_TTL_MS)) return hit.list;
   const list = row.provider === "gmail" ? gmailRecent(row) : outlookRecent(row);
   recentCache.set(row.id, { at: Date.now(), list });
   list.catch(() => recentCache.delete(row.id));
@@ -448,7 +451,7 @@ export async function connectGmail(emailRaw: string, appPasswordRaw: string): Pr
  * del buzón que ES esa dirección y, si no hay, de cualquier buzón
  * conectado donde llegaron dirigidos a ella (alias o reenvío).
  */
-export async function recentCodeMailFor(address: string): Promise<{ mails: ConnectedMail[]; connected: number; errors: string[] }> {
+export async function recentCodeMailFor(address: string, fresh = false): Promise<{ mails: ConnectedMail[]; connected: number; errors: string[] }> {
   const a = String(address ?? "").trim().toLowerCase();
   const rows = db.prepare(`SELECT * FROM mail_connections`).all() as any[];
   if (!rows.length) return { mails: [], connected: 0, errors: [] };
@@ -458,7 +461,7 @@ export async function recentCodeMailFor(address: string): Promise<{ mails: Conne
   const mails: ConnectedMail[] = [];
   for (const row of targets) {
     try {
-      const list = await recentFor(row);
+      const list = await recentFor(row, fresh);
       markOk(row.id);
       for (const m of list) {
         if (!isCodeish(m)) continue;

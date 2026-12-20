@@ -67,11 +67,11 @@ const OLD_EMAIL_MARGIN_MS = 10 * 60 * 1000;
 // Cada pedido se revisa cada ~8 s; la fila del proveedor pone el ritmo real.
 const CHECK_EVERY_MS = 8_000;
 // Juanpa (bandeja): su página responde en ~0,2 s — el primer minuto de cada
-// pedido (o desde «Buscar ahora» / «Buscar otro») se mira cada 5 s para
+// pedido (o desde «Buscar ahora» / «Buscar otro») se mira cada 4 s para
 // entregar el código apenas llega. Si la página tarda (>3 s) o falla, se
 // frena sola: cada 20 s (ver laneIsSlow).
-const FAST_SOURCES = new Set(["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo"]);
-const FAST_CHECK_EVERY_MS = 5_000;
+const FAST_SOURCES = new Set(["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "correo_conectado"]);
+const FAST_CHECK_EVERY_MS = 4_000;
 const FAST_WINDOW_MS = 60_000;
 const BRAKED_CHECK_EVERY_MS = 20_000;
 const fastSince = new Map<string, number>();

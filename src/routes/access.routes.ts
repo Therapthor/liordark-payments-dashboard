@@ -73,7 +73,7 @@ import {
   inheritCodeConfigFromSiblings,
   countCodeSiblings,
 } from "../db/codes.repository";
-import { lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, TIOJ_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
+import { QUICK_RETRY_SOURCES, lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, TIOJ_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
 import { listInbox, getInboxHtml, listActivity, sourcesHealth, runCodeWatch, watcherInfo, inboxInfoFor } from "../services/codes-brain.service";
 import { listCodeRequests, rushRequest, typicalArrivalSeconds } from "../services/code-requests.service";
 import { lanesStatus, laneIdOf } from "../services/codes-lanes";
@@ -898,6 +898,8 @@ router.get("/codes/:accountId/ozark-options", async (req, res) => {
   catch (err) { res.status(502).json({ message: err instanceof Error ? err.message : "No se pudo leer las opciones de Ozark." }); }
 });
 
+const quickLookups = new Map<string, { at: number; pending: boolean; p: Promise<any> }>();
+
 router.post("/codes/:accountId/lookup-now", async (req, res) => {
   const accountId = Number(req.params.accountId);
   const account = getAccountById(accountId);
@@ -913,9 +915,26 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   // Pally ya espera el correo por su cuenta (10–40 s): una sola consulta.
   // Bandejas (Juanpa, Gralexander): 4 intentos ≈ 40 s, bajo el minuto que
   // nginx espera al panel (6 intentos pasaban de 60 s y salía error 504).
-  const attempts = laneIdOf(account.codeSource) === "pally" ? 1 : (account.codeSource === "mailreader_bandeja" || account.codeSource === "spotpre_bandeja") ? 2 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
-  let result = await withLookupContext({ origin: "panel", accountId },
+  // Bandejas rápidas (Juanpa, correos conectados): UNA revisión por llamada;
+  // el panel repite cada 4 s hasta 1 minuto (la respuesta trae `retry`).
+  const quickRetry = QUICK_RETRY_SOURCES.includes(account.codeSource);
+  const attempts = quickRetry ? 1 : laneIdOf(account.codeSource) === "pally" ? 1 : (account.codeSource === "mailreader_bandeja" || account.codeSource === "spotpre_bandeja") ? 2 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
+  const doLookup = () => withLookupContext({ origin: "panel", accountId },
     () => lookupCodeActionWithRetries(account.codeSource!, account.email, actionId, exclude, attempts));
+  // Varias pestañas o toques seguidos comparten la misma revisión (máx. 1 cada 3 s por cuenta).
+  let result: Awaited<ReturnType<typeof doLookup>>;
+  if (quickRetry) {
+    const key = accountId + "|" + (actionId ?? "");
+    const hit = quickLookups.get(key);
+    if (hit && (hit.pending || Date.now() - hit.at < 3_000)) result = await hit.p;
+    else {
+      const entry: { at: number; pending: boolean; p: Promise<Awaited<ReturnType<typeof doLookup>>> } = { at: Date.now(), pending: true, p: doLookup() };
+      quickLookups.set(key, entry);
+      const done = () => { entry.pending = false; entry.at = Date.now(); };
+      entry.p.then(done, done);
+      result = await entry.p;
+    }
+  } else result = await doLookup();
   // El admin ve TODO lo que llega (6 dígitos, cambio de datos…); en la
   // respuesta va marcado «adminOnly» si al cliente no se le entrega.
   if (result.found && result.value && !result.repeated) {
@@ -924,6 +943,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   }
   res.json({
     found: result.found, kind: result.kind, value: result.value, sourceLabel: codeSourceLabel(account.codeSource),
+    ...(quickRetry && (!result.found || result.repeated) ? { retry: true } : {}),
     ...(await lookupExtras(account.codeSource, account.email, result)),
   });
 });

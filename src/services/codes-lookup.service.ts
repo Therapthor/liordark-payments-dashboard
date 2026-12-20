@@ -2200,7 +2200,8 @@ function accountPlatform(accountId: number | null | undefined): string | null {
 // plataforma; si nadie más usa ese correo y ninguno calza, todos (por si
 // el remitente no se reconoce).
 async function lookupConnectedMail(email: string, platform?: string | null): Promise<CodeLookupResult> {
-  const { mails: all, connected, errors } = await recentCodeMailFor(email);
+  const origin = lookupContext.getStore()?.origin;
+  const { mails: all, connected, errors } = await recentCodeMailFor(email, origin === "cliente" || origin === "panel" || origin === "asistente");
   if (!connected) {
     return { found: false, kind: null, value: null, items: [], providerMessage: "No hay ningún correo conectado (Configuración › Correos)." };
   }
@@ -2355,6 +2356,9 @@ export async function lookupCode(sourceId: string, email: string): Promise<CodeL
   if (sourceId === "disney_sin_opciones" || sourceId === "spotify_sin_opciones") return observed(sourceId, email, () => source.lookup(email));
   return observed(sourceId, email, async () => withFallbackExtraction(await source.lookup(email)));
 }
+
+/** Fuentes que se miran seguido (cada 4 s, hasta 1 minuto) mientras alguien espera el código. */
+export const QUICK_RETRY_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "correo_conectado"];
 
 /** Si la fuente trajo el correo pero su lector no reconoció nada, se
  *  intenta con el lector genérico (código junto a "código"/"code", botón
