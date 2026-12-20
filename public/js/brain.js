@@ -81,14 +81,13 @@
     const drop = ((last && last.drop) || []).filter(d => !d.providerDate || d.providerDate >= today);
     const pending = (last && last.pending) || [];
     const expired = ((last && last.expired) || []).reduce((s, e) => s + e.count, 0);
-    const soonCost = upcoming.reduce((s, u) => s + (Number(u.cost) || 0), 0);
 
     // ── 💳 Pagos al proveedor: primero lo decidido (pagar), luego lo que viene ──
-    const payRows = renew.map(r => payRow(r, true, today)).join("") + upcoming.map(u => payRow(u, false, today)).join("");
-    const totals = [
-      renew.length ? `<span class="brain-total is-pay">Pagar ahora: <b>${esc(usdt(o.totalCostUSDT) || "0 USDT")}</b></span>` : "",
-      upcoming.length ? `<span class="brain-total">Próximos 7 días: ≈ <b>${esc(usdt(soonCost) || "0 USDT")}</b></span>` : "",
-    ].join("");
+    // Solo lo que hay que pagar ya (vence mañana, hoy o vencida); lo de días futuros no se muestra.
+    const payNow = renew.filter(r => r.daysLeft == null || r.daysLeft <= 1);
+    const payNowCost = payNow.reduce((s, r) => s + (Number(r.cost) || 0), 0);
+    const payRows = payNow.map(r => payRow(r, true, today)).join("");
+    const totals = payNow.length ? `<span class="brain-total is-pay">Pagar ahora: <b>${esc(usdt(payNowCost) || "0 USDT")}</b></span>` : "";
     const dropBlock = drop.length ? `
       <details class="brain-more"><summary>🚫 No pagar: ${drop.length} cuenta(s) — ya se movió a sus clientes</summary>
         <ul>${drop.map(d => `<li><b>${esc(d.platform)}</b> · ${esc(d.email)} · vence ${ddmm(d.providerDate)}</li>`).join("")}</ul>
@@ -100,7 +99,7 @@
         ${payRows
           ? `<p class="brain-note">Paga solo las que dicen <b>Pagar</b> y marca «✅ Ya la renové» <b>un día antes de que venza, antes de las 9 pm</b>: el día que vence ya está vencida y no se puede renovar; si no la marcas, esa noche a las 10 pm el cerebro mueve a sus clientes. Si en una cuenta quedan <b>3 o más lugares sin renovar</b>, no se paga: sus clientes pasan a otra cuenta o a una nueva.</p>
              <ul class="brain-list">${payRows}</ul>`
-          : `<p class="brain-note brain-empty">Nada que pagar en los próximos 7 días. ✨</p>`}
+          : `<p class="brain-note brain-empty">Nada que pagar hoy. ✨</p>`}
         ${dropBlock}
       </div>`;
 
