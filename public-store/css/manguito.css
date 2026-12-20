@@ -1265,3 +1265,7 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
 #mgm-q { display: none !important; }
 
 .mg-cover-sub b { color: var(--text); font-weight: 800; }
+
+/* Monto vencido */
+.mg-expired .mg-pay-old { font-family: var(--font-display); font-size: 30px; font-weight: 700; color: var(--text-2); opacity: .8; margin: 4px 0; }
+.mg-btn-block { display: block; width: 100%; min-height: 48px; margin-top: 10px; }

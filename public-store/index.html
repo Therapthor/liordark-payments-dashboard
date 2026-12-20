@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/mango-base.css">
 <link rel="stylesheet" href="/css/cat.css">
-<link rel="stylesheet" href="/css/mango-store.css?v=20261215">
+<link rel="stylesheet" href="/css/mango-store.css?v=20261220a">
 <link rel="stylesheet" href="/css/promos.css">
 <link rel="stylesheet" href="/css/combo-banner-variants.css">
 <link rel="stylesheet" href="/css/avisos.css">
@@ -478,10 +478,24 @@
             <span class="spinner spinner-sm"></span>
             <span id="checkout-waiting-text">Esperando tu pago…</span>
           </div>
+          <p class="checkout-countdown" id="checkout-countdown" hidden>⏱ Este monto vence en <b id="checkout-left">5:00</b></p>
           <div class="checkout-support-row">
             <button class="checkout-wrong-amount" id="checkout-wrong-amount-link" type="button" data-support="monto">¿Enviaste un monto erróneo? Contáctanos</button>
             <button class="checkout-wa-btn" id="checkout-support-link" type="button" data-support="pago" title="Chat de soporte" aria-label="Chat de soporte">💬 Soporte</button>
           </div>
+        </div>
+      </div>
+
+      <div id="checkout-expired" class="checkout-state" hidden>
+        <div class="checkout-reserved-header">
+          <div class="checkout-reserved-icon"><span>⏰</span></div>
+          <h2>Pago cancelado por tiempo de espera</h2>
+        </div>
+        <div class="checkout-reserved-body">
+          <div class="checkout-expired-amount" aria-label="Monto vencido"><s id="checkout-expired-amount">S/ 0.00</s></div>
+          <p>Este monto ya no es válido. Si ya yapeaste, <button type="button" class="checkout-expired-link" data-support="pago">escríbenos con tu comprobante</button>.</p>
+          <button class="btn-primary btn-block" id="checkout-restart" type="button">🔄 Reiniciar pago</button>
+          <button class="btn-ghost btn-block" id="checkout-expired-close" type="button">Cerrar</button>
         </div>
       </div>
 
@@ -642,7 +656,8 @@
 </div>
 
 <script src="/js/cat.js"></script>
-<script src="/js/app.js?v=20261219c"></script>
+<script src="/js/pay-expiry.js?v=1"></script>
+<script src="/js/app.js?v=20261220a"></script>
 <script src="/js/animaciones.js"></script>
 <script src="/js/compras-recientes.js"></script>
 <script src="/js/avisos.js"></script>

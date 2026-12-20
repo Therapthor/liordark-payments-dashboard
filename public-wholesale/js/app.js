@@ -306,9 +306,12 @@
   let memberUntilBefore = null;
   let memberPollTimer = null;
 
+  let memberWatch = null;
   function stopMembershipPolling() {
     clearTimeout(memberPollTimer);
     memberPollTimer = null;
+    if (memberWatch) memberWatch.stop();
+    memberWatch = null;
   }
 
   function memberDate(iso) {
@@ -351,6 +354,7 @@
   function setMemberStep(step) {
     document.getElementById("member-choose").hidden = step !== "choose";
     document.getElementById("member-paying").hidden = step !== "paying";
+    document.getElementById("member-expired").hidden = step !== "expired";
     document.getElementById("member-done").hidden = step !== "done";
     // Al recibir el pago: solo el anillo dorado y los beneficios (como la propuesta 5).
     const done = step === "done";
@@ -408,7 +412,7 @@
     if (memberState.pending && memberState.pending.amount) {
       memberPlanId = memberState.pending.plan || memberPlanId;
       renderMemberPlans();
-      await showMemberPaying(memberState.pending.amount);
+      await showMemberPaying(memberState.pending.amount, memberState.pending.expiresInMs);
     } else {
       setMemberStep("choose");
     }
@@ -422,7 +426,7 @@
     showMembership().finally(() => { membershipPromptOpen = false; });
   }
 
-  async function showMemberPaying(amount) {
+  async function showMemberPaying(amount, expiresInMs) {
     await ensureYapeInfo();
     document.getElementById("member-amount").textContent = "S/ " + amount;
     document.getElementById("member-amount-copy").dataset.copy = amount;
@@ -435,6 +439,34 @@
       + "?text=" + encodeURIComponent(`Hola, soy mayorista y tengo dudas con el pago de mi membresía de S/ ${amount} por Yape.`);
     setMemberStep("paying");
     pollMembership();
+    armMemberExpiry(amount, expiresInMs);
+  }
+
+  // Vence el monto (lo manda el servidor): se cuenta en pantalla y, al llegar a 0,
+  // se confirma con el servidor — si el pago llegó justo antes, gana el pago.
+  function armMemberExpiry(amount, expiresInMs) {
+    if (memberWatch) memberWatch.stop();
+    memberWatch = null;
+    const box = document.getElementById("member-countdown");
+    if (!window.PayExpiry || !(Number(expiresInMs) > 0)) { box.hidden = true; return; }
+    box.hidden = false;
+    memberWatch = window.PayExpiry.watch({
+      expiresInMs,
+      onTick(ms) { document.getElementById("member-left").textContent = window.PayExpiry.fmt(ms); },
+      check: async () => {
+        const m = await api("/membership");
+        const renewed = m.active && (!memberUntilBefore || m.until !== memberUntilBefore);
+        return { paid: renewed, expired: !renewed && !m.pending, expiresInMs: m.pending && m.pending.expiresInMs };
+      },
+      onPaid() { /* el sondeo normal muestra «¡Ya eres parte del club!» */ },
+      onExpired() {
+        stopMembershipPolling();
+        document.getElementById("member-expired-amount").textContent = "S/ " + amount;
+        document.getElementById("member-expired-support").href = "https://wa.me/" + SUPPORT_PHONE
+          + "?text=" + encodeURIComponent(`Hola, soy mayorista. Mi pago de membresía de S/ ${amount} por Yape venció y ya yapeé. Adjunto mi comprobante.`);
+        setMemberStep("expired");
+      },
+    });
   }
 
   function pollMembership() {
@@ -472,7 +504,7 @@
     btn.disabled = true; btn.textContent = "Preparando tu pago…";
     try {
       const order = await api("/membership/pay", { method: "POST", body: { plan: memberPlanId } });
-      await showMemberPaying(order.amount);
+      await showMemberPaying(order.amount, order.expiresInMs);
     } catch (err) {
       setFormError("member-error", err.message);
     }
@@ -499,6 +531,8 @@
       renderMemberPlans();
     });
     document.getElementById("member-pay-btn").addEventListener("click", payMembership);
+    document.getElementById("member-restart").addEventListener("click", payMembership);
+    document.getElementById("member-expired-close").addEventListener("click", () => setMemberStep("choose"));
     document.getElementById("member-change-plan").addEventListener("click", () => { stopMembershipPolling(); setMemberStep("choose"); });
     document.getElementById("member-amount-copy").addEventListener("click", handleYapeCopyClick);
     document.getElementById("member-enter-btn").addEventListener("click", () => onAuthenticated());
@@ -2016,15 +2050,22 @@
   }
 
   function showCheckoutState(state) {
-    ["loading", "ready", "error"].forEach(s => {
+    ["loading", "ready", "expired", "error"].forEach(s => {
       document.getElementById("checkout-" + s).hidden = s !== state;
     });
   }
 
+  let topupWatch = null;
+  function stopTopupWatch() { if (topupWatch) topupWatch.stop(); topupWatch = null; }
+
   async function startTopup(amount) {
+    stopTopupWatch();
     document.getElementById("checkout-modal").hidden = false;
     showCheckoutState("loading");
     try {
+      // Para saber si el saldo subió (pago llegado justo antes de vencer).
+      let balanceBefore = null;
+      try { balanceBefore = Number((await api("/balance")).balanceCents); } catch { /* sin dato */ }
       const order = await api("/topup", { method: "POST", body: { amount } });
       await ensureYapeInfo();
 
@@ -2041,6 +2082,29 @@
         + "?text=" + encodeURIComponent(`Hola, soy mayorista y tengo dudas con mi recarga de S/ ${order.amount} por Yape.`);
 
       showCheckoutState("ready");
+
+      const box = document.getElementById("checkout-countdown");
+      if (window.PayExpiry && Number(order.expiresInMs) > 0) {
+        box.hidden = false;
+        topupWatch = window.PayExpiry.watch({
+          expiresInMs: order.expiresInMs,
+          onTick(ms) { document.getElementById("checkout-left").textContent = window.PayExpiry.fmt(ms); },
+          check: async () => {
+            const b = await api("/balance");
+            const paid = balanceBefore !== null && Number(b.balanceCents) > balanceBefore;
+            return { paid, expired: !paid };
+          },
+          onPaid() { stopTopupWatch(); closeCheckout(); },
+          onExpired() {
+            stopTopupWatch();
+            document.getElementById("checkout-expired-amount").textContent = "S/ " + order.amount;
+            document.getElementById("checkout-expired-support").href = "https://wa.me/" + SUPPORT_PHONE
+              + "?text=" + encodeURIComponent(`Hola, soy mayorista. Mi recarga de S/ ${order.amount} por Yape venció y ya yapeé. Adjunto mi comprobante.`);
+            document.getElementById("checkout-restart").onclick = () => startTopup(amount);
+            showCheckoutState("expired");
+          },
+        });
+      } else { box.hidden = true; }
     } catch (err) {
       document.getElementById("checkout-error-text").textContent = err.message;
       showCheckoutState("error");
@@ -2048,6 +2112,7 @@
   }
 
   function closeCheckout() {
+    stopTopupWatch();
     document.getElementById("checkout-modal").hidden = true;
     refreshBalance();
   }
@@ -2071,6 +2136,7 @@
     });
     document.getElementById("credits-refresh-btn").addEventListener("click", refreshBalance);
     document.getElementById("checkout-close").addEventListener("click", closeCheckout);
+    document.getElementById("checkout-expired-close").addEventListener("click", closeCheckout);
     document.getElementById("checkout-retry").addEventListener("click", closeCheckout);
     document.getElementById("checkout-done-btn").addEventListener("click", closeCheckout);
     document.getElementById("checkout-amount-copy").addEventListener("click", handleYapeCopyClick);

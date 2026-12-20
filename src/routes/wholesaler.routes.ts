@@ -1,3 +1,4 @@
+import { payWindowLeftMs, YAPE_PAY_WINDOW_MS } from "../services/pay-window.service";
 import { db } from "../db/db";
 import { saveActivationPrev, markActivationPending } from "../db/access.repository";
 import { OZARK_ID, OZARK_WINDOW_SECONDS, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
@@ -132,7 +133,7 @@ function membershipView(wholesalerId: number) {
     displayName: w?.displayName ?? "",
     balanceCents: w?.balanceCents ?? 0,
     plans: MEMBERSHIP_PLANS,
-    pending: pending ? { orderName: pending.orderName, plan: pending.plan, amount: pending.amount } : null,
+    pending: pending ? { orderName: pending.orderName, plan: pending.plan, amount: pending.amount, expiresInMs: payWindowLeftMs(pending.createdAt) } : null,
   };
 }
 
@@ -159,7 +160,7 @@ router.post("/membership/pay", async (req, res) => {
     const amount = String(response.data?.amount ?? "");
     if (!orderName || !amount) throw new Error("El bot no devolvió el monto a pagar.");
     saveMembershipOrder({ orderName, wholesalerId: wholesaler.id, plan, amount });
-    res.json({ orderName, amount, plan: plan.id });
+    res.json({ orderName, amount, plan: plan.id, expiresInMs: YAPE_PAY_WINDOW_MS });
   } catch (err: any) {
     console.error("❌ No se pudo crear el pago de membresía en el bot:", err?.response?.data?.message ?? err?.message);
     res.status(502).json({ message: err?.response?.data?.message ?? "No se pudo preparar el pago. Intenta de nuevo en un momento." });
@@ -205,7 +206,7 @@ router.post("/topup", async (req, res) => {
       { wholesalerId: wholesaler.id, phone: wholesaler.phone, amount },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
-    res.json({ orderName: response.data.orderName, amount: response.data.amount });
+    res.json({ orderName: response.data.orderName, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS });
   } catch (err: any) {
     console.error("❌ No se pudo crear la recarga en el bot:", err?.response?.data?.message ?? err?.message);
     res.status(502).json({ message: err?.response?.data?.message ?? "No se pudo conectar con el bot." });

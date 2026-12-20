@@ -14,7 +14,6 @@
   const IMG_MAX_SIDE = 1568;          // más grande no mejora y gasta más tokens
   const UPLOAD_MAX_BYTES = 900 * 1024; // el servidor web acepta hasta ~1 MB por pedido
   const IMG_TARGET_BYTES = 350 * 1024; // cada foto pesa poco: la dirección de la clave de la API puede rechazar pedidos de ~1 MB
-  const PAY_WINDOW_MS = 5 * 60 * 1000;
   const POLL_MS = 4000;
   const POLL_MAX_MS = 15 * 60 * 1000;
 
@@ -1152,7 +1151,7 @@
   });
 
   let pollTimer = null, countdownTimer = null;
-  function stopPay() { clearInterval(pollTimer); pollTimer = null; clearInterval(countdownTimer); countdownTimer = null; }
+  function stopPay() { clearInterval(pollTimer); pollTimer = null; if (countdownTimer) countdownTimer.stop(); countdownTimer = null; }
 
   async function startCheckout(kind, pack) {
     stopPay();
@@ -1179,21 +1178,37 @@
       ${qr}
       ${yape && yape.description ? `<div class="mg-pay-info">${esc(yape.description)}</div>` : ""}
       <div class="mg-pay-wait"><span class="mg-spin"></span><span id="mg-pay-text">Esperando tu pago…</span></div>
-      <p class="mg-muted mg-center mg-small">Este monto vale <b id="mg-pay-left">5:00</b> · <a href="/soporte">¿Problemas con el pago?</a></p>
-      <div class="mg-modal-actions" id="mg-pay-again" hidden><button class="mg-btn-solid" type="button" data-again>Generar un nuevo monto</button></div>`, stopPay);
+      <p class="mg-muted mg-center mg-small">⏱ Este monto vence en <b id="mg-pay-left">5:00</b> · <a href="/soporte">¿Problemas con el pago?</a></p>`, stopPay);
     body.querySelector("[data-copy-amount]").addEventListener("click", () => copyText(order.amount, "✓ Monto copiado"));
-    body.querySelector("[data-again]").addEventListener("click", () => startCheckout(kind, pack));
+    // Vencimiento real (lo manda el servidor). Al llegar a 0 se confirma con él:
+    // si el pago llegó justo antes gana el pago; si no, «Pago cancelado» + reiniciar.
+    const check = async () => {
+      const st = await api("/buy/" + encodeURIComponent(order.orderName));
+      return { paid: !!st.paid, expired: !!st.payExpired, expiresInMs: st.expiresInMs };
+    };
+    const showExpired = () => {
+      stopPay();
+      const eb = openModal(`<div class="mg-paid mg-expired"><div class="big">⏰</div>
+        <h2 id="mg-modal-title">Pago cancelado por tiempo de espera</h2>
+        <p class="mg-pay-old"><s>S/ ${esc(order.amount)}</s></p>
+        <p class="mg-muted">Este monto ya no es válido. Si ya yapeaste, <a href="/soporte">escríbenos con tu comprobante</a>.</p>
+        <button class="mg-btn-solid mg-btn-block" type="button" data-again>🔄 Reiniciar pago</button>
+        <button class="mg-btn-ghost mg-btn-block" type="button" data-close>Cerrar</button></div>`, stopPay);
+      eb.querySelector("[data-again]").addEventListener("click", () => startCheckout(kind, pack));
+      eb.querySelector("[data-close]").addEventListener("click", closeModal);
+    };
+    const watcher = window.PayExpiry.watch({
+      expiresInMs: order.expiresInMs,
+      onTick(ms) {
+        const el = $("mg-pay-left");
+        if (el) el.textContent = window.PayExpiry.fmt(ms);
+      },
+      check,
+      onPaid() { stopPay(); onPaid(kind); },
+      onExpired: showExpired,
+    });
+    countdownTimer = { stop: () => watcher.stop() };
     const started = Date.now();
-    countdownTimer = setInterval(() => {
-      const left = Math.max(0, PAY_WINDOW_MS - (Date.now() - started));
-      const el = $("mg-pay-left");
-      if (el) el.textContent = Math.floor(left / 60000) + ":" + String(Math.floor(left / 1000) % 60).padStart(2, "0");
-      if (left <= 0) {
-        clearInterval(countdownTimer); countdownTimer = null;
-        const t = $("mg-pay-text"); if (t) t.textContent = "¿Ya yapeaste? Seguimos revisando…";
-        const a = $("mg-pay-again"); if (a) a.hidden = false;
-      }
-    }, 1000);
     pollTimer = setInterval(async () => {
       if (Date.now() - started > POLL_MAX_MS) { stopPay(); return; }
       try {

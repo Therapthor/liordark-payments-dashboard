@@ -76,7 +76,7 @@ router.post("/buy", async (req, res) => {
   if (req.body?.kind === "plan") { res.status(400).json({ message: "El plan mensual ya no existe: Manguito Pro es solo con créditos. Recarga la página y elige un paquete." }); return; }
   const r = await startAiPurchase(c, Number(req.body?.pack) || 0);
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
-  res.json({ orderName: r.orderName, amount: r.amount });
+  res.json({ orderName: r.orderName, amount: r.amount, expiresInMs: r.expiresInMs });
 });
 
 router.get("/buy/:orderName", (req, res) => {
@@ -84,7 +84,7 @@ router.get("/buy/:orderName", (req, res) => {
   const st = c ? aiPurchaseStatus(c.id, String(req.params.orderName)) : { found: false, paid: false };
   res.setHeader("Cache-Control", "no-store");
   if (!st.found) { res.status(404).json({ message: "Pedido no encontrado." }); return; }
-  res.json({ paid: st.paid });
+  res.json(st.paid ? { paid: true } : { paid: false, expiresInMs: st.expiresInMs ?? 0, payExpired: (st.expiresInMs ?? 0) <= 0 });
 });
 
 // Todo lo demás: solo quien tiene acceso.

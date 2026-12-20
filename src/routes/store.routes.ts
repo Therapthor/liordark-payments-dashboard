@@ -66,7 +66,8 @@ import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
 import { availableCredit, creditBalance, holdCredit, settleHold, releaseCustomerHolds, debitCreditForOrder, refundCreditForOrder, markCreditReview } from "../db/customer-credit.repository";
 import { saleLinkStatus, saleLinkForCustomer } from "./sale-links.routes";
 import { findSaleLink, saleLinkState, isSaleLinkUsable, addSaleLinkOrder } from "../db/sale-links.repository";
-import { saveStoreWebOrder, isOrderDelivered, storeOrderPaymentStatus, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
+import { YAPE_PAY_WINDOW_MS, payWindowLeftMs } from "../services/pay-window.service";
+import { saveStoreWebOrder, isOrderDelivered, storeOrderPaymentStatus, storeOrderPayWindowMs, listRecentConfirmedPurchases, type RecentPurchase } from "../db/store-orders.repository";
 import { listPublishedReviews, publishedReviewsSummary, getCustomerReview, saveCustomerReview, cleanReviewInput, getStoreSections } from "../db/reviews.repository";
 
 
@@ -246,9 +247,10 @@ async function createRenewalOrder(o: {
     setRenewalTarget(orderName, o.profileId);
     if (creditUsed > 0 && mine) {
       try { holdCredit(orderName, mine.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
-      try { saveStoreWebOrder(orderName, mine.id); } catch (err) { console.error("store_web_orders:", err); }
     }
-    return { status: 200, body: { orderName, amount: response.data.amount, ...(creditUsed > 0 ? { creditUsed } : {}) } };
+    // Se guarda siempre (con sesión) para poder responderle si su monto ya venció.
+    if (mine) { try { saveStoreWebOrder(orderName, mine.id); } catch (err) { console.error("store_web_orders:", err); } }
+    return { status: 200, body: { orderName, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, ...(creditUsed > 0 ? { creditUsed } : {}) } };
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
     return { status: err?.response?.status || 502, body: { message } };
@@ -847,7 +849,11 @@ router.post("/guest/status", (req, res) => {
   if (!g) return res.status(404).json({ message: "Pedido no encontrado." });
   const ageH = (Date.now() - new Date(g.createdAt.replace(" ", "T") + "Z").getTime()) / 3600_000;
   if (!(ageH < GUEST_TTL_HOURS)) return res.status(410).json({ message: "Este pedido venció.", expired: true });
-  if (!storeOrderPaymentStatus(g.orderName, g.customerId).paid) return res.json({ paid: false });
+  // Gana el pago confirmado; si no hay pago y el monto ya venció, se avisa (200, no 410: el pedido sigue siendo suyo).
+  if (!storeOrderPaymentStatus(g.orderName, g.customerId).paid) {
+    const left = payWindowLeftMs(g.createdAt);
+    return res.json({ paid: false, expiresInMs: left, payExpired: left <= 0 });
+  }
   const customer = findCustomerById(g.customerId);
   if (!customer) return res.status(404).json({ message: "Pedido no encontrado." });
   try { settleHold(g.orderName); } catch { /* sin saldo en este flujo */ }
@@ -905,7 +911,9 @@ router.get("/orders/:orderName/status", (req, res) => {
   if (!status.found) return res.status(404).json({ message: "Ese pedido no es de tu cuenta." });
   res.setHeader("Cache-Control", "no-store");
   if (status.paid) { try { settleHold(orderName); } catch (err) { console.error("saldo:", err); } } // saldo usado en esta orden
-  res.json({ paid: status.paid });
+  if (status.paid) return res.json({ paid: true });
+  const left = storeOrderPayWindowMs(orderName, customerId) ?? 0;
+  res.json({ paid: false, expiresInMs: left, payExpired: left <= 0 });
 });
 
 // Link de venta: el pedido armado por el admin (solo si es de este cliente).
@@ -1497,9 +1505,9 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
     if (guest) {
       // Sin nombre de pedido (lleva el celular del cliente): el navegador recibe un id propio y un secreto.
       const g = createGuestCheckout({ orderName: String(response.data.orderName), customerId, createdNew: guestNew, email: guest.email, ip: guest.ip });
-      return res.json({ gid: g.gid, token: g.token, amount: response.data.amount, newCustomer: guestNew });
+      return res.json({ gid: g.gid, token: g.token, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, newCustomer: guestNew });
     }
-    res.json({ orderName: response.data.orderName, amount: response.data.amount, ...(creditUsed > 0 ? { creditUsed } : {}) });
+    res.json({ orderName: response.data.orderName, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, ...(creditUsed > 0 ? { creditUsed } : {}) });
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
     res.status(err?.response?.status || 502).json({ message });

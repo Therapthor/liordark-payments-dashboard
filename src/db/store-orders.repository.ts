@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { payWindowLeftMs } from "../services/pay-window.service";
 
 // ─────────────────────────────────────────────────────────────
 // PEDIDOS DE LA TIENDA (liordark.com)
@@ -39,6 +40,13 @@ export function storeOrderPaymentStatus(orderName: string, customerId: number): 
       OR EXISTS (SELECT 1 FROM pending_orders_log WHERE order_name = ? AND payment_confirmed = 1)
   `).get(orderName, orderName);
   return { found: true, paid };
+}
+
+/** Cuánto le queda al monto Yape de ESTA orden (null si no existe o no es de ese cliente). */
+export function storeOrderPayWindowMs(orderName: string, customerId: number): number | null {
+  const r = db.prepare(`SELECT created_at FROM store_web_orders WHERE order_name = ? AND customer_id = ?`)
+    .get(orderName, customerId) as { created_at: string } | undefined;
+  return r ? payWindowLeftMs(r.created_at) : null;
 }
 
 export type RecentPurchase = { platformLabel: string; minutesAgo: number };

@@ -1852,6 +1852,10 @@
 
       showCheckoutState("ready");
       startPolling(beforeAccounts, platforms.length);
+      armPayExpiry({
+        expiresInMs: order.expiresInMs, amount: order.amount, check: orderPayCheck(order.orderName),
+        restart: () => startCustomComboCheckout(platforms, clientEmail, clientPassword),
+      });
     } catch (err) {
       if (err.isBusinessError) {
         document.getElementById("checkout-error-text").textContent = err.message;
@@ -2586,6 +2590,14 @@
         "Apenas llegue tu pago se suman los días a esta cuenta" + (target && target.email ? " (" + target.email + ")" : "") + ". Te avisamos por la campanita 🔔 y por correo.";
 
       showCheckoutState("ready");
+      stopPolling();
+      armPayExpiry({
+        expiresInMs: order.expiresInMs, amount: order.amount, check: orderPayCheck(order.orderName),
+        restart: () => runRenewalOrder({ platform, clientEmail, clientPassword, target }, useCredit),
+        onPaid() {
+          document.getElementById("checkout-waiting-text").textContent = "¡Pago recibido! Se están sumando los días a tu cuenta. Te avisamos por la campanita 🔔";
+        },
+      });
     } catch (err) {
       if (err.isBusinessError) {
         document.getElementById("checkout-error-text").textContent = err.message;
@@ -2608,7 +2620,7 @@
   let cachedYapeText = "";
 
   function showCheckoutState(state) {
-    ["loading", "choose", "guest", "ready", "reserved", "success", "error"].forEach(s => {
+    ["loading", "choose", "guest", "ready", "expired", "reserved", "success", "error"].forEach(s => {
       document.getElementById("checkout-" + s).hidden = s !== state;
     });
   }
@@ -2616,6 +2628,56 @@
   function stopPolling() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
+    stopPayWatch();
+  }
+
+  // ── Vencimiento del monto Yape ──
+  // El servidor manda cuánto le queda al monto (5 min). Se cuenta en pantalla;
+  // al llegar a 0 (o al volver a abrir la pestaña) se confirma con el servidor:
+  // si el pago llegó justo antes gana el pago; si no, «Pago cancelado por
+  // tiempo de espera» y un botón para reiniciar con un monto nuevo.
+  let payWatch = null;
+  let payRestartFn = null;
+  function stopPayWatch() {
+    if (payWatch) payWatch.stop();
+    payWatch = null;
+    const c = document.getElementById("checkout-countdown");
+    if (c) c.hidden = true;
+  }
+  function showPayExpired(amount) {
+    stopPayWatch();
+    document.getElementById("checkout-expired-amount").textContent = "S/ " + amount;
+    showCheckoutState("expired");
+  }
+  // opts: { expiresInMs, amount, check(), onPaid(), restart() }
+  function armPayExpiry(opts) {
+    stopPayWatch();
+    payRestartFn = opts.restart || null;
+    const box = document.getElementById("checkout-countdown");
+    const left = document.getElementById("checkout-left");
+    if (!window.PayExpiry || !(Number(opts.expiresInMs) > 0)) { box.hidden = true; return; }
+    box.hidden = false;
+    payWatch = window.PayExpiry.watch({
+      expiresInMs: opts.expiresInMs,
+      onTick(ms) {
+        left.textContent = window.PayExpiry.fmt(ms);
+        box.classList.toggle("is-low", ms <= 60_000);
+      },
+      check: opts.check,
+      onPaid() {
+        payWatch = null; box.hidden = true;
+        document.getElementById("checkout-waiting-text").textContent = "¡Pago recibido! Entregando tu cuenta…";
+        if (opts.onPaid) opts.onPaid();
+      },
+      onExpired() { showPayExpired(opts.amount); },
+    });
+  }
+  // Pedido de la cuenta con sesión: el servidor responde si ya pagó o si el monto venció.
+  function orderPayCheck(orderName) {
+    return async () => {
+      const r = await api("/orders/" + encodeURIComponent(orderName) + "/status");
+      return { paid: !!r.paid, expired: !!r.payExpired, expiresInMs: r.expiresInMs };
+    };
   }
 
   async function ensureYapeInfo() {
@@ -2749,6 +2811,10 @@
 
       showCheckoutState("ready");
       startPolling(beforeAccounts, targetNewAccounts, isReserve ? { platformLabel: platformLabel || id, amount: order.amount, orderName: order.orderName } : null);
+      armPayExpiry({
+        expiresInMs: order.expiresInMs, amount: order.amount, check: orderPayCheck(order.orderName),
+        restart: () => runCheckout({ kind, id, clientEmail, clientPassword, months, isReserve, platformLabel }, useCredit),
+      });
     } catch (err) {
       if (err.isBusinessError) {
         document.getElementById("checkout-error-text").textContent = err.message;
@@ -2843,6 +2909,14 @@
       document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
       showCheckoutState("ready");
       startGuestPolling({ gid: order.gid, token: order.token, email, platformLabel: platformLabel || id });
+      armPayExpiry({
+        expiresInMs: order.expiresInMs, amount: order.amount,
+        check: async () => {
+          const r = await api("/guest/status", { method: "POST", body: { gid: order.gid, token: order.token } });
+          return { paid: !!r.paid, expired: !!r.payExpired, expiresInMs: r.expiresInMs };
+        },
+        restart: () => { guestTypoAsked = true; return submitGuestCheckout(); },
+      });
     } catch (err) {
       const d = err.data || {};
       if (d.hasSession || d.needLogin) {
@@ -3180,6 +3254,13 @@
     refreshCodesAvailability().then(has => { codesBtn.hidden = !has; }).catch(() => {});
     showCheckoutState("success");
   }
+
+  document.getElementById("checkout-restart").addEventListener("click", () => {
+    const fn = payRestartFn;
+    stopPolling();
+    if (fn) fn();
+  });
+  document.getElementById("checkout-expired-close").addEventListener("click", () => closeCheckout());
 
   function closeCheckout() {
     afterModalClose();

@@ -1,3 +1,4 @@
+import { payWindowLeftMs, YAPE_PAY_WINDOW_MS } from "./pay-window.service";
 import { isInternalPhone } from "../utils/phone.util";
 import { WHATSAPP_URL } from "./mango-email";
 import fs from "fs";
@@ -2038,7 +2039,7 @@ export function publicStoreInfo(phone?: string) {
 // ── Compra ──
 
 export async function startAiPurchase(customer: { id: number; phone: string }, pack: number):
-  Promise<{ ok: true; orderName: string; amount: string } | { ok: false; status: number; message: string }> {
+  Promise<{ ok: true; orderName: string; amount: string; expiresInMs: number } | { ok: false; status: number; message: string }> {
   const s = storeConfig();
   if (!s.enabled || !isAiConfigured()) return { ok: false, status: 403, message: "Manguito Pro todavía no está a la venta." };
   const p = s.packs[pack];
@@ -2057,16 +2058,16 @@ export async function startAiPurchase(customer: { id: number; phone: string }, p
     const { orderName, amount } = r.data as { orderName: string; amount: string };
     if (!orderName) throw new Error("sin pedido");
     createAiPurchase({ customerId: customer.id, orderName, kind: "credits", amountSoles: String(amount ?? price), usd });
-    return { ok: true, orderName, amount: String(amount) };
+    return { ok: true, orderName, amount: String(amount), expiresInMs: YAPE_PAY_WINDOW_MS };
   } catch (err: any) {
     return { ok: false, status: err?.response?.status || 502, message: err?.response?.data?.message || "No se pudo crear el pago. Intenta de nuevo." };
   }
 }
 
-export function aiPurchaseStatus(customerId: number, orderName: string): { found: boolean; paid: boolean } {
+export function aiPurchaseStatus(customerId: number, orderName: string): { found: boolean; paid: boolean; expiresInMs?: number } {
   const p = findAiPurchase(orderName);
   if (!p || p.customerId !== customerId) return { found: false, paid: false };
-  return { found: true, paid: p.status === "paid" };
+  return { found: true, paid: p.status === "paid", expiresInMs: payWindowLeftMs(p.createdAt) };
 }
 
 /** El bot confirmó el Yape. null si no es una compra de Manguito Pro. */
