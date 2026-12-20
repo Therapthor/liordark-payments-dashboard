@@ -697,8 +697,6 @@
         <div class="mp-kpis" aria-label="Resumen de renovaciones">
           <div class="mp-kpi is-peach"><b id="brain-kpi-now">0</b><span>Pagar ahora</span></div>
           <div class="mp-kpi is-blue"><b id="brain-kpi-soon">0</b><span>Próximos 7 días</span></div>
-          <div class="mp-kpi is-green"><b id="brain-kpi-stock">0</b><span>Stock por comprar</span></div>
-          <div class="mp-kpi is-soft"><b id="brain-kpi-tasks">0</b><span>Tareas</span></div>
         </div>
 
         <!-- 🧠 CEREBRO — pagos al proveedor, stock y última corrida. Ver public/js/brain.js. -->
@@ -710,6 +708,7 @@
         <div id="brain-box" class="brain-box"></div>
 
         <!-- ✅ TAREAS — PIN por cambiar (brain.js) y contraseñas por cambiar (access.js) -->
+        <div id="brain-tasks-section" hidden>
         <div class="panel-header standalone">
           <h2>✅ Tareas</h2>
         </div>
@@ -722,6 +721,7 @@
             <p id="password-change-empty" hidden></p>
           </div>
           <p id="brain-tasks-empty" class="brain-note brain-empty">Nada pendiente. ✨</p>
+        </div>
         </div>
 
         <!-- 📣 AVISOS A CLIENTES — SMS del día antes + link único de renovación -->
@@ -2848,7 +2848,7 @@
   <script src="js/wholesalers.js"></script>
   <script src="js/soportes.js"></script>
   <script src="js/full-renewals.js"></script>
-  <script src="js/brain.js?v=20261220a"></script>
+  <script src="js/brain.js?v=20261220b"></script>
   <script src="js/masivo.js"></script>
   <script src="js/course-admin.js"></script>
   <script src="js/mango.js"></script>

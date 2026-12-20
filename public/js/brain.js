@@ -171,7 +171,7 @@
           : `<p class="brain-note brain-empty">Todavía no corrió. Corre solo a las 10 pm, o toca «Correr ahora».</p>`}
       </div>`;
 
-    el.innerHTML = payCard + oldCard + stockCard + floorCard + giftCard + lastCard;
+    el.innerHTML = payCard + oldCard + lastCard; // sin stock por comprar, piso de venta ni días de regalo (pedido del dueño)
 
     // ── ✅ Tareas › 🔐 ¿Cambiar PIN? (la contraseña la pinta access.js) ──
     const pinBox = $("brain-pin-box");
@@ -195,7 +195,7 @@
 
     // ── Números de arriba ──
     const setKpi = (id, n) => { const k = $(id); if (k) k.textContent = String(n); };
-    setKpi("brain-kpi-now", renew.length);
+    setKpi("brain-kpi-now", payNow.length);
     setKpi("brain-kpi-soon", upcoming.length);
     setKpi("brain-kpi-stock", stock.length + oldStock.filter(x => !stock.some(y => y.platform === x.platform)).length);
     updateTasks();
@@ -241,6 +241,9 @@
     if (k) k.textContent = String(total);
     const empty = $("brain-tasks-empty");
     if (empty) empty.hidden = total > 0;
+    // Tareas solo aparece cuando hay algo por hacer (PIN o contraseña por cambiar).
+    const sec = $("brain-tasks-section");
+    if (sec) sec.hidden = total === 0;
   }
   document.addEventListener("renewals:tasks", updateTasks);
 
