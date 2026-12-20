@@ -3,18 +3,21 @@ import { saleFloorDays } from "./sell-floor";
 
 // ─────────────────────────────────────────────────────────────
 // «MEJOR HUECO» — a qué cuenta se mueve (o se le da reemplazo a) un cliente
-// que YA existía. El cliente conserva SIEMPRE su fecha; la cuenta destino se
-// elige para no gastar perfiles VENDIBLES (los de una cuenta con el piso de
-// venta o más días, aunque ya tenga otros clientes):
-//   1) cuenta que ya no se vende (menos días que el piso) y cubre la fecha del
-//      cliente → la que menos sobra;
-//   2) cuenta EN USO que no se vende y no cubre → la que más dura (se renueva
-//      por sus otros clientes; en plataformas del cerebro, este lo mueve si no);
-//   3) cuenta vendible ya en uso → la que menos días tenga;
-//   4) cuenta vendible sin usar (nueva) → la que menos días tenga;
-//   5) el resto (sin usar, por vencer y no cubre).
+// que YA existía. El cliente conserva SIEMPRE su fecha. Desde dic-2026 ya no
+// se cambia PIN ni contraseña al liberar, así que el cliente podría seguir
+// entrando hasta que venza la cuenta con el proveedor: la cuenta destino debe
+// vencer CON su fecha (máximo 2 días de más), nunca regalarle días.
+//   1) cuenta que cubre su fecha con 0–2 días de más → la que menos sobra
+//      (a igual, la que ya está en uso);
+//   2) cuenta que vence ANTES que su fecha (en uso primero) → la que más dura
+//      (el cerebro lo vuelve a mover antes de que venza: no gana días);
+//   3) cuenta que cubre pero le sobran más de 2 días → la que menos sobra
+//      (último recurso, para no dejarlo sin servicio);
 // Las ventas NUEVAS no usan esto (siguen con pickFreeProfile).
 // ─────────────────────────────────────────────────────────────
+
+/** Días de más que se toleran entre la fecha del cliente y el vencimiento de la cuenta. */
+export const MAX_EXTRA_DAYS = 2;
 
 export type FitCand = { accountId: number; providerDate: string | null; inUse: boolean; renewing?: boolean };
 export type FitInfo = { tier: 1 | 2 | 3 | 4 | 5; sortKey: number; covers: boolean; isNew: boolean; excessDays: number | null };
@@ -33,11 +36,10 @@ export function fitInfo(platform: string, c: FitCand, clientDate: string | null,
     : null;
   const excess = effective ? daysBetweenISO(clientDate ?? today, effective) : null;
   const provDays = c.providerDate ? daysBetweenISO(today, c.providerDate) : BIG;
-  if (!isNew && covers) return { tier: 1, sortKey: Math.max(0, excess ?? BIG), covers, isNew, excessDays: excess };
-  if (!isNew && c.inUse) return { tier: 2, sortKey: -provDays, covers, isNew, excessDays: excess };
-  if (isNew && c.inUse) return { tier: 3, sortKey: provDays, covers, isNew, excessDays: excess };
-  if (isNew) return { tier: 4, sortKey: provDays, covers, isNew, excessDays: excess };
-  return { tier: 5, sortKey: -provDays, covers, isNew, excessDays: excess };
+  const extra = Math.max(0, excess ?? BIG);
+  if (covers && extra <= MAX_EXTRA_DAYS) return { tier: 1, sortKey: extra * 2 + (c.inUse ? 0 : 1), covers, isNew, excessDays: excess };
+  if (!covers) return { tier: 2, sortKey: -provDays * 2 + (c.inUse ? 0 : 1), covers, isNew, excessDays: excess };
+  return { tier: 3, sortKey: extra * 2 + (c.inUse ? 0 : 1), covers, isNew, excessDays: excess };
 }
 
 /** Ordena de mejor a peor (estable por id). */
