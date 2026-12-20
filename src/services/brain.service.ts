@@ -115,7 +115,7 @@ function loadUnits(platform: string): Unit[] {
 
 /** Lugares que quedan vacíos cuando la cuenta vence (libres + los que no renovaron). */
 function emptyAfter(u: Unit): number {
-  return u.profiles.length - stayersOf(u).length;
+  return u.profiles.length - renewersOf(u).length;
 }
 
 function limaHour(): number {
@@ -125,6 +125,17 @@ function limaHour(): number {
 function stayersOf(u: Unit): Prof[] {
   if (!u.providerDate) return [];
   return u.profiles.filter(p => occupied(p) && !!p.date && p.date > u.providerDate!);
+}
+
+/** Días después del vencimiento de la cuenta que NO justifican pagarla (dic-2026, dueño:
+ *  no se renueva un mes entero por clientes a los que les queda 1–2 días). Esos clientes
+ *  igual se mueven con su fecha si la cuenta no se paga. */
+const RENEW_GRACE_DAYS = 2;
+/** Los que justifican renovar: su fecha pasa el vencimiento de la cuenta por más de 2 días. */
+function renewersOf(u: Unit): Prof[] {
+  if (!u.providerDate) return [];
+  const limit = addDays(u.providerDate, RENEW_GRACE_DAYS);
+  return stayersOf(u).filter(p => p.date! > limit);
 }
 
 /** Perfiles libres que conviene tener para ventas nuevas: lo que se vende en
@@ -284,7 +295,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
 
     // 2a) Cuentas completas (un solo cliente dueño de toda la cuenta): se renuevan si sigue.
     for (const u of units.filter(x => x.policy === "renewOnly" && due(x))) {
-      if (stayersOf(u).length > 0 && !closing(u)) renewList.add(u); else dropList.add(u);
+      if (renewersOf(u).length > 0 && !closing(u)) renewList.add(u); else dropList.add(u);
     }
 
     // 2b) Perfiles (regla del dueño, dic-2026):
@@ -299,7 +310,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       const normal = units.filter(x => x.policy === "normal");
       const dueUnits = normal.filter(due);
       for (const u of dueUnits) {
-        const st = stayersOf(u);
+        const st = renewersOf(u);
         if (st.length > 0 && !closing(u) && emptyAfter(u) < MIN_EMPTY_TO_DROP) renewList.add(u);
         else dropList.add(u);
       }
@@ -391,9 +402,9 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       if (u.action !== "renew") setDecision(u, "renew");
       plan.renew.push({
         accountId: u.id, platform, email: u.email, providerDate: u.providerDate,
-        stayers: stayersOf(u).length, capacity: u.profiles.length, cost,
+        stayers: renewersOf(u).length, capacity: u.profiles.length, cost,
         overdue: !!u.providerDate && u.providerDate < today,
-        reason: renewReason(stayersOf(u), u.profiles.length, u.providerDate),
+        reason: renewReason(renewersOf(u), u.profiles.length, u.providerDate),
       });
     }
     for (const u of dropList) {
@@ -491,7 +502,7 @@ export function brainOverview(): BrainOverview {
     SELECT a.id, a.platform, a.email, a.expires_at, COALESCE(c.provider_cost, '') AS cost,
       (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id) AS capacity,
       (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL)
-         AND COALESCE(p.expires_override, a.expires_at) > a.expires_at) AS stayers
+         AND COALESCE(p.expires_override, a.expires_at) > date(a.expires_at, '+2 days')) AS stayers -- 1–2 días de más no justifican pagar
     FROM access_accounts a
     LEFT JOIN catalog_products c ON UPPER(TRIM(c.platform)) = a.platform
     WHERE a.brain_action = 'renew' AND a.brain_action_for = a.expires_at
@@ -526,7 +537,7 @@ export function brainOverview(): BrainOverview {
     SELECT a.id AS accountId, a.platform, a.email, a.expires_at AS providerDate, COALESCE(c.provider_cost, '') AS cost,
       (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id) AS capacity,
       (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL)
-         AND COALESCE(p.expires_override, a.expires_at) > a.expires_at) AS stayers
+         AND COALESCE(p.expires_override, a.expires_at) > date(a.expires_at, '+2 days')) AS stayers -- 1–2 días de más no justifican pagar
     FROM access_accounts a
     LEFT JOIN catalog_products c ON UPPER(TRIM(c.platform)) = a.platform
     WHERE a.expires_at >= ? AND a.expires_at <= ?
