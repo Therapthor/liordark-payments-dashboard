@@ -10,7 +10,7 @@
 <link rel="preload" href="/fonts/nunito-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/mango-base.css">
-<link rel="stylesheet" href="/css/mango-store.css">
+<link rel="stylesheet" href="/css/mango-store.css?v=20261220b">
 </head>
 <body>
 
@@ -94,6 +94,7 @@
           <span class="checkout-amount" id="renew-amount">S/ 0.00</span>
           <button class="yape-copy-btn yape-copy-btn-amount" id="renew-amount-copy" type="button" aria-label="Copiar monto" title="Copiar monto">📋</button>
         </div>
+        <p class="checkout-countdown" id="renew-countdown" hidden>⏱ Este monto vence en <b id="renew-left">5:00</b></p>
       </div>
       <div class="checkout-ready-body">
         <img id="renew-qr" class="checkout-qr" alt="QR de Yape" hidden>
@@ -102,6 +103,19 @@
           <span class="spinner spinner-sm"></span>
           <span>En cuanto detectemos tu pago, esto se confirma solo — no hace falta que hagas nada más.</span>
         </div>
+      </div>
+    </div>
+
+    <div id="renew-expired" class="checkout-state" hidden>
+      <div class="checkout-reserved-header">
+        <div class="checkout-reserved-icon"><span>⏰</span></div>
+        <h2>Pago cancelado por tiempo de espera</h2>
+      </div>
+      <div class="checkout-reserved-body">
+        <div class="checkout-expired-amount" aria-label="Monto vencido"><s id="renew-expired-amount"></s></div>
+        <p>Este monto ya no es válido. Si ya yapeaste, escríbenos con tu comprobante.</p>
+        <button class="btn-primary btn-block" id="renew-restart" type="button">🔄 Reiniciar pago</button>
+        <button class="btn-ghost btn-block" id="renew-expired-close" type="button">Cerrar</button>
       </div>
     </div>
 
@@ -160,6 +174,7 @@
   </div>
 </div>
 
-<script src="/js/renovar.js?v=20261219a"></script>
+<script src="/js/pay-expiry.js?v=1"></script>
+<script src="/js/renovar.js?v=20261220a"></script>
 </body>
 </html>

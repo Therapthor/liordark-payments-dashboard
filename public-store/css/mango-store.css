@@ -516,11 +516,11 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
 .checkout-countdown { margin: 2px 0 0; font-size: 13px; font-weight: 700; color: var(--muted-2); text-align: center; }
 .checkout-countdown b { font-family: var(--font-display); color: var(--ink); font-variant-numeric: tabular-nums; }
 .checkout-countdown.is-low b { color: var(--coral-ink); }
-#checkout-expired .checkout-reserved-header { background: var(--soft); }
-#checkout-expired .checkout-reserved-header::before { display: none; }
+#checkout-expired .checkout-reserved-header, #renew-expired .checkout-reserved-header { background: var(--soft); }
+#checkout-expired .checkout-reserved-header::before, #renew-expired .checkout-reserved-header::before { display: none; }
 .checkout-expired-amount { text-align: center; font-family: var(--font-display); font-weight: 800; font-size: 28px; color: var(--muted-2); letter-spacing: -0.02em; margin: 2px 0 4px; opacity: .8; }
 .checkout-expired-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 800; color: var(--coral-ink); text-decoration: underline; cursor: pointer; }
-#checkout-expired .btn-primary { min-height: 52px; font-size: 16px; }
+#checkout-expired .btn-primary, #renew-expired .btn-primary { min-height: 52px; font-size: 16px; }
 /* «¡Pago aprobado!» (reserva pagada y confirmada): look verde de éxito */
 #checkout-reserved.is-paid .checkout-reserved-header { background: var(--leaf-soft); }
 #checkout-reserved.is-paid .checkout-reserved-header::before { display: none; }

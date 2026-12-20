@@ -9,7 +9,7 @@ import { db } from "../db/db";
 import { createGuestCheckout, findGuestCheckout, countUnpaidGuestOrders } from "../db/guest-checkout.repository";
 import { paidRenewalRecently, renewalOrderPaid } from "../db/renewal-log.repository";
 import { isBrainPlatform } from "../db/brain-platforms";
-import { pickRenewalProfile, setRenewalTarget } from "../db/renewal-targets.repository";
+import { pickRenewalProfile, setRenewalTarget, markRenewalOrderTime, renewalOrderWindowMs } from "../db/renewal-targets.repository";
 import axios from "axios";
 import { tiktokPixelId } from "./marketing.routes";
 import manguitoRoutes from "./manguito.routes";
@@ -245,6 +245,7 @@ async function createRenewalOrder(o: {
     );
     const orderName = String(response.data.orderName);
     setRenewalTarget(orderName, o.profileId);
+    try { markRenewalOrderTime(orderName); } catch (err) { console.error("renewal_order_times:", err); }
     if (creditUsed > 0 && mine) {
       try { holdCredit(orderName, mine.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
     }
@@ -351,6 +352,15 @@ function renewalCreditInfo(req: any, phone: string, platform: string): { creditB
   return bal > 0 && base > 0 ? { creditBalance: bal, creditBase: base } : {};
 }
 
+// Estado del monto de ESA orden: si ya se pagó gana el pago; si no, cuánto le queda
+// (y payExpired cuando ya venció). Sin orden conocida, no dice nada.
+function renewalOrderState(phone: string, platform: string, orderName: string): Record<string, unknown> {
+  if (!orderName) return {};
+  if (renewalOrderPaid(phone, platform, orderName)) return { orderPaid: true };
+  const left = renewalOrderWindowMs(orderName);
+  return left === null ? {} : { expiresInMs: left, payExpired: left <= 0 };
+}
+
 function renewalAccountInfo(phone: string, platform: string, req?: any, orderName = ""): any {
   const account = listRenewalAccountsByPhone(phone)
     .find(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase());
@@ -369,7 +379,7 @@ function renewalAccountInfo(phone: string, platform: string, req?: any, orderNam
     // del formulario de renovación.
     canRenew: renewableToday(left, account.platform),
     renewalStatus: account.renewalStatus,
-    ...(orderName && renewalOrderPaid(phone, platform, orderName) ? { orderPaid: true } : {}),
+    ...renewalOrderState(phone, platform, orderName),
     ...renewalCreditInfo(req, phone, account.platform),
   };
 }

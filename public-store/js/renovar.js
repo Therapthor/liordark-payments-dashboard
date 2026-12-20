@@ -47,7 +47,7 @@
   }
 
   function showState(id) {
-    ["renew-lookup", "renew-loading", "renew-error", "renew-blocked", "renew-picker", "renew-form", "renew-choose", "renew-ready", "renew-pack", "renew-success"].forEach(s => {
+    ["renew-lookup", "renew-loading", "renew-error", "renew-blocked", "renew-picker", "renew-form", "renew-choose", "renew-ready", "renew-expired", "renew-pack", "renew-success"].forEach(s => {
       document.getElementById(s).hidden = s !== id;
     });
   }
@@ -99,7 +99,7 @@
 
   // El pedido pagado se recuerda: si el cliente cierra la página y vuelve, ve el éxito.
   const orderKey = "renew_order:" + (token || code);
-  function rememberOrder(name) { try { localStorage.setItem(orderKey, JSON.stringify({ name, at: Date.now(), platform: selectedPlatform || "" })); } catch { /* sin almacenamiento */ } }
+  function rememberOrder(name, amount) { try { localStorage.setItem(orderKey, JSON.stringify({ name, amount: String(amount || ""), at: Date.now(), platform: selectedPlatform || "" })); } catch { /* sin almacenamiento */ } }
   function forgetOrder() { try { localStorage.removeItem(orderKey); } catch { /* sin almacenamiento */ } }
   function savedOrder() {
     try {
@@ -125,6 +125,45 @@
   let currentOrder = "";
   let pollFails = 0;
 
+  // ── Vencimiento del monto Yape ──
+  // El servidor manda cuánto le queda (5 min). Al llegar a 0 (o al volver a la
+  // pestaña / reabrir el link) se confirma con el servidor: si el pago llegó
+  // gana el pago; si no, «Pago cancelado por tiempo de espera» + Reiniciar.
+  let payWatch = null;
+  let payAmount = "";
+  let restartFn = null;
+  function stopPayWatch() {
+    if (payWatch) payWatch.stop();
+    payWatch = null;
+    document.getElementById("renew-countdown").hidden = true;
+  }
+  function showPayExpired() {
+    stopPayWatch();
+    stopPolling();
+    forgetOrder();
+    document.getElementById("renew-expired-amount").textContent = payAmount ? "S/ " + payAmount : "";
+    showState("renew-expired");
+  }
+  async function payCheck() {
+    const info = await api(renewBase + "?order=" + encodeURIComponent(currentOrder), { timeout: 15000 });
+    const cur = selectedPlatform ? (info.accounts || []).find(a => a.platform === selectedPlatform) : info;
+    return { paid: !!(cur && cur.orderPaid), expired: !!(cur && cur.payExpired), expiresInMs: cur && cur.expiresInMs };
+  }
+  function armPayExpiry(expiresInMs) {
+    stopPayWatch();
+    const box = document.getElementById("renew-countdown");
+    const left = document.getElementById("renew-left");
+    if (!window.PayExpiry || !(Number(expiresInMs) > 0)) return;
+    box.hidden = false;
+    payWatch = window.PayExpiry.watch({
+      expiresInMs,
+      onTick(ms) { left.textContent = window.PayExpiry.fmt(ms); box.classList.toggle("is-low", ms <= 60000); },
+      check: payCheck,
+      onPaid() { payWatch = null; box.hidden = true; pollOnce(); },
+      onExpired: showPayExpired,
+    });
+  }
+
   async function pollOnce() {
     try {
       const info = await api(renewBase + (currentOrder ? "?order=" + encodeURIComponent(currentOrder) : ""), { timeout: 15000 });
@@ -132,7 +171,9 @@
       const current = selectedPlatform
         ? (info.accounts || []).find(a => a.platform === selectedPlatform)
         : info;
-      if (current && (current.orderPaid || (initialDaysLeft !== null && current.daysLeft > initialDaysLeft))) renewalSuccess(current);
+      if (current && (current.orderPaid || (initialDaysLeft !== null && current.daysLeft > initialDaysLeft))) return renewalSuccess(current);
+      // Gana el pago (arriba); si no llegó y el monto ya venció, se cancela.
+      if (current && current.payExpired && currentOrder) showPayExpired();
     } catch (err) {
       pollFails++;
       // Link vencido o cuenta ya no pendiente tras pagar: se explica en vez de seguir «esperando».
@@ -204,7 +245,9 @@
         body: { clientEmail, clientPassword, platform: selectedPlatform || undefined, ...(useCredit !== undefined ? { useCredit } : {}) },
       });
 
-      if (order.orderName) { currentOrder = String(order.orderName); rememberOrder(currentOrder); }
+      stopPayWatch();
+      restartFn = () => createOrder(clientEmail, clientPassword, useCredit);
+      if (order.orderName) { currentOrder = String(order.orderName); payAmount = String(order.amount || ""); rememberOrder(currentOrder, payAmount); }
       // Pagada entera con saldo: sin Yape; el servidor ya aplicó la renovación.
       if (order.paidWithCredit) {
         forgetOrder();
@@ -235,6 +278,7 @@
 
       showState("renew-ready");
       startPolling();
+      if (currentOrder) armPayExpiry(order.expiresInMs);
     } catch (err) {
       showError(err.message);
     }
@@ -242,6 +286,7 @@
 
   // Ya se sabe qué cuenta renovar (la única del link, o la que el cliente
   // eligió en el picker) — pide correo/contraseña si hace falta y sigue.
+  let currentInfo = null;
   function proceedWithAccount(info) {
     if (info.canRenew === false) {
       showState("renew-blocked");
@@ -249,6 +294,7 @@
     }
 
     initialDaysLeft = info.daysLeft;
+    currentInfo = info;
     document.getElementById("renew-platform-label").textContent = "Renovación — " + (info.platformTag || info.platform);
     document.getElementById("renew-form-label").textContent =
       "Para renovar " + (info.platformTag || info.platform) + " necesitamos estos datos:";
@@ -533,6 +579,15 @@
       if (saved) {
         const mine = info.multi ? (info.accounts || []).find(a => a.orderPaid) : info;
         if (mine && mine.orderPaid) { renewalSuccess(null); return; }
+        // Reabrió el link con un monto que ya venció: «cancelado» + Reiniciar (pide los datos de nuevo si hacen falta).
+        const exp = info.multi ? (info.accounts || []).find(a => a.platform === saved.platform && a.payExpired) : (info.payExpired ? info : null);
+        if (exp) {
+          currentOrder = saved.name; payAmount = saved.amount || "";
+          if (info.multi) selectedPlatform = exp.platform;
+          restartFn = () => proceedWithAccount(exp);
+          showPayExpired();
+          return;
+        }
       }
       if (info.multi) {
         renderPicker(info.accounts);
@@ -546,6 +601,12 @@
     }
   }
 
+  document.getElementById("renew-restart").addEventListener("click", () => {
+    const fn = restartFn;
+    currentOrder = "";
+    if (fn) fn(); else location.reload();
+  });
+  document.getElementById("renew-expired-close").addEventListener("click", () => { location.href = "https://liordark.com"; });
   document.getElementById("renew-error-retry").addEventListener("click", () => { location.reload(); });
   init();
 })();

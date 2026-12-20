@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { payWindowLeftMs } from "../services/pay-window.service";
 
 // ─────────────────────────────────────────────────────────────
 // A QUÉ CUENTA VA CADA RENOVACIÓN
@@ -18,6 +19,25 @@ db.exec(`
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+
+// Hora en que se reservó el monto de cada renovación (para decir cuánto le queda al cliente).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS renewal_order_times (
+    order_name TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+export function markRenewalOrderTime(orderName: string): void {
+  if (!orderName) return;
+  db.prepare(`INSERT OR IGNORE INTO renewal_order_times (order_name) VALUES (?)`).run(orderName);
+}
+
+/** Milisegundos que le quedan al monto de esa renovación (null si no se conoce). */
+export function renewalOrderWindowMs(orderName: string): number | null {
+  const r = db.prepare(`SELECT created_at FROM renewal_order_times WHERE order_name = ?`).get(orderName) as { created_at: string } | undefined;
+  return r ? payWindowLeftMs(r.created_at) : null;
+}
 
 function last9(phone: string): string {
   return String(phone || "").replace(/\D/g, "").slice(-9);
