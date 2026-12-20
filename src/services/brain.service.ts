@@ -166,13 +166,13 @@ function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit, newDate:
           expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL,
           pin_reset_pending = ?, updated_at = datetime('now')
       WHERE id = ?
-    `).run(fromUnit.pinMode && from.clientPhone ? 1 : 0, from.id);
+    `).run(0, from.id); // dic-2026: sin tarea «¿Cambiar PIN?»: el perfil vuelve a venderse directo
   })();
   // Estado en memoria para el resto de la corrida.
   const oldDate = from.date;
   const gift = from.date && newDate && newDate > from.date ? Math.round((Date.parse(newDate) - Date.parse(from.date)) / 86400e3) : 0;
   Object.assign(to, { clientPhone: from.clientPhone, wholesalerId: from.wholesalerId, date: newDate, planMonths: from.planMonths, orderRef: from.orderRef, movedAt: new Date().toISOString() });
-  Object.assign(from, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: fromUnit.pinMode });
+  Object.assign(from, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: false });
   if (gift > 0 && oldDate && newDate) recordGift("mudanza", toUnit.platform, toUnit.id, to.id, oldDate, newDate);
   notifyMoved(to, toUnit, gift);
 }
@@ -227,13 +227,11 @@ function freeExpired(p: Prof, u: Unit): void {
         expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL,
         pin_reset_pending = ?, updated_at = datetime('now')
     WHERE id = ?
-  `).run(u.pinMode && p.clientPhone ? 1 : 0, p.id);
+  `).run(0, p.id); // dic-2026: sin tarea «¿Cambiar PIN?»
   // Sin PIN, quien se fue sabe la contraseña de una cuenta que sigue en uso
   // (ChatGPT/CapCut se cambian de correo cada mes: ahí no hace falta).
-  if (!u.pinMode && u.policy === "normal" && p.clientPhone) {
-    db.prepare(`UPDATE access_accounts SET password_change_pending = 1 WHERE id = ?`).run(u.id);
-  }
-  Object.assign(p, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: u.pinMode && !!p.clientPhone });
+  // dic-2026: el dueño no quiere tareas de «Cambiar contraseña»: el cerebro sigue solo.
+  Object.assign(p, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: false });
 }
 
 function setDecision(u: Unit, action: "renew" | "drop" | ""): void {

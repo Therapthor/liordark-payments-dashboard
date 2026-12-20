@@ -580,7 +580,7 @@ export function releaseProfile(id: number, origin = ""): AccessProfile | null {
   const result = db.prepare(`
     UPDATE access_profiles SET client_phone = '', renewal_status = '', order_ref = '', expires_override = NULL,
       plan_months = NULL, moved_at = NULL,
-      pin_reset_pending = CASE WHEN client_phone != '' AND (SELECT pin_mode FROM access_accounts WHERE id = access_profiles.account_id) = 1 THEN 1 ELSE pin_reset_pending END,
+      pin_reset_pending = 0, -- dic-2026: sin tarea «¿Cambiar PIN?»: se vende directo
       updated_at = datetime('now')
     WHERE id = ?
   `).run(id);
@@ -704,9 +704,7 @@ export function applyRenewalCleanup(accountId: number): { freedCount: number } {
   for (const p of toReset) setProfileRenewal(p.id, "");
 
   db.prepare(`UPDATE access_accounts SET renewal_cleanup_due_at = NULL WHERE id = ?`).run(accountId);
-  if (toFree.length > 0) {
-    db.prepare(`UPDATE access_accounts SET password_change_pending = 1, updated_at = datetime('now') WHERE id = ?`).run(accountId);
-  }
+  // dic-2026: sin tarea «Cambiar contraseña» (pedido del dueño).
   return { freedCount: toFree.length };
 }
 

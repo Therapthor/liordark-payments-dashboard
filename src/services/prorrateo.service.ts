@@ -127,7 +127,7 @@ function prorrateoCore(profileId: number, amount: number, reason: string, batchI
         expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL,
         pin_reset_pending = ?, updated_at = datetime('now')
     WHERE id = ?
-  `).run(prof.pin_mode === 1 ? 1 : 0, profileId);
+  `).run(0, profileId); // dic-2026: sin tarea «¿Cambiar PIN?»
 
   const id = insertProrrateo({
     phone: pv.phone, platform: pv.platform, accountEmail: pv.accountEmail, profileName: pv.profileName,

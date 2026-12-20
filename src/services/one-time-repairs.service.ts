@@ -121,6 +121,13 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
+  // 20-dic-2026 — el dueño quitó las tareas «¿Cambiar PIN?» y «Cambiar contraseña»:
+  // los perfiles que esperaban PIN vuelven a la venta y las cuentas dejan de pedir cambio.
+  once("2026-12-20-sin-tareas-pin-clave", () => {
+    const p = db.prepare(`UPDATE access_profiles SET pin_reset_pending = 0 WHERE pin_reset_pending = 1`).run().changes;
+    const c = db.prepare(`UPDATE access_accounts SET password_change_pending = 0 WHERE password_change_pending = 1`).run().changes;
+    return `${p} perfil(es) vuelven a la venta · ${c} cuenta(s) sin cambio de contraseña pendiente`;
+  });
 }
 
 /** 19-dic-2026 — se quitó el rol «lector»: todas las claves quedan como normales. */
