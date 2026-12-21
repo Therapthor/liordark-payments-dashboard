@@ -1,4 +1,5 @@
 import { db } from "../db/db";
+import { runBrain } from "./brain.service";
 
 // ─────────────────────────────────────────────────────────────
 // REPARACIONES PUNTUALES DE DATOS — corren una sola vez al arrancar el
@@ -123,6 +124,14 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
   // 20-dic-2026 — el dueño quitó las tareas «¿Cambiar PIN?» y «Cambiar contraseña»:
   // los perfiles que esperaban PIN vuelven a la venta y las cuentas dejan de pedir cambio.
+  // 21-dic-2026 — el dueño pidió corregir la corrida de hoy: se corre el cerebro una vez
+  // (igual que «Correr ahora») para que el reacomodo pase a compartir en cuentas usadas a
+  // los clientes de pocos días que quedaron en cuentas nuevas.
+  once("2026-12-21-reacomodo-compartidos", () => {
+    const plan = runBrain("manual");
+    const shared = plan.moves.filter(m => (m.reason || "").includes("compartido")).length;
+    return `${plan.moves.length} mudanza(s) · ${shared} a perfil compartido`;
+  });
   once("2026-12-20-sin-tareas-pin-clave", () => {
     const p = db.prepare(`UPDATE access_profiles SET pin_reset_pending = 0 WHERE pin_reset_pending = 1`).run().changes;
     const c = db.prepare(`UPDATE access_accounts SET password_change_pending = 0 WHERE password_change_pending = 1`).run().changes;
