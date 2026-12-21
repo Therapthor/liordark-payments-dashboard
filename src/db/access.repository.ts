@@ -38,6 +38,8 @@ export type AccessProfile = {
   replacedFrom:    string | null;
   replacedAt:      string | null;
   replacedBy:      string | null;
+  // 🔗 Id del perfil anfitrión si esta fila es un perfil COMPARTIDO por pocos días (cerebro); null = perfil normal.
+  sharedOf:        number | null;
 };
 
 export type AccessAccount = {
@@ -1587,7 +1589,7 @@ export function listSharedProfileChoices(accountId: number): SharedProfileChoice
   if (!acc) return [];
   const rows = db.prepare(`
     SELECT p.profile_name AS name, (p.client_phone = '' AND p.wholesaler_id IS NULL AND p.pin_reset_pending = 0) AS free
-    FROM access_profiles p WHERE p.account_id = ? ORDER BY p.slot_number ASC
+    FROM access_profiles p WHERE p.account_id = ? AND p.shared_of IS NULL ORDER BY p.slot_number ASC
   `).all(accountId) as { name: string; free: number }[];
   const guests = db.prepare(`
     SELECT lower(trim(profile_name)) AS n, COUNT(*) AS c FROM manual_account_overrides
@@ -2200,5 +2202,6 @@ function toProfile(row: any): AccessProfile {
     replacedFrom:    row.replaced_from ?? null,
     replacedAt:      row.replaced_at ?? null,
     replacedBy:      row.replaced_by ?? null,
+    sharedOf:        row.shared_of ?? null,
   };
 }

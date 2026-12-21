@@ -2290,6 +2290,9 @@ button.mp-kpi:active { transform: scale(0.98); }
 .access-badge-paused { background: #fde2dd; color: #b42318; }
 /* 🔄 Reemplazos: de qué cuenta viene el cliente y si lo ve */
 .access-replaced { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; }
+.access-shared-tag { display: inline-block; color: #6a3fb3; background: #efe7ff; border-radius: 999px; padding: 2px 8px; font-size: .85em; overflow-wrap: anywhere; }
+.access-shared-row { background: rgba(106, 63, 179, .05); }
+.access-shared-row td:first-child { padding-left: 18px; }
 .access-replaced-main { color: #2d4fb3; background: #e1e9ff; border-radius: 999px; padding: 2px 8px; overflow-wrap: anywhere; }
 .access-replaced-seen { font-size: 11.5px; border-radius: 999px; padding: 2px 8px; background: var(--mp-soft, #f6efe4); color: var(--mp-ink-2, #6e5638); }
 .access-replaced-seen.ok { background: var(--mp-green-bg, #e3f3e9); color: var(--mp-green-ink, #2e5a41); }

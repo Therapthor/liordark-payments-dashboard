@@ -141,7 +141,7 @@
   function planTags(account) {
     const counts = {};
     for (const p of account.profiles) {
-      if (!p.clientPhone) continue;
+      if (!p.clientPhone || p.sharedOf) continue;
       const k = planLabel(p.planMonths);
       counts[k] = (counts[k] || 0) + 1;
     }
@@ -641,11 +641,15 @@
 
   function renderAccountCard(account, opts) {
     const open = !!(opts && opts.open);
-    const rows = account.profiles.map(p => renderProfileRow(account, p)).join("");
-    const occupiedCount = account.profiles.filter(p => p.clientPhone).length;
+    // 🔗 Las filas compartidas (pocos días) van debajo de su perfil anfitrión y no cuentan en «N/M ocupado(s)».
+    const ownProfiles = account.profiles.filter(p => !p.sharedOf);
+    const sharedProfiles = account.profiles.filter(p => p.sharedOf);
+    const rows = ownProfiles.map(p => renderProfileRow(account, p) + sharedProfiles.filter(s => s.sharedOf === p.id).map(s => renderProfileRow(account, s)).join("")).join("")
+      + sharedProfiles.filter(s => !ownProfiles.some(p => p.id === s.sharedOf)).map(s => renderProfileRow(account, s)).join("");
+    const occupiedCount = ownProfiles.filter(p => p.clientPhone).length;
     const accountAttr = JSON.stringify(account).replace(/"/g, "&quot;");
     const occupancyLabel = account.hasProfiles
-      ? `${occupiedCount}/${account.profiles.length} ocupado(s)`
+      ? `${occupiedCount}/${ownProfiles.length} ocupado(s)`
       : (occupiedCount > 0 ? "🔒 Ocupada" : "🟢 Libre");
 
     return `
@@ -755,7 +759,13 @@
 
     const cells = [];
     const pinTxt = account.pinMode && p.pin ? ` <span class="access-pin">🔐 ${escapeHtml(p.pin)}</span>` : "";
-    if (account.hasProfiles) cells.push(`<td>${escapeHtml(p.profileName || ("Perfil " + p.slotNumber))}${pinTxt}</td>`);
+    if (account.hasProfiles) {
+      const nm = p.profileName || ("Perfil " + p.slotNumber);
+      const until = p.clientExpiresAt ? " · hasta " + p.clientExpiresAt.slice(8, 10) + "/" + p.clientExpiresAt.slice(5, 7) : "";
+      cells.push(p.sharedOf
+        ? `<td><span class="access-shared-tag" title="Le quedan pocos días: comparte este perfil hasta que termine su suscripción. Al vencer, la fila desaparece.">🔗 Compartido con ${escapeHtml(nm)}${until}</span>${pinTxt}</td>`
+        : `<td>${escapeHtml(nm)}${pinTxt}</td>`);
+    }
     // Cerebro: debajo del celular, la fecha propia del cliente y su plan.
     let clientCell = occupied ? escapeHtml(p.clientPhone) : `<span class="text-muted">${p.pinResetPending && account.pinMode ? "Libre · ¿cambiar PIN?" : "Libre"}</span>`;
     if (occupied && account.brain && p.clientExpiresAt) {
@@ -768,7 +778,7 @@
     cells.push(`<td>${occupied ? (account.brain ? `<button class="row-action" data-act="extend" data-ctx="${ctx}" title="Renovación cobrada a mano: sumar días a este cliente">➕30</button>` : renderRenewalButton(p)) : ""}</td>`);
     cells.push(`<td class="access-row-actions">${actions}</td>`);
 
-    const rowClass = wholesaleOwned ? ` class="profile-row-wholesale"` : "";
+    const rowClass = p.sharedOf ? ` class="access-shared-row"` : wholesaleOwned ? ` class="profile-row-wholesale"` : "";
     return `<tr data-profile-id="${p.id}"${rowClass}>${cells.join("")}</tr>`;
   }
 
@@ -1053,7 +1063,7 @@
   function pinLen(platform) { return /amazon|prime/i.test(String(platform || "")) ? 5 : 4; }
 
   function renderPinBar(account) {
-    const profiles = [...(account.profiles || [])].sort((a, b) => a.slotNumber - b.slotNumber);
+    const profiles = [...(account.profiles || [])].filter(p => !p.sharedOf).sort((a, b) => a.slotNumber - b.slotNumber);
     const missing = profiles.filter(p => !p.pin).length;
     const pins = profiles.map(p => p.pin || "-").join(" ");
     const data = `data-account-id="${account.id}" data-count="${profiles.length}" data-missing="${missing}" data-len="${pinLen(account.platform)}" data-pins="${escapeHtml(pins)}"`;

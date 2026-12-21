@@ -635,6 +635,20 @@ db.exec(`
     UPDATE access_profiles SET replaced_from = NULL, replaced_at = NULL, replaced_by = NULL WHERE id = NEW.id;
   END;
 `);
+// 🔗 Perfil COMPARTIDO (cerebro, dic-2026): a un cliente con pocos días no se le da
+// un perfil de cuenta nueva; comparte el perfil de otro cliente (anfitrión) en una
+// cuenta usada. shared_of = id del perfil anfitrión. Al liberarse, la fila se BORRA
+// (nunca vuelve al stock): cubre cerebro, panel y limpiezas.
+ensureColumn("access_profiles", "shared_of", "shared_of INTEGER");
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_access_profiles_shared ON access_profiles(shared_of);
+  CREATE TRIGGER IF NOT EXISTS trg_shared_profile_freed
+  AFTER UPDATE ON access_profiles
+  WHEN NEW.shared_of IS NOT NULL AND NEW.client_phone = '' AND NEW.wholesaler_id IS NULL
+  BEGIN
+    DELETE FROM access_profiles WHERE id = NEW.id;
+  END;
+`);
 ensureColumn("access_accounts", "pin_mode",          "pin_mode INTEGER NOT NULL DEFAULT 0");
 // ⏸ Venta en pausa: la cuenta tiene problemas — no se ofrece (tienda, bot,
 // mayoristas, combos, cerebro); sus clientes actuales siguen igual.

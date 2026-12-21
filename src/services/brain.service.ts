@@ -3,7 +3,7 @@ import path from "path";
 import { db } from "../db/db";
 import {
   brainPlatforms, isRotatePlatform, isBrainPlatform, isSingleBrainPlatform, limaToday, addDays, invalidateBrainPlatforms,
-  alignRank, recordGift,
+  alignRank, recordGift, daysBetweenISO,
 } from "../db/brain-platforms";
 import { pickBestFit, fitInfo } from "../db/best-fit";
 import { refreshAutoFloors, planFloorDays, listFloorInfos, usesSellFloor, type FloorInfo } from "../db/sell-floor";
@@ -43,6 +43,10 @@ const LAST_CALL_HOUR_LIMA = 21;
 // Piso de venta por plataforma (28 o 25 días, db/sell-floor.ts): el mismo en la venta, los conteos y el plan de stock.
 const RESERVE_MIN = 2;           // perfiles libres mínimos por plataforma para ventas nuevas
 const PROVIDER_PERIOD_DAYS = 30;
+// Regla del dueño: a un cliente al que le quedan pocos días (≤ 5) no se le gasta un perfil de cuenta nueva:
+// comparte el perfil de otro cliente en una cuenta usada hasta que termine su suscripción.
+const SHARE_MAX_DAYS = 5;
+const REARRANGE_DAYS = 3; // «reacomodo»: mudanzas de los últimos 3 días
 
 type Policy = "normal" | "renewOnly" | "rotate";
 
@@ -50,6 +54,7 @@ type Prof = {
   id: number; accountId: number; slot: number; name: string; pin: string; pinPending: boolean;
   clientPhone: string; wholesalerId: number | null; seen: number; orderRef: string;
   date: string | null; planMonths: number | null; movedAt: string | null;
+  sharedOf: number | null; replacedBy: string;
   reminders: { r: string | null; s: string | null; e: string | null; d3: string | null; d1: string | null };
 };
 
@@ -57,6 +62,8 @@ type Unit = {
   id: number; platform: string; email: string; password: string; providerDate: string | null;
   hasProfiles: boolean; pinMode: boolean; paused: boolean; action: string; actionFor: string | null;
   profiles: Prof[]; policy: Policy;
+  /** Filas «compartidas» (perfil de otro cliente): no cuentan en la capacidad ni para renovar. */
+  shared: Prof[];
 };
 
 export type BrainRenew = {
@@ -98,17 +105,20 @@ function loadUnits(platform: string): Unit[] {
   `);
   const rotate = isRotatePlatform(platform);
   return accounts.map(a => {
-    const profiles: Prof[] = (profStmt.all(a.id) as any[]).map(r => ({
+    const all: Prof[] = (profStmt.all(a.id) as any[]).map(r => ({
       id: r.id, accountId: r.account_id, slot: r.slot_number, name: r.profile_name ?? "", pin: r.pin ?? "",
       pinPending: r.pin_reset_pending === 1, clientPhone: r.client_phone ?? "", wholesalerId: r.wholesaler_id ?? null,
       seen: r.seen_by_wholesaler ?? 1, orderRef: r.order_ref ?? "", date: r.client_date ?? null,
       planMonths: r.plan_months ?? null, movedAt: r.moved_at ?? null,
+      sharedOf: r.shared_of ?? null, replacedBy: r.replaced_by ?? "",
       reminders: { r: r.reminder_sent_at, s: r.sms_reminder_sent_at, e: r.expiry_notified_at, d3: r.email_reminder_3d_sent_at, d1: r.email_reminder_1d_sent_at },
     }));
+    const profiles = all.filter(x => x.sharedOf === null);
+    const shared = all.filter(x => x.sharedOf !== null);
     return {
       id: a.id, platform: a.platform, email: a.email, password: a.password, providerDate: a.expires_at ?? null,
       hasProfiles: a.has_profiles === 1, pinMode: a.pin_mode === 1, paused: a.sale_paused === 1, action: a.brain_action ?? "", actionFor: a.brain_action_for ?? null,
-      profiles, policy: rotate ? "rotate" : a.has_profiles === 1 ? "normal" : "renewOnly",
+      profiles, shared, policy: rotate ? "rotate" : a.has_profiles === 1 ? "normal" : "renewOnly",
     } as Unit;
   });
 }
@@ -125,6 +135,11 @@ function limaHour(): number {
 function stayersOf(u: Unit): Prof[] {
   if (!u.providerDate) return [];
   return u.profiles.filter(p => occupied(p) && !!p.date && p.date > u.providerDate!);
+}
+/** Los que hay que mover si la cuenta no se paga: los que siguen + los que comparten perfil en ella. */
+function movingOf(u: Unit): Prof[] {
+  if (!u.providerDate) return [];
+  return [...stayersOf(u), ...u.shared.filter(p => occupied(p) && !!p.date && p.date > u.providerDate!)];
 }
 
 /** Días después del vencimiento de la cuenta que NO justifican pagarla (dic-2026, dueño:
@@ -184,6 +199,7 @@ function moveClient(from: Prof, fromUnit: Unit, to: Prof, toUnit: Unit, newDate:
   const gift = from.date && newDate && newDate > from.date ? Math.round((Date.parse(newDate) - Date.parse(from.date)) / 86400e3) : 0;
   Object.assign(to, { clientPhone: from.clientPhone, wholesalerId: from.wholesalerId, date: newDate, planMonths: from.planMonths, orderRef: from.orderRef, movedAt: new Date().toISOString() });
   Object.assign(from, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: false });
+  if (from.sharedOf !== null) fromUnit.shared = fromUnit.shared.filter(x => x !== from); // su fila se borra sola (trigger)
   if (gift > 0 && oldDate && newDate) recordGift("mudanza", toUnit.platform, toUnit.id, to.id, oldDate, newDate);
   notifyMoved(to, toUnit, gift);
 }
@@ -215,7 +231,9 @@ function movedDetail(p: Prof, u: Unit, gift = 0): string {
     (u.hasProfiles && p.name ? `\n👤 Perfil: ${p.name}` : "") +
     (u.pinMode && p.pin ? `\n🔐 PIN: ${p.pin}` : "") +
     (gift > 0 ? `\n📅 Tu nueva fecha: ${ddmmyyyy(p.date)} (+${gift} día(s) de regalo 🎁)` : `\n📅 Tu fecha sigue igual: ${ddmmyyyy(p.date)}`) +
-    `\n\nTe pasamos a otra cuenta para darte un mejor servicio. Tus días se mantienen. 😊`;
+    (p.sharedOf !== null
+      ? `\n\nComo te quedan pocos días, usarás el perfil «${p.name}» de esta cuenta hasta que termine tu suscripción. 😊`
+      : `\n\nTe pasamos a otra cuenta para darte un mejor servicio. Tus días se mantienen. 😊`);
 }
 
 function notifyMoved(p: Prof, u: Unit, gift = 0): void {
@@ -243,7 +261,70 @@ function freeExpired(p: Prof, u: Unit): void {
   // (ChatGPT/CapCut se cambian de correo cada mes: ahí no hace falta).
   // dic-2026: el dueño no quiere tareas de «Cambiar contraseña»: el cerebro sigue solo.
   Object.assign(p, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: false });
+  if (p.sharedOf !== null) u.shared = u.shared.filter(x => x !== p); // la fila compartida se borra sola (trigger)
 }
+
+// ── Perfiles compartidos (pocos días) ──
+
+/** Anfitrión: perfil OCUPADO de una cuenta USADA (no nueva) que cubre la fecha del cliente. */
+function findHost(platform: string, p: Prof, from: Unit, units: Unit[], dropList: Set<Unit>, renewList: Set<Unit>,
+  today: string, tomorrow: string, dayAfter: string): { host: Prof; unit: Unit } | null {
+  if (!p.date) return null;
+  let best: { host: Prof; unit: Unit; k1: number; k2: number } | null = null;
+  for (const t of units) {
+    if (t.id === from.id || t.policy !== "normal" || !t.hasProfiles || t.paused || dropList.has(t) || !t.providerDate) continue;
+    // Misma regla que el resto de mudanzas: nunca a una que vence pronto sin renovar.
+    if (!(t.providerDate > dayAfter || (renewList.has(t) && t.providerDate > tomorrow))) continue;
+    const fit = fitInfo(platform, { accountId: t.id, providerDate: t.providerDate, inUse: true, renewing: renewList.has(t) }, p.date, today);
+    if (fit.isNew || !fit.covers) continue;
+    for (const h of t.profiles) {
+      if (h.sharedOf !== null || h.clientPhone === "" || !h.date || h.date < p.date) continue;
+      if (t.shared.some(x => x.sharedOf === h.id)) continue; // máximo 1 compartido por anfitrión
+      const k1 = Math.max(0, fit.excessDays ?? 0), k2 = daysBetweenISO(p.date, h.date);
+      if (!best || k1 < best.k1 || (k1 === best.k1 && (k2 < best.k2 || (k2 === best.k2 && h.id < best.host.id)))) best = { host: h, unit: t, k1, k2 };
+    }
+  }
+  return best ? { host: best.host, unit: best.unit } : null;
+}
+
+/** El cliente pasa a COMPARTIR el perfil del anfitrión (fila nueva); su perfil viejo se libera. */
+function shareClient(from: Prof, fromUnit: Unit, host: Prof, hostUnit: Unit): Prof {
+  const date = from.date;
+  const id = db.transaction(() => {
+    const slot = (db.prepare(`SELECT COALESCE(MAX(slot_number), 99) + 1 AS n FROM access_profiles WHERE account_id = ? AND slot_number >= 100`).get(hostUnit.id) as { n: number }).n;
+    const r = db.prepare(`
+      INSERT INTO access_profiles (account_id, slot_number, profile_name, pin, client_phone, order_ref, wholesaler_id, seen_by_wholesaler,
+        expires_override, plan_months, moved_at, replaced_from, replaced_at, replaced_by, shared_of,
+        reminder_sent_at, sms_reminder_sent_at, expiry_notified_at, email_reminder_3d_sent_at, email_reminder_1d_sent_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, datetime('now'), 'cerebro', ?, ?, ?, ?, ?, ?)
+    `).run(hostUnit.id, slot, host.name, host.pin, from.clientPhone, from.orderRef, from.wholesalerId, from.wholesalerId === null ? 1 : 0,
+      date, from.planMonths, fromUnit.email + (fromUnit.hasProfiles && from.name ? " · " + from.name : ""), host.id,
+      from.reminders.r, from.reminders.s, from.reminders.e, from.reminders.d3, from.reminders.d1);
+    db.prepare(`
+      UPDATE access_profiles
+      SET client_phone = '', order_ref = '', renewal_status = '', wholesaler_id = NULL, expires_override = NULL,
+          plan_months = NULL, moved_at = NULL, reminder_sent_at = NULL, sms_reminder_sent_at = NULL,
+          expiry_notified_at = NULL, email_reminder_3d_sent_at = NULL, email_reminder_1d_sent_at = NULL,
+          pin_reset_pending = 0, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(from.id);
+    return Number(r.lastInsertRowid);
+  })();
+  const row: Prof = {
+    id, accountId: hostUnit.id, slot: 0, name: host.name, pin: host.pin, pinPending: false,
+    clientPhone: from.clientPhone, wholesalerId: from.wholesalerId, seen: from.wholesalerId === null ? 1 : 0, orderRef: from.orderRef,
+    date, planMonths: from.planMonths, movedAt: new Date().toISOString(), sharedOf: host.id, replacedBy: "cerebro",
+    reminders: { ...from.reminders },
+  };
+  hostUnit.shared.push(row);
+  Object.assign(from, { clientPhone: "", wholesalerId: null, date: null, planMonths: null, orderRef: "", pinPending: false });
+  if (from.sharedOf !== null) fromUnit.shared = fromUnit.shared.filter(x => x !== from);
+  notifyMoved(row, hostUnit, 0);
+  return row;
+}
+
+/** Días que le quedan al cliente (negativo si ya pasó); null sin fecha. */
+const daysLeftOf = (p: Prof, today: string): number | null => (p.date ? daysBetweenISO(today, p.date) : null);
 
 function setDecision(u: Unit, action: "renew" | "drop" | ""): void {
   db.prepare(`UPDATE access_accounts SET brain_action = ?, brain_action_for = ? WHERE id = ?`)
@@ -272,7 +353,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
 
     // 1) Clientes cuya fecha ya pasó → perfil libre.
     let expiredCount = 0;
-    for (const u of units) for (const p of u.profiles) {
+    for (const u of units) for (const p of [...u.profiles, ...u.shared]) {
       // Solo clientes de verdad: el stock reservado a un mayorista sigue a la cuenta.
       if (p.clientPhone && p.date && p.date < today) { freeExpired(p, u); expiredCount++; }
     }
@@ -345,13 +426,13 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         renewList.delete(u); dropList.add(u);
         for (const p of st) juntados.add(p);
       }
-      for (const u of [...dropList].filter(x => x.policy === "normal")) for (const p of stayersOf(u)) movers.push({ p, u });
+      for (const u of [...dropList].filter(x => x.policy === "normal")) for (const p of movingOf(u)) movers.push({ p, u });
     }
 
     // 2c) ChatGPT / CapCut: nunca se renuevan, quien sigue pasa a otro correo.
     for (const u of units.filter(x => x.policy === "rotate" && due(x))) {
       dropList.add(u);
-      for (const p of stayersOf(u)) movers.push({ p, u });
+      for (const p of movingOf(u)) movers.push({ p, u });
     }
 
     // 3) Mover. Primero los de plan largo y los que más días tienen.
@@ -372,6 +453,22 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       const bestUnit = pickBestFit(platform, cands, p.date, today)?.unit;
       const bestQ = bestUnit ? bestUnit.profiles.filter(isFree).sort((x, y) => (Number(x.pinPending) - Number(y.pinPending)) || x.slot - y.slot)[0] : undefined;
       const pick = bestUnit && bestQ ? { q: bestQ, t: bestUnit } : undefined;
+      // Pocos días (≤ 5) y el mejor destino es una cuenta NUEVA (o no hay): comparte el perfil de otro cliente en una cuenta usada.
+      const left = daysLeftOf(p, today);
+      const destNew = !!bestUnit && fitInfo(platform, cands.find(c => c.unit === bestUnit)!, p.date, today).isNew;
+      if ((!pick || destNew) && left !== null && left <= SHARE_MAX_DAYS) {
+        const h = findHost(platform, p, u, units, dropList, renewList, today, tomorrow, dayAfter);
+        if (h) {
+          const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
+          shareClient(p, u, h.host, h.unit);
+          plan.moves.push({
+            platform, clientPhone: snapshot.phone, wholesalerId: snapshot.wid, date: snapshot.date,
+            fromEmail: u.email, toEmail: h.unit.email, toAccountId: h.unit.id, profileName: h.host.name,
+            reason: "compartido (pocos días)",
+          });
+          continue;
+        }
+      }
       if (pick) {
         const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
         moveClient(p, u, pick.q, pick.t, snapshot.date);
@@ -395,6 +492,31 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         freeExpired(p, u);
       }
       // Si no, espera a la próxima corrida (mañana se liberan lugares).
+    }
+
+    // 3b) «Reacomodo»: clientes que el cerebro mudó en los últimos 3 días a una cuenta NUEVA y les
+    // quedan ≤ 5 días → pasan a compartir perfil en una cuenta usada (si hay anfitrión; si no, se quedan).
+    const sinceMs = Date.now() - REARRANGE_DAYS * 86400e3;
+    for (const t of units) {
+      if (t.policy !== "normal" || !t.hasProfiles || !t.providerDate) continue;
+      for (const p of [...t.profiles]) {
+        if (!p.clientPhone && p.wholesalerId === null) continue;
+        if (p.replacedBy !== "cerebro" || !p.movedAt || !p.date || p.date < today) continue;
+        const ts = Date.parse(p.movedAt.includes("T") ? p.movedAt : p.movedAt.replace(" ", "T") + "Z");
+        if (!(ts >= sinceMs)) continue;
+        const left = daysLeftOf(p, today);
+        if (left === null || left > SHARE_MAX_DAYS) continue;
+        if (!fitInfo(platform, { accountId: t.id, providerDate: t.providerDate, inUse: true, renewing: renewList.has(t) }, p.date, today).isNew) continue;
+        const h = findHost(platform, p, t, units, dropList, renewList, today, tomorrow, dayAfter);
+        if (!h) continue;
+        const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
+        shareClient(p, t, h.host, h.unit);
+        plan.moves.push({
+          platform, clientPhone: snapshot.phone, wholesalerId: snapshot.wid, date: snapshot.date,
+          fromEmail: t.email, toEmail: h.unit.email, toAccountId: h.unit.id, profileName: h.host.name,
+          reason: "compartido (pocos días)",
+        });
+      }
     }
 
     // Una cuenta que se renueva para no cortarle a alguien no puede quedar marcada para vencer.
@@ -500,8 +622,8 @@ export function brainOverview(): BrainOverview {
   const today = limaToday();
   const rows = db.prepare(`
     SELECT a.id, a.platform, a.email, a.expires_at, COALESCE(c.provider_cost, '') AS cost,
-      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id) AS capacity,
-      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL)
+      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.shared_of IS NULL) AS capacity,
+      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.shared_of IS NULL AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL)
          AND COALESCE(p.expires_override, a.expires_at) > date(a.expires_at, '+2 days')) AS stayers -- 1–2 días de más no justifican pagar
     FROM access_accounts a
     LEFT JOIN catalog_products c ON UPPER(TRIM(c.platform)) = a.platform
@@ -535,8 +657,8 @@ export function brainOverview(): BrainOverview {
   // adelante. El cerebro decide la víspera (10 pm) si se paga o se mueve.
   const upcoming = (db.prepare(`
     SELECT a.id AS accountId, a.platform, a.email, a.expires_at AS providerDate, COALESCE(c.provider_cost, '') AS cost,
-      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id) AS capacity,
-      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL)
+      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.shared_of IS NULL) AS capacity,
+      (SELECT COUNT(*) FROM access_profiles p WHERE p.account_id = a.id AND p.shared_of IS NULL AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL)
          AND COALESCE(p.expires_override, a.expires_at) > date(a.expires_at, '+2 days')) AS stayers -- 1–2 días de más no justifican pagar
     FROM access_accounts a
     LEFT JOIN catalog_products c ON UPPER(TRIM(c.platform)) = a.platform
