@@ -122,6 +122,11 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
+  // 22-dic-2026 — VIX cuesta 1 USDT la cuenta de 5 (antes figuraba 0.8).
+  once("2026-12-22-vix-costo-1", () => {
+    const n = db.prepare(`UPDATE catalog_products SET provider_cost = '1' WHERE UPPER(TRIM(platform)) = 'VIX' AND provider_cost IN ('', '0.8')`).run().changes;
+    return n ? "VIX: costo de proveedor 1 USDT" : "VIX: costo editado en el panel, no se toca";
+  });
   // 20-dic-2026 — el dueño quitó las tareas «¿Cambiar PIN?» y «Cambiar contraseña»:
   // los perfiles que esperaban PIN vuelven a la venta y las cuentas dejan de pedir cambio.
   // 21-dic-2026 — el dueño pidió corregir la corrida de hoy: se corre el cerebro una vez

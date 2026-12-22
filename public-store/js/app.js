@@ -996,6 +996,8 @@
   function productDesc(p, kind) {
     return kind === "combo"
       ? p.items.map(i => i.quantity > 1 ? `${i.platform} x${i.quantity}` : i.platform).join("\n")
+      // Con planes, la duración la elige el cliente: se quita la línea suelta «1 mes».
+      : Array.isArray(p.plans) ? String(p.description || "").split(/\r?\n/).filter(l => !/^[^a-z0-9]*(1|un)\s*mes[^a-z0-9]*$/i.test(l)).join("\n")
       : p.description;
   }
 
@@ -1148,6 +1150,21 @@
   }
   /** Precio de 1 mes que se cobra hoy (texto, 2 decimales como el catálogo). */
   function effPrice(p) { const pr = promoLive(p); return pr ? pr.price : p.price; }
+  /** Cuánto se ahorra con un plan largo frente a comprar mes a mes HOY (si el
+   *  1.er mes está en promo, esa rebaja también se cuenta: nunca se exagera). */
+  function planSaving(p, pl) {
+    const num = (v) => parseFloat(String(v).replace(",", ".")) || 0;
+    const base = num(p.price), total = num(pl.price), n = Number(pl.months);
+    if (!(n > 1) || !base || !total) return null;
+    const monthly = num(effPrice(p)) + base * (n - 1);
+    const amount = Math.round((monthly - total) * 100) / 100;
+    const pct = Math.round((amount / monthly) * 100);
+    return amount > 0 && pct >= 1 ? { pct, amount, monthly, perMonth: total / n } : null;
+  }
+  function bestSavingPct(p) {
+    return Array.isArray(p.plans) ? p.plans.reduce((m, pl) => Math.max(m, (planSaving(p, pl) || { pct: 0 }).pct), 0) : 0;
+  }
+  const soles = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
   function pad2(n) { return String(n).padStart(2, "0"); }
   function promoTimerText(pr) {
     if (pr.mode === "stock") return pr.left != null ? "Quedan " + pr.left : "Hasta agotar stock";
@@ -1366,6 +1383,7 @@
     const pr = kind === "platform" && !outOfStock ? promoLive(p) : null;
     const shown = pr ? pr.price : p.price;
     const cp = kind === "platform" && !outOfStock ? creditPrice(shown) : null;
+    const savePct = kind === "platform" && !outOfStock ? bestSavingPct(p) : 0;
     const stockHtml = outOfStock
       ? `<span class="product-stock product-stock-out">${CLOCK_SVG}Subiendo stock</span>`
       : '<span class="product-stock"><i></i>Disponible</span>';
@@ -1381,6 +1399,7 @@
         <div class="product-body">
           <span class="product-title">${escapeHtml(title)}</span>
           ${stockHtml}
+          ${savePct ? `<span class="save-chip">Ahorra hasta ${savePct}%</span>` : ""}
           ${pr ? promoTimerHtml(pr, "promo-timer-card") + promoBarHtml(pr) : ""}
           ${cp ? `<span class="credit-chip">${cp.full ? "🥭 Pagas con tu saldo" : "🥭 −S/ " + cp.used.toFixed(2) + " con tu saldo"}</span>` : ""}
           <div class="product-buy-row">
@@ -1954,6 +1973,12 @@
       el.innerHTML = pr
         ? `<s class="promo-old">S/ ${escapeHtml(base)}</s> <b class="promo-new">S/ ${escapeHtml(pr.price)}</b> <span class="promo-flag">🔥 Promo</span>` + `<span class="promo-detail-timer">${promoTimerHtml(pr, "promo-timer-card")}</span>`
         : "S/ " + escapeHtml(base);
+      const pl = kind === "platform" && Array.isArray(item.plans) ? item.plans.find(x => x.months === months) : null;
+      const sv = pl ? planSaving(item, pl) : null;
+      if (sv) {
+        el.innerHTML = `<s class="promo-old">S/ ${soles(sv.monthly)}</s> S/ ${escapeHtml(base)} <span class="save-flag">−${sv.pct}%</span>`
+          + `<span class="detail-saving">Ahorras S/ ${soles(sv.amount)} · S/ ${soles(Math.round(sv.perMonth * 100) / 100)} al mes</span>`;
+      }
     };
     setDetailPrice(item.price, 0);
 
@@ -1964,10 +1989,14 @@
     plansBox.hidden = !plans;
     const renderPlans = () => {
       if (!plans) return;
-      document.getElementById("detail-plans-grid").innerHTML = plans.map(pl => `
+      document.getElementById("detail-plans-grid").innerHTML = plans.map(pl => {
+        const sv = planSaving(item, pl);
+        return `
         <button type="button" class="detail-plan${pl.months === selectedPlan.months ? " active" : ""}" data-months="${pl.months}">
-          <b>${escapeHtml(pl.label)}</b><span>S/ ${escapeHtml(pl.price)}</span>
-        </button>`).join("");
+          <b>${escapeHtml(pl.label)}${sv ? ` <i class="save-flag">−${sv.pct}%</i>` : ""}</b><span>S/ ${escapeHtml(pl.price)}</span>
+          ${sv ? `<small class="detail-plan-save">Ahorras S/ ${soles(sv.amount)}</small>` : ""}
+        </button>`;
+      }).join("");
       setDetailPrice(selectedPlan.price, selectedPlan.months);
     };
     renderPlans();

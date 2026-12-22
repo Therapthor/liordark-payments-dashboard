@@ -713,7 +713,7 @@ export function markProviderRenewed(accountId: number): { ok: true; expiresAt: s
 
 const DEFAULT_PROVIDER_COST: Record<string, string> = {
   "NETFLIX PREMIUN": "10", "CRUNCHYROLL": "1.5", "AMAZON": "1.5", "HBO": "2", "PARAMOUNT": "4.5",
-  "DISNEY+ PLUS": "3.8", "DISNEY PREMIUN CON ESPN": "8", "CHATGPT": "11", "CAPCUT PRO": "2", "VIX": "0.8", "SPOTIFY PREMIUN": "2",
+  "DISNEY+ PLUS": "3.8", "DISNEY PREMIUN CON ESPN": "8", "CHATGPT": "11", "CAPCUT PRO": "2", "VIX": "1", "SPOTIFY PREMIUN": "2",
 };
 
 /** Quita el «Pagar» de cuentas sin clientes que sigan (decisiones de antes

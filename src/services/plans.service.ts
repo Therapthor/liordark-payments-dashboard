@@ -47,6 +47,9 @@ const PARAMOUNT_PLANS:   PlanOption[] = [plan(1, 5, null), plan(3, 13, false), p
 const DISNEY_ESPN_PLANS: PlanOption[] = [plan(1, 15, null), plan(3, 35, false), plan(6, 65, false), plan(12, 120, false)];
 // Disney+ Plus (3.8 USDT la cuenta de 5): mismo escalón que Prime/HBO (−17/−25/−33 %).
 const DISNEY_PLUS_PLANS: PlanOption[] = [plan(1, 10, null), plan(3, 25, false), plan(6, 45, false), plan(12, 80, false)];
+// VIX (1 USDT al mes la cuenta de 5 perfiles): −17 / −28 / −33 % por mes.
+// Todos los planes dejan ganancia desde 2 clientes por cuenta.
+const VIX_PLANS:         PlanOption[] = [plan(1, 3, null), plan(3, 7.5, false), plan(6, 13, false), plan(12, 24, false)];
 // Spotify (2 USDT la cuenta individual, se paga mes a mes): margen chico,
 // descuentos chicos (−8/−12/−17 %).
 const SPOTIFY_PLANS:     PlanOption[] = [plan(1, 12, null), plan(3, 33, false), plan(6, 63, false), plan(12, 120, false)];
@@ -68,6 +71,7 @@ export function plansFor(platform: string | null | undefined): PlanOption[] | nu
   if (/disney/i.test(p))      return DISNEY_PLUS_PLANS;
   if (/spotify/i.test(p))     return SPOTIFY_PLANS;
   if (/adobe/i.test(p))       return ADOBE_PLANS;
+  if (/\bvix\b/i.test(p))     return VIX_PLANS;
   return null;
 }
 
