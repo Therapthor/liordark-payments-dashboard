@@ -426,16 +426,12 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
 .detail-plan.active { border-color: var(--mango-deep); background: var(--chip-bg); box-shadow: none; }
 .detail-plan b { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; }
 .save-flag {
-  display: inline-block; background: var(--leaf); color: #fff; font: 800 11.5px/1 var(--font-body);
+  display: inline-block; background: #F5A30A; color: #2A1A05; font: 800 11.5px/1 var(--font-body);
   letter-spacing: 0; padding: 4px 7px; border-radius: 999px; vertical-align: middle; white-space: nowrap;
 }
-.detail-plan-save { font-size: 12px; font-weight: 800; color: var(--leaf-ink); }
+.detail-plan-save { font-size: 12.5px; font-weight: 800; color: #8A5600; }
 #detail-price > .promo-old { font-size: 18px; }
-.detail-saving { display: block; margin-top: 6px; font: 800 13px/1.35 var(--font-body); letter-spacing: 0; color: var(--leaf-ink); }
-.save-chip {
-  align-self: flex-start; margin-top: 2px; padding: 4px 8px; border-radius: 9px;
-  background: var(--leaf-soft); color: var(--leaf-ink); font-size: 11.5px; font-weight: 800; line-height: 1.25;
-}
+.detail-saving { display: block; margin-top: 6px; font: 800 13.5px/1.35 var(--font-body); letter-spacing: 0; color: #8A5600; }
 .detail-reserve-note, #product-detail-modal .detail-reserve-note {
   background: var(--chip-bg); color: var(--chip-ink); font-weight: 700; font-size: 13px;
   border-radius: 14px; padding: 10px 12px; margin: 12px 0 0;

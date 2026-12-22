@@ -1161,9 +1161,6 @@
     const pct = Math.round((amount / monthly) * 100);
     return amount > 0 && pct >= 1 ? { pct, amount, monthly, perMonth: total / n } : null;
   }
-  function bestSavingPct(p) {
-    return Array.isArray(p.plans) ? p.plans.reduce((m, pl) => Math.max(m, (planSaving(p, pl) || { pct: 0 }).pct), 0) : 0;
-  }
   const soles = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
   function pad2(n) { return String(n).padStart(2, "0"); }
   function promoTimerText(pr) {
@@ -1383,7 +1380,6 @@
     const pr = kind === "platform" && !outOfStock ? promoLive(p) : null;
     const shown = pr ? pr.price : p.price;
     const cp = kind === "platform" && !outOfStock ? creditPrice(shown) : null;
-    const savePct = kind === "platform" && !outOfStock ? bestSavingPct(p) : 0;
     const stockHtml = outOfStock
       ? `<span class="product-stock product-stock-out">${CLOCK_SVG}Subiendo stock</span>`
       : '<span class="product-stock"><i></i>Disponible</span>';
@@ -1399,7 +1395,6 @@
         <div class="product-body">
           <span class="product-title">${escapeHtml(title)}</span>
           ${stockHtml}
-          ${savePct ? `<span class="save-chip">Ahorra hasta ${savePct}%</span>` : ""}
           ${pr ? promoTimerHtml(pr, "promo-timer-card") + promoBarHtml(pr) : ""}
           ${cp ? `<span class="credit-chip">${cp.full ? "🥭 Pagas con tu saldo" : "🥭 −S/ " + cp.used.toFixed(2) + " con tu saldo"}</span>` : ""}
           <div class="product-buy-row">
@@ -1977,7 +1972,7 @@
       const sv = pl ? planSaving(item, pl) : null;
       if (sv) {
         el.innerHTML = `<s class="promo-old">S/ ${soles(sv.monthly)}</s> S/ ${escapeHtml(base)} <span class="save-flag">−${sv.pct}%</span>`
-          + `<span class="detail-saving">Ahorras S/ ${soles(sv.amount)} · S/ ${soles(Math.round(sv.perMonth * 100) / 100)} al mes</span>`;
+          + `<span class="detail-saving">Te sale a S/ ${soles(Math.round(sv.perMonth * 100) / 100)} al mes</span>`;
       }
     };
     setDetailPrice(item.price, 0);
@@ -1994,7 +1989,7 @@
         return `
         <button type="button" class="detail-plan${pl.months === selectedPlan.months ? " active" : ""}" data-months="${pl.months}">
           <b>${escapeHtml(pl.label)}${sv ? ` <i class="save-flag">−${sv.pct}%</i>` : ""}</b><span>S/ ${escapeHtml(pl.price)}</span>
-          ${sv ? `<small class="detail-plan-save">Ahorras S/ ${soles(sv.amount)}</small>` : ""}
+          ${sv ? `<small class="detail-plan-save">S/ ${soles(Math.round(sv.perMonth * 100) / 100)} al mes</small>` : ""}
         </button>`;
       }).join("");
       setDetailPrice(selectedPlan.price, selectedPlan.months);
