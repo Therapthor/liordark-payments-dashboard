@@ -1840,7 +1840,7 @@
       });
       activeSaleCode = null;
 
-      adBeginCheckout("combo-armado", "Combo: " + platforms.join(" + "), order.amount, order.orderName);
+      adBeginCheckout("combo-armado", "Combo: " + platforms.join(" + "), order.amount, order.orderName, order.meta);
       await ensureYapeInfo();
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
@@ -2575,6 +2575,9 @@
         showCheckoutState("reserved");
         return;
       }
+      // Meta: ventana de pago de la renovación (la venta se avisa al confirmarse).
+      const metaData = order.meta && { content_ids: order.meta.contentIds, content_type: "product", value: Number(order.amount), currency: "PEN" };
+      if (metaData) metaTrack("InitiateCheckout", metaData);
       await ensureYapeInfo();
       showCreditNote(order.creditUsed, order.amount, useCredit === false);
 
@@ -2595,6 +2598,7 @@
         expiresInMs: order.expiresInMs, amount: order.amount, check: orderPayCheck(order.orderName),
         restart: () => runRenewalOrder({ platform, clientEmail, clientPassword, target }, useCredit),
         onPaid() {
+          if (metaData) metaTrack("Purchase", metaData, order.meta.eventId);
           document.getElementById("checkout-waiting-text").textContent = "¡Pago recibido! Se están sumando los días a tu cuenta. Te avisamos por la campanita 🔔";
         },
       });
@@ -2781,7 +2785,7 @@
       if (useCredit !== undefined && kind !== "combo") body.useCredit = useCredit;
       const order = await api("/checkout", { method: "POST", body });
       activeSaleCode = null;
-      adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.orderName);
+      adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.orderName, order.meta);
 
       // Pagado entero con saldo: sin QR ni Yape. El servidor ya descontó y entregó.
       if (order.paidWithCredit) {
@@ -2898,7 +2902,7 @@
       const body = kind === "combo" ? { email, comboId: id } : { email, platform: id };
       const order = await api("/guest/checkout", { method: "POST", body });
       try { localStorage.setItem(GUEST_EMAIL_KEY, email); } catch { /* sin almacenamiento */ }
-      adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.gid);
+      adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.gid, order.meta);
       await ensureYapeInfo();
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
@@ -3529,6 +3533,7 @@
 
   function clearSaleParam() {
     try { history.replaceState(null, "", location.pathname + location.hash); } catch { /* nada */ }
+    loadMetaPixel();
   }
 
   function showSaleModal({ icon, title, text, order, pin, button, onGo }) {
@@ -3638,10 +3643,41 @@
       ttq.page();
     }(window, document, "ttq");
   }
+  // ── Píxel de Meta (Facebook / Instagram) ──
+  // Solo si está activado en el panel (Configuración › 📈 Publicidad). La venta
+  // también la confirma el servidor con el mismo eventID (Meta la cuenta una vez).
+  const fbclid = (() => { try { return new URLSearchParams(location.search).get("fbclid") || ""; } catch { return ""; } })();
+  let metaPixel = null;
+  function loadMetaPixel() {
+    // Nunca con un link de venta en la dirección (Meta vería el código) ni en Códigos.
+    if (!metaPixel || window.fbq || /[?&](venta|volver)=/.test(location.search) || location.hash === "#codigos") return;
+    // Clic desde un anuncio: se guarda en la cookie _fbc para atribuir la venta.
+    if (/^[A-Za-z0-9._-]{1,500}$/.test(fbclid) && !document.cookie.includes("." + fbclid)) {
+      document.cookie = "_fbc=fb.1." + Date.now() + "." + fbclid + "; Max-Age=7776000; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+    }
+    /* Código base oficial de Meta (cola de eventos hasta que carga fbevents.js). */
+    !function (f, b, e, v, n, t, s) {
+      if (f.fbq) return; n = f.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+      if (!f._fbq) f._fbq = n; n.push = n; n.loaded = !0; n.version = "2.0"; n.queue = [];
+      t = b.createElement(e); t.async = !0; t.src = v; s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s);
+    }(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
+    // Sin recolección automática: Meta no lee botones ni textos de la tienda.
+    window.fbq.disablePushState = true;
+    window.fbq("set", "autoConfig", false, metaPixel);
+    window.fbq("init", metaPixel);
+    window.fbq("track", "PageView");
+  }
+  function metaTrack(event, params, eventId) {
+    try { if (window.fbq) window.fbq("track", event, params, eventId ? { eventID: eventId } : undefined); }
+    catch { /* la publicidad nunca rompe la tienda */ }
+  }
   async function initAdPixel() {
     try {
-      const { tiktokPixelId } = await api("/tracking");
+      const { tiktokPixelId, metaPixelId } = await api("/tracking");
       loadTikTokPixel(tiktokPixelId);
+      metaPixel = metaPixelId || null;
+      loadMetaPixel();
+      window.addEventListener("hashchange", loadMetaPixel);
     } catch { /* sin red: la tienda sigue igual */ }
   }
   function adRandomId() {
@@ -3650,6 +3686,10 @@
   }
 
   function adTrack(event, params, eventId) {
+    if (["ViewContent", "AddToCart", "InitiateCheckout"].includes(event)) {
+      const c = params && params.contents && params.contents[0];
+      if (c) metaTrack(event, { content_ids: [c.content_id], content_type: "product", value: params.value, currency: "PEN" });
+    }
     try {
       if (!window.ttq || typeof window.ttq.track !== "function") return;
       window.ttq.track(event, Object.assign({ currency: "PEN" }, params || {}), eventId ? { event_id: eventId } : undefined);
@@ -3706,13 +3746,16 @@
     if (n > 0) { storeCredit = Math.max(0, storeCredit - n); }
   }
 
-  function adBeginCheckout(id, name, amount, orderName) {
-    adCheckout = { params: adContent(id, name, amount), eventId: orderName ? "pay-" + adRandomId() : undefined }; // sin datos del cliente (el nombre del pedido lleva su celular)
+  function adBeginCheckout(id, name, amount, orderName, meta) {
+    adCheckout = { params: adContent(id, name, amount), eventId: orderName ? "pay-" + adRandomId() : undefined, meta }; // sin datos del cliente (el nombre del pedido lleva su celular)
     adTrack("InitiateCheckout", adCheckout.params);
   }
   function adPurchaseDone() {
     if (!adCheckout) return;
     adTrack("Purchase", adCheckout.params, adCheckout.eventId);
+    // Meta: solo pagos por Yape (los que el servidor anotó), con su mismo eventID.
+    const m = adCheckout.meta;
+    if (m) metaTrack("Purchase", { content_ids: m.contentIds, content_type: "product", value: adCheckout.params.value, currency: "PEN" }, m.eventId);
     adCheckout = null;
   }
 

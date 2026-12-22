@@ -12,6 +12,7 @@ import { isBrainPlatform } from "../db/brain-platforms";
 import { pickRenewalProfile, setRenewalTarget, markRenewalOrderTime, renewalOrderWindowMs } from "../db/renewal-targets.repository";
 import axios from "axios";
 import { tiktokPixelId } from "./marketing.routes";
+import { metaPixelId, trackMetaOrder } from "../services/meta-capi.service";
 import manguitoRoutes from "./manguito.routes";
 import manguitoPublicRoutes from "./manguito-public.routes";
 import { supportAiPublicRoutes } from "./support-ai.routes";
@@ -325,7 +326,9 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
     phone, platform, clientEmail, clientPassword, profileId: target.profileId,
     customer: findCustomerById((req as RequestWithCustomer).customerId), useCredit: wantsCreditFlag(req.body?.useCredit),
   });
-  res.status(r.status).json(r.body);
+  // Anuncios de Meta: solo lo que se paga por Yape (con saldo no entra dinero nuevo).
+  const meta = r.status === 200 && !r.body?.paidWithCredit ? trackMetaOrder(req, String(r.body?.orderName || ""), r.body?.amount, [platform]) : undefined;
+  res.status(r.status).json(meta ? { ...r.body, meta } : r.body);
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -657,11 +660,11 @@ router.post("/renew-pack/:code/order", async (req, res) => {
   }
 });
 
-// GET /api/store/tracking — ID del píxel de TikTok (o null). Público: la
+// GET /api/store/tracking — ID de los píxeles de TikTok y Meta (o null). Público: la
 // tienda lo carga solo si el admin lo configuró en el panel.
 router.get("/tracking", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ tiktokPixelId: tiktokPixelId() });
+  res.json({ tiktokPixelId: tiktokPixelId(), metaPixelId: metaPixelId() });
 });
 
 // GET /api/store/stock — SOLO «hay / no hay» por producto (nunca cantidades,
@@ -1512,12 +1515,15 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
     if (creditUsed > 0 && response.data?.orderName) {
       try { holdCredit(String(response.data.orderName), customer.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
     }
+    const metaProducts = platform ? [platform]
+      : customComboPlatforms ?? (listCombos(true).find(c => c.id === comboId)?.items ?? []).map(i => i.platform);
+    const meta = trackMetaOrder(req, String(response.data?.orderName || ""), response.data?.amount, metaProducts);
     if (guest) {
       // Sin nombre de pedido (lleva el celular del cliente): el navegador recibe un id propio y un secreto.
       const g = createGuestCheckout({ orderName: String(response.data.orderName), customerId, createdNew: guestNew, email: guest.email, ip: guest.ip });
-      return res.json({ gid: g.gid, token: g.token, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, newCustomer: guestNew });
+      return res.json({ gid: g.gid, token: g.token, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, newCustomer: guestNew, ...(meta ? { meta } : {}) });
     }
-    res.json({ orderName: response.data.orderName, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, ...(creditUsed > 0 ? { creditUsed } : {}) });
+    res.json({ orderName: response.data.orderName, amount: response.data.amount, expiresInMs: YAPE_PAY_WINDOW_MS, ...(creditUsed > 0 ? { creditUsed } : {}), ...(meta ? { meta } : {}) });
   } catch (err: any) {
     const message = err?.response?.data?.message || "No se pudo crear la orden. Intenta de nuevo.";
     res.status(err?.response?.status || 502).json({ message });

@@ -1483,6 +1483,24 @@
             <h2>Publicidad</h2>
           </div>
           <div class="mlc-card">
+            <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">📣</span><div><b>Meta (anuncios)</b><small>Ventas de tus anuncios de Facebook e Instagram en liordark.com</small></div></div>
+            <form id="mkt-meta-form" autocomplete="off">
+              <label class="mgp-check"><input type="checkbox" id="mkt-meta-on"> Activado</label>
+              <div class="mlc-row"><input id="mkt-meta-pixel" inputmode="numeric" placeholder="ID del píxel (solo números)" spellcheck="false" /></div>
+              <div class="mlc-row">
+                <input type="password" id="mkt-meta-token" placeholder="Token de la API de Conversiones" spellcheck="false" autocomplete="new-password" />
+                <button class="btn-secondary" type="button" id="mkt-meta-token-del" hidden>Quitar token</button>
+              </div>
+              <div class="mlc-row"><input id="mkt-meta-test-code" placeholder="Código de prueba (opcional, ej. TEST12345)" spellcheck="false" /></div>
+              <div class="mlc-row">
+                <button class="btn-primary" type="submit">Guardar</button>
+                <button class="btn-secondary" type="button" id="mkt-meta-test">Enviar evento de prueba</button>
+              </div>
+            </form>
+            <p class="text-muted" id="mkt-meta-status"></p>
+            <p class="text-muted" style="margin-top:8px;font-size:13px;line-height:1.5">El ID y el token están en el <a href="https://business.facebook.com/events_manager" target="_blank" rel="noopener">Administrador de eventos de Meta</a> › tu píxel › Configuración. El código de prueba sale en «Probar eventos»: bórralo cuando termines de probar. A Meta nunca se le manda el celular, el correo ni el nombre del cliente.</p>
+          </div>
+          <div class="mlc-card">
             <div class="mlc-card-head"><span class="mlc-logo" aria-hidden="true">♪</span><div><b>Píxel de TikTok</b><small>Mide qué anuncios traen ventas en liordark.com</small></div></div>
             <form id="mkt-tiktok-form" class="mlc-row" autocomplete="off">
               <input id="mkt-tiktok-id" placeholder="ID del píxel (ej. C4ABC123DEF456GHI789)" spellcheck="false" />

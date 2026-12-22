@@ -48,6 +48,8 @@ import { runBackup } from "./services/backup.service";
 import customerAuthRoutes from "./routes/customer-auth.routes";
 import { startManguitoMaintenance } from "./services/manguito.service";
 import marketingRoutes from "./routes/marketing.routes";
+import metaRoutes from "./routes/meta.routes";
+import { startMetaCapi } from "./services/meta-capi.service";
 import manguitoAdminRoutes from "./routes/manguito-admin.routes";
 import { manguitoInMaintenance } from "./services/manguito-maintenance.service";
 import { mediaAdminRouter } from "./routes/manguito-media.routes";
@@ -167,6 +169,7 @@ apiRouter.use("/mail", requireAuth, mailConnectionsRoutes);
 apiRouter.use("/masivo", requireAuth, masivoRoutes);
 apiRouter.use("/backup", requireAuth, backupRoutes);
 apiRouter.use("/marketing", requireAuth, marketingRoutes);
+apiRouter.use("/meta", requireAuth, metaRoutes);
 apiRouter.use("/manguito-admin/media", requireAuth, mediaAdminRouter);
 apiRouter.use("/manguito-admin", requireAuth, manguitoAdminRoutes);
 apiRouter.use("/support-ai", requireAuth, supportAiAdminRoutes);
@@ -586,6 +589,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   scheduleRenewalCutoverDaily();
   scheduleBackupDaily();
   startTelegramOps();
+  try { startMetaCapi(); } catch (err: any) { console.error("⚠️ anuncios de Meta:", err?.message); }
   ensureWelcomeColumn(); // correo de bienvenida: quién ya la recibió
   try { resumePromoMailOnBoot(); } catch (err: any) { console.error("⚠️ aviso de promos:", err?.message); }
   try { startScheduleTicker(); } catch (err: any) { console.error("⚠️ directo programado:", err?.message); }
