@@ -430,6 +430,7 @@
     $("mg-thread").hidden = v !== "chat";
     $("mg-composer").hidden = v !== "chat";
     $("mg-plans").hidden = v !== "plans";
+    document.body.classList.toggle("mg-landing", v === "plans" && !state.allowed); // portada: página propia
     $("mg-gate").hidden = v !== "gate";
     if (v !== "chat") { $("mg-banner").hidden = true; $("mg-share").hidden = true; $("mg-chatmem-btn").hidden = true; }
     else { $("mg-share").hidden = !state.convId; $("mg-chatmem-btn").hidden = !state.convId; renderBanner(); }
@@ -1114,36 +1115,7 @@
 
   // ── Planes y compra ──
   function renderPlans() {
-    const s = state.store;
-    const grid = $("mg-plan-grid");
-    if (!s || !s.enabled) { grid.innerHTML = `<p class="mg-muted">Por ahora no hay créditos a la venta. Vuelve pronto 🥭</p>`; return; }
-    const buyLabel = state.authed ? null : "Inicia sesión para comprar";
-    let html = "";
-    // Pagó antes y no renovó: sin acceso, pero su historial sigue guardado.
-    const lp = !state.allowed && state.lapsed;
-    if (lp) {
-      const when = "Se acabó tu saldo.";
-      html += `<div class="mg-lapsed">⏰ ${when} ${lp.conversations ? `Tus ${lp.conversations} conversación(es) siguen guardadas: recarga` : "Recarga"} créditos y continúas donde lo dejaste.</div>`;
-    }
-    if (s.packs && s.packs.length) {
-      html += `<div class="mg-plan featured"><h3>Créditos</h3><p class="mg-plan-desc">Paga solo lo que usas. Sin plan mensual, sin vencimiento y sin límites por horas.</p>
-        <div class="mg-packs">${s.packs.map((p, i) => `<label class="mg-pack"><span><input type="radio" name="mg-pack" value="${i}"${i === 0 ? " checked" : ""}> ${p.basePrice && p.basePrice > p.priceSoles ? `<s>${soles(p.basePrice)}</s> ` : ""}<b>${soles(p.priceSoles)}</b></span><span>${usd(p.usd)} de saldo</span></label>`).join("")}</div>
-        <ul>
-          <li>Úsalo cuando quieras: hoy, mañana o en un solo día</li>
-          <li>Los créditos no vencen: recarga solo cuando se acaben</li>
-          <li>🧠 <b>Claude</b> escribe, analiza y programa contigo</li>
-          <li>🎨 <b>ChatGPT</b> crea tus imágenes con solo pedirlas</li>
-          <li>🎬 <b>Gemini</b> hace videos y lee tus documentos</li>
-          <li>Ves cuánto te queda y a qué ritmo gastas</li>
-          <li>Uso personal y privado: nadie más tiene acceso a tus chats</li>
-        </ul>
-        <button class="mg-btn-solid" type="button" data-buy="credits">${buyLabel || "Comprar créditos"}</button>
-        <p class="mg-for-other">🙋 Los créditos son <b>solo para tu cuenta</b>.${s.forOtherUrl ? ` ¿Lo quieres para otra persona o un cliente? <a href="${String(s.forOtherUrl).replace(/[^\w:/?=&%.~+-]/g, "")}" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>.` : ""}</p></div>`;
-    }
-    if (window.MangoPacks) html += window.MangoPacks.planCard();
-    grid.innerHTML = html;
-    const note = $("mg-plans-discount");
-    if (note) { note.hidden = !(s.discount > 0); note.textContent = s.discount > 0 ? `🏪 Eres mayorista: tienes ${s.discount} % de descuento en cada paquete.` : ""; }
+    window.MangoPortada.render($("mg-plan-grid"), { store: state.store, authed: state.authed, allowed: state.allowed, lapsed: state.lapsed, soles, usd });
   }
 
   function showPlans(withBack) {
@@ -1156,10 +1128,11 @@
   $("mg-plans-back").addEventListener("click", () => { showView("chat"); if (location.hash === "#planes") history.replaceState(null, "", location.pathname); });
 
   $("mg-plan-grid").addEventListener("click", e => {
-    const b = e.target.closest("[data-buy]");
+    const b = e.target.closest("[data-buy], [data-login]");
     if (!b) return;
     if (!state.authed) {
-      try { sessionStorage.setItem("mg_return", "/manguito/#planes"); } catch { /* sin storage */ }
+      // «Entrar» va al chat; quien iba a comprar vuelve a elegir su saldo.
+      if (b.dataset.buy) try { sessionStorage.setItem("mg_return", "/manguito/#planes"); } catch { /* sin storage */ }
       location.assign("/#manguito");
       return;
     }
@@ -1525,7 +1498,7 @@
         state.authed = false;
         try { state.store = await api("/api/store/ai-public/info"); } catch { state.store = null; }
         if (state.store && state.store.enabled) { showPlans(false); return; }
-        gate("Inicia sesión", "Para usar Manguito Pro, ingresa con tu celular y tu PIN de liordark.com.", true);
+        gate("Inicia sesión", "Entra con tu correo o celular: te enviamos un código.", true);
       } else gate("Sin conexión", "No pudimos cargar Manguito Pro. Revisa tu internet y recarga la página.", false);
       return;
     }
@@ -1568,5 +1541,5 @@
     if (!matchMedia("(pointer: coarse)").matches && state.view === "chat") input.focus();
   }
 
-  init();
+  init().finally(() => document.documentElement.classList.add("mg-listo")); // ver js/manguito-carga.js
 })();

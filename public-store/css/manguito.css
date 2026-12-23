@@ -31,6 +31,7 @@ body.mg {
 /* Sin especificidad: así los botones con color propio (oscuros) no lo pierden. */
 :where(.mg) :where(button, input, textarea, select) { font: inherit; color: inherit; }
 .mg a { color: inherit; }
+.mg a.mg-btn-dark, .mg a.mg-btn-solid { color: var(--primary-ink); }
 [hidden] { display: none !important; }
 .mg :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -42,7 +43,7 @@ body.mg {
 .mg button:active:not(:disabled), .mg-btn-solid:active, .mg-btn-ghost:active { transform: scale(.97); }
 .mg-view-in { animation: mg-view-in .48s var(--ease-ios) both; }
 @keyframes mg-view-in { from { opacity: 0; transform: translateY(12px) scale(.995); } to { opacity: 1; transform: none; } }
-.mg-plan, .mg-lapsed { animation: mg-view-in .55s var(--ease-ios) both; }
+.mg-plan { animation: mg-view-in .55s var(--ease-ios) both; }
 .mg-plan:nth-child(2) { animation-delay: .06s; } .mg-plan:nth-child(3) { animation-delay: .12s; }
 .mg-plan:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
 
@@ -315,9 +316,6 @@ body.mg {
 .mg-plans-in { max-width: 820px; margin: 0 auto; text-align: center; }
 .mg-plans-in > img { border-radius: 14px; background: var(--accent); }
 .mg-plans h2 { font-family: var(--font-display); font-weight: 700; font-size: 30px; letter-spacing: -.02em; margin: 14px 0 6px; }
-.mg-plans-sub { color: var(--text-2); max-width: 520px; margin: 0 auto 26px; }
-.mg-powered { display: inline-block; margin: 0 0 10px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
-.mg-powered b { color: var(--text); }
 .mg-discount { margin: 0 auto 14px; max-width: 520px; padding: 8px 12px; border-radius: 12px; background: var(--ok-soft); color: var(--ok); font-weight: 800; font-size: 14px; }
 .mg-price s, .mg-pack s { color: var(--muted); font-weight: 600; font-size: .6em; }
 .mg-link-back { display: block; border: 0; background: none; cursor: pointer; color: var(--muted); font-weight: 700; margin: 0 0 14px; padding: 4px; }
@@ -327,7 +325,6 @@ body.mg {
   background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 22px; box-shadow: var(--shadow-md);
 }
 .mg-plan.featured { border: 2px solid var(--accent); }
-.mg-lapsed { grid-column: 1 / -1; background: var(--accent-soft); color: var(--accent-ink); border-radius: 14px; padding: 12px 14px; font-weight: 700; font-size: 14.5px; text-align: center; }
 .mg-plan-tag { position: absolute; top: -12px; left: 20px; background: var(--accent); color: #2A1A05; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 99px; }
 .mg-plan h3 { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 20px; }
 .mg-plan-desc { margin: 0; color: var(--muted); font-size: 14px; }
@@ -613,8 +610,6 @@ body.mg-shared { overflow: auto; }
   .mg-input, .mg-search input { font-size: 16px; }
 
   /* Planes */
-  .mg-powered { border-radius: 14px; padding: 5px 12px; font-size: 12.5px; line-height: 1.45; }
-  .mg-plans-sub { font-size: 14.5px; }
   .mg-plans h2 { font-size: 23px; }
 
   /* Bienvenida: sugerencias en 2 columnas, más compactas */

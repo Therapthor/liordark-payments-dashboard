@@ -112,5 +112,5 @@
   }
 
   document.addEventListener("click", e => { if (e.target.closest("[data-open-images]") && ctx) open(); });
-  window.MangoPacks = { bind(c) { ctx = c; paint(); }, open, paint, planCard, info, cuantas };
+  window.MangoPacks = { tile, bind(c) { ctx = c; paint(); }, open, paint, planCard, info, cuantas };
 })();

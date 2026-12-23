@@ -13,8 +13,11 @@
 <link rel="preload" href="/fonts/outfit-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/mango-base.css">
 <link rel="stylesheet" href="/css/manguito.css?v=20261223a">
+<link rel="stylesheet" href="/css/manguito-portada.css?v=1">
+<script src="/js/manguito-carga.js?v=1"></script>
 </head>
 <body class="mg">
+<div id="mg-carga" aria-hidden="true"><svg viewBox="50 26 142 168"><defs><linearGradient id="c-m" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#FFDA4F"/><stop offset=".55" stop-color="#FFA126"/><stop offset="1" stop-color="#EE5A1E"/></linearGradient><linearGradient id="c-h" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1F8A4C"/><stop offset="1" stop-color="#6AD996"/></linearGradient><clipPath id="c-c"><path d="M126 66 C 86 62 56 94 58 134 C 60 172 90 192 124 188 C 164 184 188 150 184 112 C 181 84 156 68 126 66 Z"/></clipPath></defs><g class="c-todo"><path class="c-linea" d="M126 66 C 86 62 56 94 58 134 C 60 172 90 192 124 188 C 164 184 188 150 184 112 C 181 84 156 68 126 66 Z" pathLength="1"/><g clip-path="url(#c-c)"><g class="c-jugo"><rect x="50" y="60" width="142" height="140" fill="url(#c-m)"/><ellipse cx="92" cy="112" rx="14" ry="24" transform="rotate(28 92 112)" fill="#fff" opacity=".35"/></g></g><path class="c-brillo" d="M140 102 C 142 120 148 126 166 128 C 148 130 142 136 140 154 C 138 136 132 130 114 128 C 132 126 138 120 140 102 Z" fill="#fff"/><path class="c-hoja" d="M126 68 C 128 46 148 32 176 34 C 174 58 154 74 126 68 Z" fill="url(#c-h)"/></g></svg></div>
 
 <!-- ═══ Portada: entrar con la key que te dio tu proveedor ═══ -->
 <section class="mg-cover" id="mg-cover" hidden>
@@ -166,13 +169,7 @@
     <section class="mg-plans" id="mg-plans" hidden>
       <div class="mg-plans-in">
         <button class="mg-link-back" id="mg-plans-back" type="button" hidden>← Volver al chat</button>
-        <img src="/assets/manguito-pro.svg" alt="" width="56" height="56">
-        <h2>Lo mejor de 3 IA en un solo lugar</h2>
-        <p class="mg-powered">Motor integrado: <b>Claude</b> · <b>ChatGPT</b> · <b>Gemini</b></p>
-        <p class="mg-discount" id="mg-plans-discount" hidden></p>
-        <p class="mg-plans-sub">Tú solo escribe: Manguito elige la IA ideal para cada tarea. Sin pagar 3 suscripciones en dólares ni crear cuentas raras: pagas en soles, solo lo que usas.</p>
-        <div class="mg-plan-grid" id="mg-plan-grid"></div>
-        <p class="mg-plans-foot">🔒 Es de uso personal y privado</p>
+        <div class="pt" id="mg-plan-grid"></div>
       </div>
     </section>
 
@@ -299,6 +296,7 @@
 <script src="/js/manguito-code.js"></script>
 <script src="/js/manguito-svg.js"></script>
 <script src="/js/manguito-packs.js?v=1"></script>
+<script src="/js/manguito-portada.js?v=1"></script>
 <script src="/js/manguito-media.js?v=x10"></script>
 <script src="/js/manguito-md.js?v=20261219b"></script>
 <script src="/js/manguito-visor.js?v=20261219b"></script>
