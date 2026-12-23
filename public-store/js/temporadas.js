@@ -570,7 +570,6 @@
     return `<div class="tp-mock${mobile ? " m" : ""}"><div class="band-bg"></div>
       <div class="mk-top"><span class="mk-logo"></span><span class="mk-brand"><b>Manguitope</b><i>Tienda de streaming</i></span><span class="mk-pill dark">Tienda</span><span class="mk-sp"></span>${mobile ? "" : '<span class="mk-pill">Ingresar</span><span class="mk-pill soft">Mayorista</span>'}</div>
       <div class="mk-kicker">Tienda oficial</div><div class="mk-title">Tu streaming favorito, al toque</div>
-      <div class="mk-sub">Elige tu plataforma, paga con Yape y recibe tus accesos en «Mis cuentas».</div>
       ${mobile ? "" : '<div class="mk-chips"><span>Pago con Yape</span><span>Combos hasta −20%</span><span>Soporte desde la web</span></div>'}
       ${mobile ? "" : `<div class="mk-art">${chips.map((c, i) => `<span style="background:${cols[i]}">${c}</span>`).join("")}</div>`}
       <div class="mk-card"></div></div>`;

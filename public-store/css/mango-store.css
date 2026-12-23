@@ -875,7 +875,8 @@ body.theme-codes-dark { background: var(--bg); }
   .band-title { font-size: 46px; }
   .band-sub { font-size: 16px; margin-top: 10px; }
   .band-perks { display: flex; }
-  .band-hero[data-hero="catalog"] { position: relative; }
+  /* Espacio para las fichas y el Manguito de la banda (antes lo daba la frase bajo el título). */
+  .band-hero[data-hero="catalog"] { position: relative; padding-bottom: 54px; }
   .band-art {
     position: absolute; right: 24px; top: -6px;
     display: grid; grid-template-columns: repeat(3, 72px); gap: 14px;
