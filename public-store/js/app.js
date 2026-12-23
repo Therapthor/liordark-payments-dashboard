@@ -80,6 +80,18 @@
   // termina el registro rápido, sin que tenga que buscar el producto otra vez.
   let pendingAfterAuth = null;
 
+  // ── Arranque sin esperas ──
+  // BOOT: datos públicos que ya vienen dentro de la página (productos, banner…).
+  // HINT: lo último que se vio en este navegador (con sesión o no, saldo), para que
+  // el primer dibujo ya salga igual al definitivo. El servidor siempre confirma después.
+  const BOOT = (() => { try { return JSON.parse(document.getElementById("boot-data").textContent) || {}; } catch { return {}; } })();
+  const HINT_KEY = "ldp_hint";
+  const HINT = (() => { try { const h = JSON.parse(localStorage.getItem(HINT_KEY) || "{}"); return h && typeof h === "object" ? h : {}; } catch { return {}; } })();
+  function saveHint(patch) {
+    Object.assign(HINT, patch);
+    try { localStorage.setItem(HINT_KEY, JSON.stringify(HINT)); } catch { /* sin storage */ }
+  }
+
   // liordark.com/codigos y liordark.com/soporte (los links que el admin
   // copia para WhatsApp) llegan como #codigos / #soporte.
   const LINK_PAGES = { "#codigos": "codes", "#soporte": "support" };
@@ -314,6 +326,7 @@
     document.getElementById("nav-auth-actions").hidden  = !authed;
     document.getElementById("nav-guest-actions").hidden = authed;
     document.getElementById("band-auth-actions").hidden = !authed;
+    saveHint(authed ? { auth: true } : { auth: false, credit: 0, owned: false, codes: false, course: null });
     refreshCourseVisibility();
     refreshManguitoLink(authed);
   }
@@ -322,12 +335,14 @@
   // tiene acceso (lista del panel o lo compró) o si está a la venta; en el
   // catálogo sale como un producto más (ver manguitoCardHtml). Al entrar
   // por primera vez, un globito señala dónde está (ver showManguitoTour).
-  let manguitoInfoP = null;
+  let manguitoInfoP = BOOT.ai ? Promise.resolve(BOOT.ai) : null;
+  if (manguitoInfoP) setTimeout(() => { manguitoInfoP = null; }, 60_000);
+  let manguitoInfoLast = BOOT.ai || null;
   // Si ya compró Manguito Pro para él, no se le muestra como producto: entra directo desde el menú.
-  let manguitoOwned = false;
+  let manguitoOwned = !!(HINT.auth && HINT.owned);
   function manguitoInfo() {
     if (!manguitoInfoP) {
-      manguitoInfoP = fetch("/api/store/ai-public/info", { credentials: "include" }).then(r => r.json()).catch(() => null);
+      manguitoInfoP = fetch("/api/store/ai-public/info", { credentials: "include" }).then(r => r.json()).then(i => (manguitoInfoLast = i)).catch(() => null);
       setTimeout(() => { manguitoInfoP = null; }, 60_000);
     }
     return manguitoInfoP;
@@ -337,8 +352,10 @@
     const info = await manguitoInfo();
     let allowed = false;
     if (authed) { try { allowed = !!(await api("/ai/access")).allowed; } catch { allowed = false; } }
+    if (authed !== isAuthenticated) return; // entró o salió mientras se consultaba
     manguitoOwned = allowed;
-    if (allowed) document.querySelectorAll(".manguito-card").forEach(el => el.remove());
+    saveHint({ owned: allowed });
+    paintCatalog();
     const onSale = !!(info && info.enabled);
     if (link) link.hidden = !(allowed || onSale);
     if (authed && link && !link.hidden) showManguitoTour(link);
@@ -392,7 +409,7 @@
     return `
       <a class="product-card product-card-exclusive manguito-card" href="/manguito/#tienda" aria-label="${escapeHtml(name)}">
         <div class="product-img-wrap${custom ? "" : " manguito-card-img"}">
-          <img src="${escapeHtml(custom ? imgSrc(info.imageUrl) : "/assets/manguito-pro.svg")}" alt="" loading="lazy" decoding="async">
+          <img src="${escapeHtml(custom ? imgSrc(info.imageUrl) : "/assets/manguito-pro.svg")}" alt="" ${imgLoad()}>
           <span class="product-badge-overlay badge-exclusive">Nuevo · 3 IA en 1</span>
         </div>
         <div class="product-body">
@@ -417,6 +434,10 @@
       visible = !!info.visible;
       owned = visible && !!info.owned;
     } catch { /* sin red: se queda oculto */ }
+    saveHint({ course: { visible, owned } });
+    paintCourse(visible, owned);
+  }
+  function paintCourse(visible, owned) {
     const link = document.getElementById("nav-course-link");
     const banner = document.getElementById("course-banner");
     if (link) link.hidden = !owned;
@@ -620,28 +641,29 @@
 
   let currentPhone = "";
 
-  async function onAuthenticated(silent) {
+  async function onAuthenticated(silent, meNow) {
     isAuthenticated = true;
     loadStockAlerts();
     loadRemindState();
     closeAuthModal();
     setNavMode(true);
     try {
-      const me = await api("/auth/me");
+      const me = meNow || await api("/auth/me");
       currentPhone = me.phone || "";
       // hasEmail = correo verificado con código (el único que sirve para entrar y comprar).
       customerHasEmail = !!me.hasEmail;
       soloEmail = !!me.soloEmail;
       soloNoAccounts = soloEmail && !me.hasAccounts;
+      saveHint({ email: customerHasEmail });
       emailNeedsFix = !customerHasEmail && (!!me.emailReset || !!EMAIL_DOMAIN_FIXES[String(me.storedEmail || "").split("@")[1] || ""]);
-      // Códigos: el botón solo aparece si tiene alguna cuenta con códigos.
-      await refreshCodesAvailability();
     } catch (err) {
       // Si /auth/me falla, nos quedamos con lo último confirmado en este
       // navegador (no hay forma de saber el teléfono todavía) — nunca
       // false por default, para no mostrar el banner de más.
       console.error("No se pudo cargar /auth/me:", err);
     }
+    // Recargó estando en Mis cuentas / Códigos / Soporte: ya se está viendo esa página, ahora se llena.
+    if (earlyPage) { const v = earlyPage; earlyPage = ""; if (document.body.dataset.page === v) switchPage(v); }
     updateDashboardNotifyBtn();
     updateEmailBanner();
     updateLinkOffer();
@@ -649,7 +671,8 @@
     startNotifPolling();
     initVisibilityResync();
     startStockPolling();
-    await loadCatalog();
+    // Códigos: el botón solo aparece si tiene alguna cuenta con códigos.
+    await Promise.all([loadCatalog(), refreshCodesAvailability()]);
     if (pendingRemind && customerHasEmail) {
       pendingRemind = false;
       try { history.replaceState(null, "", location.pathname + location.search); } catch { /* nada */ }
@@ -706,7 +729,7 @@
     }
     try {
       const savedPage = localStorage.getItem(STORE_PAGE_KEY);
-      if (savedPage && VALID_STORE_PAGES.includes(savedPage) && savedPage !== "catalog"
+      if (savedPage && VALID_STORE_PAGES.includes(savedPage) && savedPage !== "catalog" && document.body.dataset.page !== savedPage
           && (savedPage !== "codes" || hasCodesAccounts)) switchPage(savedPage);
     } catch { /* localStorage bloqueado — se queda en Catálogo, default normal */ }
   }
@@ -731,6 +754,7 @@
   async function enterGuestMode() {
     isAuthenticated = false;
     stockAlertSet = new Set();
+    repaintStockAlertBtns();
     remindOn = false; emitRemind();
     currentPhone = "";
     customerHasEmail = false;
@@ -940,9 +964,16 @@
   const STORE_PAGE_KEY = "ldp_store_page";
   const VALID_STORE_PAGES = ["catalog", "dashboard", "codes", "support"];
 
+  let earlyPage = "";
   function switchPage(view) {
     try { localStorage.setItem(STORE_PAGE_KEY, view); } catch { /* localStorage bloqueado — no crítico */ }
-
+    showPage(view);
+    if (view === "dashboard") { loadDashboardAccounts(); refreshEmailStatus(); if (isAuthenticated) refreshCodesAvailability(); }
+    if (view === "codes") loadCodesAccounts();
+    if (view === "support") loadSupportPage();
+  }
+  /** Solo lo visible (sin pedir datos). */
+  function showPage(view) {
     document.querySelectorAll(".nav-btn[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === view));
     document.getElementById("page-catalog").hidden = view !== "catalog";
     document.getElementById("page-dashboard").hidden = view !== "dashboard";
@@ -951,9 +982,6 @@
     document.body.classList.toggle("theme-codes-dark", view === "codes");
     // Título de la banda mango y barra inferior según la sección (mango-store.css).
     document.body.dataset.page = view;
-    if (view === "dashboard") { loadDashboardAccounts(); refreshEmailStatus(); if (isAuthenticated) refreshCodesAvailability(); }
-    if (view === "codes") loadCodesAccounts();
-    if (view === "support") loadSupportPage();
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -1096,11 +1124,14 @@
     return url;
   }
 
+  // Las primeras imágenes del catálogo (las que se ven sin bajar) se piden y dibujan de una; el resto, al acercarse.
+  let eagerImgs = 0;
+  const imgLoad = () => (eagerImgs > 0 && eagerImgs-- ? 'decoding="sync"' : 'loading="lazy" decoding="async"');
   function productImgHtml(p, kind, big) {
     const { mono, tone } = kind === "combo" ? { mono: "COMBO", tone: "" } : platformStyle(p.platform);
     const fallback = `<span class="product-img-fallback ${tone}">${escapeHtml(mono)}</span>`;
     return p.imageUrl
-      ? `<img src="${escapeHtml(imgSrc(p.imageUrl, big))}" alt="" ${big ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" onerror="this.parentElement.insertAdjacentHTML('afterbegin', this.dataset.fallback); this.remove()" data-fallback="${escapeHtml(fallback)}">`
+      ? `<img src="${escapeHtml(imgSrc(p.imageUrl, big))}" alt="" ${big ? 'fetchpriority="high" decoding="async"' : imgLoad()} onerror="this.parentElement.insertAdjacentHTML('afterbegin', this.dataset.fallback); this.remove()" data-fallback="${escapeHtml(fallback)}">`
       : fallback;
   }
 
@@ -1121,10 +1152,12 @@
   // Exclusivos de Perfiles es la etiqueta flotando sobre la foto.
   // Saldo a favor del cliente (prorrateos): se ve en cada producto como
   // precio tachado → precio con saldo (diseño «billetera mango»).
-  let storeCredit = 0;
+  let storeCredit = HINT.auth ? Math.max(0, Number(HINT.credit) || 0) : 0;
   let storeCreditTotal = 0; // incluye lo apartado por un pago sin terminar (se libera al iniciar otro pedido)
   async function refreshStoreCredit() {
+    if (!isAuthenticated) { storeCredit = 0; storeCreditTotal = 0; return 0; }
     try { const r = await api("/credit"); storeCredit = Math.max(0, Number(r && r.balance) || 0); storeCreditTotal = Math.max(storeCredit, Number(r && r.total) || 0); } catch { storeCredit = 0; storeCreditTotal = 0; }
+    saveHint({ credit: storeCredit });
     return storeCredit;
   }
   function creditPrice(price) {
@@ -1432,68 +1465,78 @@
   }
 
   async function loadCatalog() {
+    try {
+      const [data] = await Promise.all([api("/catalog"), refreshStoreCredit(), manguitoInfo()]);
+      setCatalog(data);
+    } catch (err) {
+      // Con el catálogo ya en pantalla, una falla de red no lo borra.
+      if (!cachedProducts.length) document.getElementById("catalog-sections").innerHTML = `<p class="form-error">${escapeHtml(err.message)}</p>`;
+      return;
+    }
+    // «Comprar» desde el directo: liordark.com/#comprar=<plataforma> abre ese producto.
+    if (pendingBuy) {
+      const wanted = pendingBuy; pendingBuy = null;
+      try { history.replaceState(null, "", location.pathname + location.search); } catch { /* nada */ }
+      if (cachedProducts.some(p => p.platform === wanted)) openProductDetail({ kind: "platform", id: wanted });
+    }
+  }
+
+  function setCatalog({ products, now }) {
+    if (now) promoSkew = Number(now) - Date.now();
+    // Orden de siempre: por precio (de menor a mayor). Solo si el dueño
+    // ordenó a mano con ▲▼ (algún sortOrder > 0) se usa ese orden.
+    const manual = (products || []).some(p => (p.sortOrder || 0) > 0);
+    cachedProducts = [...(products || [])].sort((a, b) => manual
+      ? (a.sortOrder || 0) - (b.sortOrder || 0) || parseFloat(a.price) - parseFloat(b.price)
+      : parseFloat(a.price) - parseFloat(b.price));
+    catalogReady = true;
+    paintCatalog();
+  }
+
+  // Dibuja el catálogo SOLO si cambió algo de lo que muestra: así, al confirmar
+  // con el servidor, las tarjetas y sus imágenes no parpadean.
+  let paintedKey = null, catalogReady = false;
+  function paintCatalog() {
     const container = document.getElementById("catalog-sections");
     const empty     = document.getElementById("catalog-empty");
-    try {
-      const { products, now } = await api("/catalog");
-      if (now) promoSkew = Number(now) - Date.now();
+    const sortedProducts = cachedProducts;
+    const mgInfo = manguitoInfoLast;
+    const mgOn = !!(mgInfo && mgInfo.enabled && !manguitoOwned);
+    const key = JSON.stringify([sortedProducts, sortedProducts.map(p => !!promoLive(p)), storeCredit, mgOn && mgInfo]);
+    if (key === paintedKey) return;
+    // Todavía no llegó ningún producto (solo la respuesta de Manguito): se deja el esqueleto.
+    if (!sortedProducts.length && !catalogReady) return;
+    paintedKey = key;
+    if (!sortedProducts.length) { container.innerHTML = ""; empty.hidden = false; return; }
+    empty.hidden = true;
+    try { paintBandArt(); } catch { /* solo decorativo */ }
+    eagerImgs = 8;
 
-      if (!products || products.length === 0) {
-        container.innerHTML = "";
-        empty.hidden = false;
-        return;
-      }
-      empty.hidden = true;
-
-      await refreshStoreCredit();
-      // Orden de siempre: por precio (de menor a mayor). Solo si el dueño
-      // ordenó a mano con ▲▼ (algún sortOrder > 0) se usa ese orden.
-      const manual = (products || []).some(p => (p.sortOrder || 0) > 0);
-      const sortedProducts = [...(products || [])].sort((a, b) => manual
-        ? (a.sortOrder || 0) - (b.sortOrder || 0) || parseFloat(a.price) - parseFloat(b.price)
-        : parseFloat(a.price) - parseFloat(b.price));
-      cachedProducts = sortedProducts;
-      try { paintBandArt(); } catch { /* solo decorativo */ }
-
-      let html = "";
-      // Los combos fijos del catálogo ya no se muestran en la web — el
-      // cliente arma el suyo con "¿Quieres armar tu combo?", arriba de
-      // todo para que se note antes de ver el catálogo normal.
-      if (sortedProducts.filter(p => !isOutOfStock(p, "platform")).length >= MIN_CUSTOM_COMBO_ITEMS) {
-        html += buildComboPromptHtml();
-      }
-      html += promoRowHtml(sortedProducts);
-      // Un producto en promo (con stock) sale SOLO en «En tendencia ahora»; al terminar vuelve a su lugar.
-      const inTrend = (p) => !!promoLive(p) && !isOutOfStock(p, "platform");
-      const exclusiveProducts = sortedProducts.filter(p => isExclusive(p, "platform") && !inTrend(p));
-      const regularProducts   = sortedProducts.filter(p => !isExclusive(p, "platform") && !inTrend(p));
-      // Manguito Pro va primero en «Exclusivos».
-      const mgInfo = await manguitoInfo();
-      const mgCard = mgInfo && mgInfo.enabled && !manguitoOwned ? manguitoCardHtml(mgInfo) : "";
-      if (exclusiveProducts.length > 0 || mgCard) {
-        html += `<div class="section-chip section-chip-exclusive">Exclusivos</div>`;
-        html += `<div class="product-grid product-grid-exclusive">${mgCard}${exclusiveProducts.map(p => productCardHtml(p, "platform", { exclusive: true })).join("")}</div>`;
-      }
-      if (regularProducts.length > 0) {
-        html += `<div class="section-chip">Perfiles</div>`;
-        html += `<div class="product-grid">${regularProducts.map(p => productCardHtml(p, "platform")).join("")}</div>`;
-      }
-      container.innerHTML = html;
-      startPromoTicker();
-      // «Comprar» desde el directo: liordark.com/#comprar=<plataforma> abre ese producto.
-      if (pendingBuy) {
-        const wanted = pendingBuy; pendingBuy = null;
-        try { history.replaceState(null, "", location.pathname + location.search); } catch { /* nada */ }
-        if (cachedProducts.some(p => p.platform === wanted)) openProductDetail({ kind: "platform", id: wanted });
-      }
-
-      // Animación escalonada de entrada
-      container.querySelectorAll(".product-card").forEach((card, i) => {
-        card.style.animationDelay = Math.min(i * 40, 400) + "ms";
-      });
-    } catch (err) {
-      container.innerHTML = `<p class="form-error">${escapeHtml(err.message)}</p>`;
+    let html = "";
+    // Los combos fijos del catálogo ya no se muestran en la web — el
+    // cliente arma el suyo con "¿Quieres armar tu combo?", arriba de
+    // todo para que se note antes de ver el catálogo normal.
+    if (sortedProducts.filter(p => !isOutOfStock(p, "platform")).length >= MIN_CUSTOM_COMBO_ITEMS) {
+      html += buildComboPromptHtml();
     }
+    html += promoRowHtml(sortedProducts);
+    // Un producto en promo (con stock) sale SOLO en «En tendencia ahora»; al terminar vuelve a su lugar.
+    const inTrend = (p) => !!promoLive(p) && !isOutOfStock(p, "platform");
+    const exclusiveProducts = sortedProducts.filter(p => isExclusive(p, "platform") && !inTrend(p));
+    const regularProducts   = sortedProducts.filter(p => !isExclusive(p, "platform") && !inTrend(p));
+    // Manguito Pro va primero en «Exclusivos».
+    const mgCard = mgOn ? manguitoCardHtml(mgInfo) : "";
+    if (exclusiveProducts.length > 0 || mgCard) {
+      html += `<div class="section-chip section-chip-exclusive">Exclusivos</div>`;
+      html += `<div class="product-grid product-grid-exclusive">${mgCard}${exclusiveProducts.map(p => productCardHtml(p, "platform", { exclusive: true })).join("")}</div>`;
+    }
+    if (regularProducts.length > 0) {
+      html += `<div class="section-chip">Perfiles</div>`;
+      html += `<div class="product-grid">${regularProducts.map(p => productCardHtml(p, "platform")).join("")}</div>`;
+    }
+    eagerImgs = 0;
+    container.innerHTML = html;
+    startPromoTicker();
   }
 
   function initCatalogClicks() {
@@ -1543,7 +1586,7 @@
     const n = q === null ? COMBO_BANNER_DEFAULT : Number(q);
     return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 0;
   })();
-  if (COMBO_BANNER_VARIANT && !document.querySelector('link[href$="combo-banner-variants.css"]')) {
+  if (COMBO_BANNER_VARIANT && !document.querySelector('link[href*="combo-banner-variants.css"]')) {
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = "/css/combo-banner-variants.css";
@@ -1583,7 +1626,7 @@
   function productTileHtml(p, size) {
     const chip = platformChip(p.platform, size);
     if (!p.imageUrl) return chip;
-    return `<span class="plat plat-img${size ? " plat-" + size : ""}" aria-hidden="true"><img src="${escapeHtml(imgSrc(p.imageUrl))}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.outerHTML = this.dataset.fallback" data-fallback="${escapeHtml(chip)}"></span>`;
+    return `<span class="plat plat-img${size ? " plat-" + size : ""}" aria-hidden="true"><img src="${escapeHtml(imgSrc(p.imageUrl))}" alt="" decoding="sync" onerror="this.parentElement.outerHTML = this.dataset.fallback" data-fallback="${escapeHtml(chip)}"></span>`;
   }
   // Productos para las fichas: primero los que tienen imagen y stock, luego
   // los que tienen imagen, y si faltan, fichas de plataforma.
@@ -1611,7 +1654,9 @@
   function paintBandArt() {
     const art = document.querySelector(".band-art");
     if (!art || !(cachedProducts || []).some(p => p && p.imageUrl)) return;
-    art.innerHTML = productTiles(6, "").join("");
+    // En el celular no se ve: ahí no se bajan sus imágenes.
+    const tiles = productTiles(6, "").join("");
+    art.innerHTML = window.innerWidth <= 1040 ? tiles.replace(/ decoding="sync"/g, ' loading="lazy"') : tiles;
   }
 
   function comboBannerVariantHtml(v) {
@@ -3352,6 +3397,7 @@
       hasCodesAccounts = !!(accounts && accounts.length);
     } catch { hasCodesAccounts = false; }
     document.getElementById("topbar-codes-btn").hidden = !hasCodesAccounts;
+    saveHint({ codes: hasCodesAccounts });
     return hasCodesAccounts;
   }
 
@@ -3848,7 +3894,7 @@
       if (me.authenticated) {
         const back = volverPath();
         if (back) { location.replace(back); return; }
-        await onAuthenticated(); return;
+        await onAuthenticated(false, me); return;
       }
       // Sesión de otro dispositivo o red: se pedirá confirmar con un código.
       if (me.confirm && me.maskedEmail) confirmInfo = { maskedEmail: me.maskedEmail };
@@ -3856,5 +3902,27 @@
     await enterGuestMode();
   }
 
-  document.addEventListener("DOMContentLoaded", init);
+  // Primer dibujo: con lo que ya se sabe, sin esperar a la red. No activa la
+  // sesión ni pide nada; init() confirma con el servidor y corrige si cambió algo.
+  function paintFirst() {
+    try {
+      if (HINT.auth) {
+        document.getElementById("nav-auth-actions").hidden = false;
+        document.getElementById("nav-guest-actions").hidden = true;
+        document.getElementById("band-auth-actions").hidden = false;
+        document.getElementById("topbar-codes-btn").hidden = !HINT.codes;
+        const saved = localStorage.getItem(STORE_PAGE_KEY);
+        if (HINT.email && !location.hash && !volverPath() && ["dashboard", "codes", "support"].includes(saved) && (saved !== "codes" || HINT.codes)) {
+          earlyPage = saved;
+          showPage(saved);
+        }
+      }
+      document.getElementById("nav-manguito-link").hidden = !(manguitoOwned || (BOOT.ai && BOOT.ai.enabled));
+      if (HINT.course) paintCourse(!!HINT.course.visible, !!HINT.course.owned);
+      if (BOOT.catalog) setCatalog(BOOT.catalog);
+    } catch (err) { console.error("primer dibujo:", err); }
+  }
+  paintFirst();
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

@@ -90,7 +90,9 @@
 
   async function loadReviews() {
     try {
-      const data = await getJson("/api/store/reviews");
+      let data = null;
+      try { data = JSON.parse($("boot-data").textContent).reviews; } catch { /* sin datos: se piden */ }
+      if (!data) data = await getJson("/api/store/reviews");
       sections = data.sections || sections;
       $("faq-section").hidden = !sections.faqEnabled;
       reviews = Array.isArray(data.reviews) ? data.reviews : [];

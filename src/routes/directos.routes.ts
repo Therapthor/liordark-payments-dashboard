@@ -141,15 +141,17 @@ liveRouter.get(/^\/hls\/(.+)$/, (req, res) => {
 
 // ── Público: lo que muestra el banner de la tienda (nada si está apagado) ──
 
-liveRouter.get("/public", (_req, res) => {
-  res.setHeader("Cache-Control", "no-store");
+export function publicLive() {
   if (!liveActive()) {
     const sc = publicSchedule();
-    res.json({ active: false, ...(sc ? { scheduled: { title: sc.title, description: sc.description, bannerUrl: sc.bannerUrl, startsAt: sc.startsAt, label: sc.label, now: Date.now() } } : {}) });
-    return;
+    return { active: false, ...(sc ? { scheduled: { title: sc.title, description: sc.description, bannerUrl: sc.bannerUrl, startsAt: sc.startsAt, label: sc.label, now: Date.now() } } : {}) };
   }
   const c = getLiveConfig();
-  res.json({ active: true, title: c.title, description: c.description, bannerUrl: c.bannerUrl });
+  return { active: true, title: c.title, description: c.description, bannerUrl: c.bannerUrl };
+}
+liveRouter.get("/public", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(publicLive());
 });
 
 // ── «🔔 Recordarme» del directo programado (cliente con sesión y correo verificado) ──

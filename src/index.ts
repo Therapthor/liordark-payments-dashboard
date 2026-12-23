@@ -17,7 +17,7 @@ import { startSync, stopSync } from "./services/sync.service";
 import { requireAuth } from "./middleware/auth.middleware";
 import authRoutes from "./routes/auth.routes";
 import liveRoutes from "./routes/live.routes";
-import { liveRouter, liveAuthHandler } from "./routes/directos.routes";
+import { liveRouter, liveAuthHandler, publicLive } from "./routes/directos.routes";
 import statsRoutes from "./routes/stats.routes";
 import historyRoutes from "./routes/history.routes";
 import accessRoutes from "./routes/access.routes";
@@ -46,7 +46,7 @@ import { startSystemChecks } from "./services/system-alerts.service";
 import backupRoutes from "./routes/backup.routes";
 import { runBackup } from "./services/backup.service";
 import customerAuthRoutes from "./routes/customer-auth.routes";
-import { startManguitoMaintenance } from "./services/manguito.service";
+import { startManguitoMaintenance, publicStoreInfo } from "./services/manguito.service";
 import marketingRoutes from "./routes/marketing.routes";
 import metaRoutes from "./routes/meta.routes";
 import { startMetaCapi } from "./services/meta-capi.service";
@@ -58,7 +58,9 @@ import telegramRoutes from "./routes/telegram.routes";
 import ozarkRoutes from "./routes/ozark.routes";
 import { startTelegramOps } from "./services/telegram-ops.service";
 import { startSupportAiMaintenance } from "./services/support-ai.service";
-import storeRoutes, { generateExpiryNotificationsForAllCustomers } from "./routes/store.routes";
+import storeRoutes, { generateExpiryNotificationsForAllCustomers, publicCatalog, publicReviews } from "./routes/store.routes";
+import { activeDesign } from "./services/temporadas.service";
+import { sitePages, siteStaticOptions } from "./services/site-pages.service";
 import customersRoutes from "./routes/customers.routes";
 import wholesalerAuthRoutes from "./routes/wholesaler-auth.routes";
 import wholesalerRoutes, { generateExpiryNotificationsForAllWholesalers, remindMembershipsEndingSoon } from "./routes/wholesaler.routes";
@@ -254,11 +256,20 @@ app.get("/api/health", (_req, res) => {
 // así cada deploy se ve al toque). Imágenes y fuentes casi nunca cambian:
 // se guardan 7 días en el navegador y no se vuelven a pedir en cada visita.
 const LONG_CACHE_EXT = /\.(png|jpe?g|webp|gif|svg|ico|woff2?|ttf)$/i;
-const noCacheHeaders = {
-  setHeaders: (res: any, filePath: string) =>
-    res.setHeader("Cache-Control", LONG_CACHE_EXT.test(filePath) ? "public, max-age=604800" : "no-cache"),
-};
-const storeStatic     = express.static(path.resolve(process.cwd(), "public-store"), noCacheHeaders);
+const STORE_DIR       = path.resolve(process.cwd(), "public-store");
+const WHOLESALE_DIR   = path.resolve(process.cwd(), "public-wholesale");
+const storeStatic     = express.static(STORE_DIR, siteStaticOptions);
+// Datos PÚBLICOS que la portada trae dentro (los mismos de /api/store/*). Se
+// reutilizan 3 s para que muchas visitas juntas no repitan las consultas.
+let storeBoot: { at: number; data: unknown } | null = null;
+function storeBootData(): unknown {
+  if (!storeBoot || Date.now() - storeBoot.at > 3000) {
+    storeBoot = { at: Date.now(), data: { catalog: publicCatalog(), ai: publicStoreInfo(), banner: { d: activeDesign().design }, live: publicLive(), reviews: publicReviews() } };
+  }
+  return storeBoot.data;
+}
+const storePages      = sitePages(STORE_DIR, storeBootData);
+const wholesalePages  = sitePages(WHOLESALE_DIR);
 const PANEL_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -334,7 +345,7 @@ const TP_PANEL_FILES: Record<string, string> = {
   "/tp/directo.css": path.resolve(process.cwd(), "public-store/css/directo.css"),
   "/tp/hls.min.js": path.resolve(process.cwd(), "public-store/js/vendor/hls.min.js"),
 };
-const wholesaleStatic  = express.static(path.resolve(process.cwd(), "public-wholesale"), noCacheHeaders);
+const wholesaleStatic  = express.static(WHOLESALE_DIR, siteStaticOptions);
 
 // liordark.com/promos/baja/<token> — «Dejar de recibir promociones» (enlace firmado del correo).
 app.use("/promos/baja", promoUnsubRoutes);
@@ -465,10 +476,10 @@ app.use((req, res, next) => {
       res.status(503).sendFile(MANGUITO_MAINT_PAGE);
       return;
     }
-    storeStatic(req, res, next);
+    storePages(req, res, () => storeStatic(req, res, next));
   } else if (host === "mayorista.liordark.com") {
     res.setHeader("Content-Security-Policy", SITE_CSP);
-    wholesaleStatic(req, res, next);
+    wholesalePages(req, res, () => wholesaleStatic(req, res, next));
   } else {
     // Panel admin: el navegador solo ejecuta nuestros propios scripts — si
     // algún texto de un cliente se colara como HTML, igual no puede correr

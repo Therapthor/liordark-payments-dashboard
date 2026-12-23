@@ -552,11 +552,11 @@
     return true;
   }
   /** Tienda: pinta el diseño en la banda real. */
-  function apply(d) {
+  function apply(d, instant) {
     const band = document.querySelector(".store-band");
     const bg = band && band.querySelector(".band-bg");
     if (!bg) return;
-    const on = draw(bg, d);
+    const on = draw(bg, d, instant);
     band.classList.toggle("tp-on", on);
     band.dataset.tp = on ? d : "clasico-1";
     current = on ? d : "clasico-1";
@@ -596,7 +596,8 @@
     if (!document.querySelector(".store-band")) return;
     let cached = "";
     try { cached = localStorage.getItem(LS) || ""; } catch { /* sin almacenamiento */ }
-    if (valid(cached)) apply(cached); // el último que se vio: sin parpadeo en visitas repetidas
+    try { cached = JSON.parse(document.getElementById("boot-data").textContent).banner.d || cached; } catch { /* otra página o sin datos */ }
+    if (valid(cached)) apply(cached, true); // el último que se vio: sin parpadeo en visitas repetidas
     fetch("/api/store/banner", { credentials: "omit" })
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
@@ -610,7 +611,7 @@
 
   window.Temporadas = { apply, draw, preview, init, valid, catalog: { events: EVENTS, designs: ALL } };
   if (!window.TEMPORADAS_NO_INIT) {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+    if (document.readyState === "loading" && !document.querySelector(".store-band")) document.addEventListener("DOMContentLoaded", init);
     else init();
   }
 })();

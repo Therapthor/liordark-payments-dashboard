@@ -683,8 +683,7 @@ router.get("/stock", (_req, res) => {
 // no se puede entregar. Solo un booleano `inStock`, nunca la cantidad. PÚBLICO a propósito — liordark.com ahora abre
 // directo en el catálogo, sin pedir sesión; recién se exige login al
 // intentar comprar (ver /checkout, /checkout de combo, etc. abajo).
-router.get("/catalog", (_req, res) => {
-  res.setHeader("Cache-Control", "no-store");
+export function publicCatalog() {
   const available = availabilityByPlatform();
 
   const promos = activePromoMap();
@@ -710,7 +709,11 @@ router.get("/catalog", (_req, res) => {
     inStock: c.items.every(i => availableFor(i.platform, available) >= i.quantity),
   }));
 
-  res.json({ products, combos, now: Date.now() });
+  return { products, combos, now: Date.now() };
+}
+router.get("/catalog", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(publicCatalog());
 });
 
 // GET /api/store/promo-timer.gif?c=<fin de la campaña en segundos> — reloj del correo de promos (público, sin datos de nadie).
@@ -761,7 +764,7 @@ router.get("/sale-link-status/:code", (req, res) => {
 const REVIEWS_TTL_MS = 60_000;
 let reviewsCache: { at: number; data: unknown } | null = null;
 export function invalidateStoreReviewsCache(): void { reviewsCache = null; }
-router.get("/reviews", (_req, res) => {
+export function publicReviews(): unknown {
   if (!reviewsCache || Date.now() - reviewsCache.at > REVIEWS_TTL_MS) {
     let data: unknown = { reviews: [], summary: { count: 0, avg: 0 }, sections: { reviewsEnabled: false, faqEnabled: false } };
     try {
@@ -778,8 +781,12 @@ router.get("/reviews", (_req, res) => {
     } catch (err) { console.error("reviews:", err); }
     reviewsCache = { at: Date.now(), data };
   }
+  return reviewsCache.data;
+}
+router.get("/reviews", (_req, res) => {
+  const data = publicReviews();
   res.setHeader("Cache-Control", "public, max-age=60");
-  res.json(reviewsCache.data);
+  res.json(data);
 });
 
 // Manguito Pro sin sesión: planes a la venta y links compartidos.

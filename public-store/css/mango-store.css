@@ -170,7 +170,15 @@ body[data-page="codes"] .band-hero.band-hero-cat[data-hero="codes"] { display: f
   max-width: calc(1120px + 2 * var(--pad)); margin: calc(var(--band-overlap) * -1) auto 0;
   padding: 0 var(--pad) calc(var(--tabbar-h) + 28px);
 }
-.page { animation: mpPageIn 380ms var(--ease) both; }
+/* Las entradas son solo al cambiar de sección: al cargar o recargar todo sale de una vez. */
+body[data-nav-dir] .page { animation: mpPageIn 380ms var(--ease) both; }
+body:not([data-nav-dir]) .page { animation: none; }
+/* Mientras llegan los productos: tarjetas en gris con el mismo tamaño (nada salta después). */
+.sk-card { background: #fff; border-radius: 22px; padding: 8px 8px 16px; box-shadow: var(--shadow-card); }
+.sk-card i, .sk-card b { display: block; background: #F3EEE6; border-radius: 16px; }
+.sk-card i { aspect-ratio: 16 / 10; }
+.sk-card b { height: 14px; border-radius: 7px; margin: 14px 6px 0; }
+.sk-card b + b { width: 55%; height: 34px; border-radius: 12px; margin-top: 18px; }
 #page-dashboard > h2, #page-codes > h2 {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -1032,31 +1040,18 @@ body[data-nav-dir="back"] .page { --pg-x: -22px; --pg-y: 0px; }
   100% { transform: none; }
 }
 
-/* La banda entra al cargar: primero la marca, después el título escalonado.
-   (.band-top NO se anima entero: tiene adentro la barra fija del celular y
-   un transform la «despegaría» de abajo de la pantalla.) */
-/* «backwards» y no «both»: al terminar no queda un transform en la barra (si
-   queda, el panel de notificaciones se mide contra los dos botones y en
-   celular sale angosto, con el texto cortado). */
-.band-top > .brand, .band-top > .band-actions { animation: mpRise 520ms var(--ease) backwards; }
-@media (max-width: 759px) {
-  .topnav { animation: mpTabbarIn 560ms var(--ease) 120ms both; }
-  @keyframes mpTabbarIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
-}
-@media (min-width: 760px) {
-  .topnav { animation: mpRise 520ms var(--ease) 60ms both; }
-}
-.band-hero:not(.band-hero-cat) > *, .band-hero-cat > div > * { animation: mpRise 620ms var(--ease) both; }
-.band-hero > :nth-child(1), .band-hero-cat > div > :nth-child(1) { animation-delay: 40ms; }
-.band-hero > :nth-child(2), .band-hero-cat > div > :nth-child(2) { animation-delay: 100ms; }
-.band-hero > :nth-child(3), .band-hero-cat > div > :nth-child(3) { animation-delay: 160ms; }
-.band-hero > :nth-child(4) { animation-delay: 220ms; }
-.band-hero > .band-art { animation: mpArtIn 760ms var(--ease) 140ms both; }
+/* Al cambiar de sección, el título de la banda entra escalonado. */
+body[data-nav-dir] .band-hero:not(.band-hero-cat) > *, body[data-nav-dir] .band-hero-cat > div > * { animation: mpRise 620ms var(--ease) both; }
+body[data-nav-dir] .band-hero > :nth-child(1), body[data-nav-dir] .band-hero-cat > div > :nth-child(1) { animation-delay: 40ms; }
+body[data-nav-dir] .band-hero > :nth-child(2), body[data-nav-dir] .band-hero-cat > div > :nth-child(2) { animation-delay: 100ms; }
+body[data-nav-dir] .band-hero > :nth-child(3), body[data-nav-dir] .band-hero-cat > div > :nth-child(3) { animation-delay: 160ms; }
+body[data-nav-dir] .band-hero > :nth-child(4) { animation-delay: 220ms; }
+body[data-nav-dir] .band-hero > .band-art { animation: mpArtIn 760ms var(--ease) 140ms both; }
 @keyframes mpArtIn { from { opacity: 0; transform: translateY(18px) rotate(-11deg) scale(.94); } to { opacity: 1; transform: rotate(-5deg); } }
-.band-hero-cat > .band-cat { animation: mpRise 620ms var(--ease) 160ms both; }
+body[data-nav-dir] .band-hero-cat > .band-cat { animation: mpRise 620ms var(--ease) 160ms both; }
 
 /* Pestaña activa: «salta» al tocarla */
-.topnav .nav-btn.active { animation: mpTabPop 420ms var(--ease); }
+body[data-nav-dir] .topnav .nav-btn.active { animation: mpTabPop 420ms var(--ease); }
 
 /* Aparición escalonada al hacer scroll */
 .rv { opacity: 0; transform: translateY(18px) scale(.985); }

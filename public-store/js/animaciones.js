@@ -51,6 +51,11 @@
     root.querySelectorAll(REVEAL_SEL).forEach(el => {
       if (el.dataset.rv) return;
       el.dataset.rv = "1";
+      // Lo que ya está en pantalla al cargar (o al actualizarse el catálogo) se ve de una vez: la entrada es solo para el scroll.
+      if (performance.now() < 3000 || el.closest("#catalog-sections")) {
+        const r = el.getBoundingClientRect();
+        if (r.height && r.top < window.innerHeight) return;
+      }
       el.classList.add("rv");
       io.observe(el);
     });

@@ -58,6 +58,8 @@
     if (window.LiordarkRemind) window.LiordarkRemind.toggle(); else location.href = "/#recordar-directo";
   });
 
+  // La portada ya trae el estado del directo: la lámina sale con el primer dibujo (sin empujar la página después).
+  try { const d = JSON.parse(document.getElementById("boot-data").textContent).live; if (d) show(d); } catch { /* sin datos: espera a load() */ }
   load();
   // Se actualiza sola (empezó la transmisión o se canceló/cambió la programación) sin recargar.
   poll = setInterval(() => { if (!document.hidden) load(); }, 20000);
