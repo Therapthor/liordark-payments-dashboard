@@ -79,7 +79,7 @@ import { listInbox, getInboxHtml, listActivity, sourcesHealth, runCodeWatch, wat
 import { listCodeRequests, rushRequest, typicalArrivalSeconds } from "../services/code-requests.service";
 import { lanesStatus, laneIdOf } from "../services/codes-lanes";
 import { getCurrentTotp, normalizeTotpSecret } from "../utils/totp.util";
-import { createCustomerNotification } from "../db/customer-notifications.repository";
+import { createCustomerNotification, notifyActivation } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
 import { phoneSearchDigits, phoneMatches, isInternalPhone } from "../utils/phone.util";
 
@@ -1261,7 +1261,11 @@ router.post("/activation-pending/:id/done", (req, res) => {
     if (!renewed.ok) { res.status(409).json({ message: renewed.message }); return; }
     res.json({ ok: true }); return;
   }
+  // El cliente se entera solo si seguía pendiente (dos toques no mandan dos correos) y no es de un mayorista.
+  const who = db.prepare(`SELECT a.platform, a.email, p.client_phone AS phone FROM access_accounts a JOIN access_profiles p ON p.account_id = a.id
+    WHERE a.id = ? AND a.activation_pending = 1 AND p.client_phone != '' AND p.wholesaler_id IS NULL LIMIT 1`).get(Number(req.params.id)) as { platform: string; email: string; phone: string } | undefined;
   markActivationDone(Number(req.params.id));
+  if (who && who.email) { try { notifyActivation(who.phone, who.platform, who.email, "done"); } catch (err) { console.error("aviso de activación:", err); } }
   res.json({ ok: true });
 });
 

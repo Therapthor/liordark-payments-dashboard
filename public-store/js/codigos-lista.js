@@ -1,7 +1,7 @@
 // Lista de códigos de una cuenta (tienda › Códigos y liordark.com/mis-codigos):
 // todo lo que llegó en las últimas 24 h, con «hace cuánto», y «Actualizar»
 // para buscar en el proveedor las veces que el cliente quiera.
-//   CodigosLista.mount(el, cuenta, { chip, call(path, method, body) })
+//   CodigosLista.mount(el, cuenta, { call(path, method, body) })
 (() => {
   const OLD_MS = 15 * 60000;   // los códigos de streaming duran unos 15 min
   const SHOWN = 4;             // el más nuevo + 3; el resto con «Ver más»
@@ -47,19 +47,29 @@
     d.showModal();
   }
 
-  function mount(el, acc, { chip, call }) {
+  // Franja de cada plataforma: de oscuro a su color (con texto blanco siempre legible).
+  const COLORS = [[/netflix/i, "#8E0A10", "#D40A14"], [/disney/i, "#0B2A6B", "#1B5FD0"], [/hbo|^max$/i, "#3B1480", "#7A35D6"], [/prime|amazon/i, "#0A3A5C", "#0B72A4"],
+    [/crunchy/i, "#9C3200", "#C24A00"], [/spotify/i, "#0B5A2A", "#137C3B"], [/youtube/i, "#8E0A10", "#CC1519"], [/canva/i, "#4A22A8", "#7A2FD0"], [/gemini/i, "#1E3FA8", "#3A63D8"],
+    [/chatgpt|openai|gpt/i, "#0A4F40", "#0E7A62"], [/claude/i, "#8A3A20", "#B4512F"], [/paramount/i, "#0A2F8C", "#0B58D6"], [/vix/i, "#9A3210", "#C0460F"]];
+  const daysLeft = ymd => { const m = /^\d{4}-\d{2}-\d{2}/.exec(ymd || ""); return m ? Math.round((Date.parse(m[0]) - Date.parse(new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10))) / 864e5) : null; }; // hora de Lima
+  function headHtml(acc) {
+    const d = daysLeft(acc.expiresAt);
+    return `<header class="cl-head"><div class="cl-who"><h3>${esc(acc.platform)}</h3><p>${esc(acc.email)}</p>${acc.profileName ? `<p>Perfil ${esc(acc.profileName)}</p>` : ""}</div>
+      ${d === null ? "" : `<div class="cl-days" title="Vence ${esc(day(acc.expiresAt))}">${d < 1 ? `<small>Vence</small><b class="is-word">hoy</b>` : `<b>${d}</b><small>${d === 1 ? "día" : "días"}</small>`}</div>`}</header>`;
+  }
+
+  function mount(el, acc, { call }) {
     let data = null, key = "", all = false, action = "", options = null, busy = false, offset = 0, note = "", newId = 0;
     const now = () => Date.now() + offset;
     el.classList.add("cl");
     el.innerHTML = `
-      <header class="cl-head">${chip || ""}
-        <div class="cl-who"><b>${esc(acc.platform)}</b><span>${esc(acc.email)}</span>
-        <small>${acc.profileName ? "Perfil " + esc(acc.profileName) + " · " : ""}Vence ${esc(day(acc.expiresAt))}</small></div>
-      </header>
+      ${headHtml(acc)}
       <div class="cl-opts" hidden></div>
       ${acc.is2fa ? "" : `<button type="button" class="cl-refresh">${ic("refresh")}<span>Actualizar</span></button>`}
       <p class="cl-status" role="status"></p>
       <div class="cl-body"><div class="cl-skel" aria-hidden="true"></div></div>`;
+    const c = COLORS.find(([re]) => re.test(acc.platform));
+    if (c) { el.style.setProperty("--cl-a", c[1]); el.style.setProperty("--cl-b", c[2]); }
     const $ = s => el.querySelector(s);
     const btn = $(".cl-refresh"), status = $(".cl-status"), body = $(".cl-body");
 

@@ -23,11 +23,8 @@
 
   function start() {
     call("").then(acc => {
-      const chip = document.createElement("span");
-      chip.className = "plat plat-sm";
-      chip.textContent = acc.platform.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase();
       show("s-panel");
-      window.CodigosLista.mount($("p-list"), acc, { chip: chip.outerHTML, call });
+      window.CodigosLista.mount($("p-list"), acc, { call });
     }).catch(() => { if ($("s-expired").hidden) setTimeout(start, 4000); });
   }
   start();

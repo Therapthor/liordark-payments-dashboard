@@ -5,7 +5,7 @@ import { emailCustomerUpdate, queuePurchaseEmail, type UpdateEmailType } from ".
 
 // Estos avisos también le llegan por correo (si registró uno): ver
 // services/customer-update-email.service.ts.
-const EMAIL_TYPES = new Set<string>(["new_account", "account_replaced", "password_changed", "support_update", "support_resolved", "renewed", "manguito"]);
+const EMAIL_TYPES = new Set<string>(["new_account", "account_replaced", "password_changed", "support_update", "support_resolved", "renewed", "manguito", "activation"]);
 
 // ─────────────────────────────────────────────────────────────
 // NOTIFICACIONES DEL CLIENTE (campanita en liordark.com) — cuenta nueva
@@ -15,7 +15,7 @@ const EMAIL_TYPES = new Set<string>(["new_account", "account_replaced", "passwor
 // (support.routes.ts).
 // ─────────────────────────────────────────────────────────────
 
-export type CustomerNotificationType = "new_account" | "renewed" | "support_resolved" | "expiring" | "password_changed" | "account_replaced" | "support_update" | "manguito";
+export type CustomerNotificationType = "new_account" | "renewed" | "support_resolved" | "expiring" | "password_changed" | "account_replaced" | "support_update" | "manguito" | "activation";
 
 export type CustomerNotification = {
   id:          number;
@@ -32,7 +32,7 @@ function last9(phone: string): string {
 }
 
 function platformTitle(platform: string): string {
-  return getCatalogProductByPlatform(platform)?.title || platform.trim();
+  return (getCatalogProductByPlatform(platform)?.title || platform.trim()).replace(/[\s·-]*\b(1|un) mes$/i, ""); // sin «1 mes»: pudo comprar 3 o 6
 }
 
 function buildMessage(type: CustomerNotificationType, platform: string): string {
@@ -67,7 +67,7 @@ export function createCustomerNotification(
 ): void {
   const digits = normalizePeruPhone(clientPhone);
   if (!digits || !platform) return;
-  const message = type === "support_update" || type === "manguito" // manguito: avisos de Manguito Pro (plan, créditos)
+  const message = type === "support_update" || type === "manguito" || type === "activation" // activation: CANVA, GEMINI, YOUTUBE; manguito: avisos de Manguito Pro (plan, créditos)
     ? customMessage.trim()
     : type === "support_resolved"
     ? (customMessage.trim() ? `${buildSupportResolvedHeadline(platform, replaced)}\n\n${customMessage.trim()}` : buildSupportResolvedHeadline(platform, replaced))
@@ -135,4 +135,11 @@ export function markAllCustomerNotificationsRead(phone: string): void {
 /** Tachito de la campanita — borra todo el historial de este cliente. */
 export function deleteAllCustomerNotifications(phone: string): void {
   db.prepare(`DELETE FROM customer_notifications WHERE substr(client_phone, -9) = ?`).run(last9(phone));
+}
+
+/** CANVA, GEMINI y YOUTUBE se activan a mano: el cliente recibe un aviso al pagar y otro cuando queda activo. */
+export function notifyActivation(clientPhone: string, platform: string, email: string, stage: "paid" | "done"): void {
+  createCustomerNotification(clientPhone, "activation", platform, email, (stage === "paid"
+    ? "Estamos activando tu plan en el correo de abajo. Te avisamos apenas esté listo."
+    : "Tu plan ya está activo. Entra con el correo de abajo; si te llegó una invitación, acéptala.") + "\nCorreo: " + email);
 }

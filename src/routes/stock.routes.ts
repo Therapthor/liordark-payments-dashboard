@@ -4,7 +4,7 @@ import { settleHold } from "../db/customer-credit.repository";
 import { Router } from "express";
 import { codesUrlForProfile } from "../services/code-panel.service";
 import { createPendingAssignment } from "../db/pending-assignments.repository";
-import { createCustomerNotification } from "../db/customer-notifications.repository";
+import { createCustomerNotification, notifyActivation } from "../db/customer-notifications.repository";
 import { normalizePeruPhone } from "../utils/phone.util";
 import { env } from "../config/env";
 import { listCatalogProducts } from "../db/catalog.repository";
@@ -390,6 +390,7 @@ router.post("/canva-orders", (req, res) => {
         planMonths:  plan?.months,
       });
     }
+    try { notifyActivation(phone, platformTag, email, "paid"); } catch (err) { console.error("aviso de activación:", err); }
   }
 
   res.status(201).json({ success: true });

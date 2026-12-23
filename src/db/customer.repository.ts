@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import { db } from "./db";
-import { normalizePeruPhone } from "../utils/phone.util";
+import { isInternalPhone, normalizePeruPhone } from "../utils/phone.util";
 import { checkLockout, nextCustomerLockoutState, type LockoutCheck } from "../services/login-lockout.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -31,6 +31,15 @@ export type Customer = {
   /** El dueño reinició su correo (estaba mal escrito): hay que pedírselo de nuevo al entrar. */
   emailResetAt:    string | null;
 };
+
+/**
+ * ¿Puede comprar, renovar y pedir avisos sin escribir un código? Sí con el correo confirmado y también quien
+ * compró solo con su correo (sin celular): su sesión se abrió al pagar y sus cuentas llegan a ese correo.
+ * Regla del dueño (dic-2026): nadie pone un código para comprar. El código queda solo para INICIAR sesión.
+ */
+export function hasUsableEmail(c: Pick<Customer, "phone" | "email" | "emailVerified" | "emailResetAt">): boolean {
+  return c.emailVerified || (!!c.email && !c.emailResetAt && isInternalPhone(c.phone));
+}
 
 function toCustomer(row: any): Customer {
   return {

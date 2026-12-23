@@ -7,7 +7,7 @@ import { Router, type Request, type Response } from "express";
 import http from "http";
 import { requireAuth } from "../middleware/auth.middleware";
 import { customerIdFromRequest, sameDeviceCustomerId, requireCustomerSession, requireCustomerSameDevice, type RequestWithCustomer } from "../services/customer-auth.service";
-import { findCustomerById } from "../db/customer.repository";
+import { findCustomerById, hasUsableEmail } from "../db/customer.repository";
 import { clientIp } from "../services/security.service";
 import { liveActive, monthlyBasePrice } from "../services/promos.service";
 import { listCatalogProducts } from "../db/catalog.repository";
@@ -170,7 +170,7 @@ liveRouter.post("/reminder", requireCustomerSession, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const c = findCustomerById((req as RequestWithCustomer).customerId);
   if (!c) { res.status(401).json({ message: "Sesión inválida." }); return; }
-  if (!c.emailVerified) { res.status(409).json({ message: "Confirma tu correo para recibir el aviso.", needEmail: true }); return; }
+  if (!hasUsableEmail(c)) { res.status(409).json({ message: "Confirma tu correo para recibir el aviso.", needEmail: true }); return; }
   const sc = publicSchedule();
   if (!sc) { res.status(409).json({ message: "Ya no hay un directo programado." }); return; }
   const was = hasReminder(c.id, sc.id);

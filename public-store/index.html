@@ -483,6 +483,7 @@ try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-m
         <form id="guest-form" class="guest-form" novalidate>
           <div class="es-field"><input type="email" id="guest-email" required placeholder="tucorreo@gmail.com" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120"><span class="es-ok" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></svg></span><i class="es-raya" aria-hidden="true"></i></div>
           <div class="es-zona">
+            <div class="guest-usados" id="guest-usados" hidden></div>
             <p class="guest-help" id="guest-help">Ahí te llega tu cuenta apenas pagues.</p>
             <div class="guest-doms" id="guest-doms" hidden><button type="button">@gmail.com</button><button type="button">@hotmail.com</button><button type="button">@outlook.com</button></div>
             <button type="button" class="guest-fix" id="guest-fix" hidden></button>

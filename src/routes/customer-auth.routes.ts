@@ -17,6 +17,7 @@ import {
   resetCustomerPin,
   setCustomerEmail,
   type Customer,
+  hasUsableEmail,
 } from "../db/customer.repository";
 import {
   checkPassword,
@@ -899,12 +900,12 @@ router.get("/me", (req, res) => {
     }
     return res.json({ authenticated: false });
   }
-  // hasEmail = correo VERIFICADO (el que sirve para entrar y para comprar).
+  // hasEmail = correo que sirve para comprar (ver hasUsableEmail); emailVerified = confirmado con código.
   res.json({
     authenticated: true,
     // Quien entra solo con correo no tiene celular real: no se muestra el interno.
     phone: isPlaceholderPhone(customer.phone) ? "" : customer.phone,
-    hasEmail: customer.emailVerified,
+    hasEmail: hasUsableEmail(customer),
     // «Solo correo»: sin celular real. La tienda le ofrece unirse a su registro de celular («Mis cuentas»).
     soloEmail: isPlaceholderPhone(customer.phone),
     hasAccounts: phoneHasAccounts(customer.phone),

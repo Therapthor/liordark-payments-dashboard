@@ -1,3 +1,5 @@
 #s-panel { display: flex; flex-direction: column; flex: 1; gap: 14px; }
 #s-panel[hidden], #s-expired[hidden], #s-loading[hidden] { display: none; }
 #s-panel > .small { margin: auto 0 0; padding-top: 8px; text-align: center; }
+#p-list { --cl-p: 0px; }
+#p-list .cl-head { border-radius: 26px; }

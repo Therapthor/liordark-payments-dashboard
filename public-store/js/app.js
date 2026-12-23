@@ -615,6 +615,7 @@
         }
         const done = await api("/auth/enter-verify", { method: "POST", body: { ticket: codeFlow.ticket, code } });
         if (done && done.created) adTrack("CompleteRegistration", {});
+        ["enter-email", "enter-id"].forEach(i => rememberEmail(document.getElementById(i).value)); // queda como «Usado antes»
         codeFlow = null;
         confirmInfo = null;
         await onAuthenticated();
@@ -1967,7 +1968,7 @@
       const errorEl = document.getElementById("build-combo-error");
       errorEl.hidden = true;
 
-      const { items } = comboBuilderSelection();
+      const { items, total } = comboBuilderSelection();
       const manualItems = items.filter(p => isManualActivationPlatform(p.platform));
       let clientEmail, clientPassword;
       if (manualItems.length > 0) {
@@ -1990,7 +1991,14 @@
       const platforms = [...comboBuilderCart];
       closeComboBuilder();
       adTrack("AddToCart", adContent("combo-armado", "Combo: " + platforms.join(" + ")));
-      requireAuth(() => withEmail(() => startCustomComboCheckout(platforms, clientEmail, clientPassword)), { label: "tu combo" });
+      if (!isAuthenticated) {
+        startGuestCheckout({
+          kind: "armado", id: "armado", platforms, clientEmail, clientPassword, expected: platforms.length,
+          platformLabel: "Tu combo de " + platforms.length, price: total.toFixed(2).replace(/\.00$/, ""),
+        });
+        return;
+      }
+      withEmail(() => startCustomComboCheckout(platforms, clientEmail, clientPassword));
     });
   }
 
@@ -2120,13 +2128,13 @@
       const promoNow = kind === "platform" && (!selectedPlan || selectedPlan.months === 1) ? promoLive(item) : null;
       const shownPrice = promoNow ? promoNow.price : (selectedPlan ? selectedPlan.price : item.price);
       adTrack("AddToCart", adContent(kind === "combo" ? "combo-" + id : id, label, shownPrice));
-      // Sin sesión y producto de catálogo normal: «Compra en 1 paso» (solo correo, en la misma ventana de pago).
-      if (!isAuthenticated && !clientEmail && !clientPassword && !months && !needsCanvaEmail && !needsPassword) {
-        startGuestCheckout({ kind, id, platformLabel: label, price: shownPrice, image: item.imageUrl });
+      // Sin sesión: «Compra en 1 paso» (solo correo, en la misma ventana de pago). Nunca se pide código para comprar.
+      if (!isAuthenticated) {
+        const expected = kind === "combo" ? (item.items || []).reduce((n, i) => n + (Number(i.quantity) || 1), 0) : 1;
+        startGuestCheckout({ kind, id, months, clientEmail, clientPassword, expected, platformLabel: label, price: shownPrice, image: item.imageUrl });
         return;
       }
-      requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label, price: shownPrice })),
-        { label, price: shownPrice, image: item.imageUrl });
+      withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label, price: shownPrice }));
     };
 
     document.getElementById("product-detail-modal").hidden = false;
@@ -2924,8 +2932,26 @@
   // existente); acá solo se pide el correo y se espera el pago.
   // ─────────────────────────────────────────────────────────────
 
-  const GUEST_EMAIL_KEY = "lq_guest_email";
-  let guestCtx = null;       // { kind, id, platformLabel, price }
+  // Correos con los que ya se compró o se entró en ESTE celular (máx. 3): un toque y va directo a pagar.
+  const GUEST_EMAILS_KEY = "lq_guest_emails";
+  function usedEmails() {
+    try {
+      const l = JSON.parse(localStorage.getItem(GUEST_EMAILS_KEY) || "null");
+      const old = localStorage.getItem("lq_guest_email"); // versión anterior: guardaba uno solo
+      return (Array.isArray(l) ? l : old ? [old] : []).filter(e => typeof e === "string" && isValidEmail(e)).slice(0, 3);
+    } catch { return []; }
+  }
+  function saveUsedEmails(list) {
+    try { localStorage.setItem(GUEST_EMAILS_KEY, JSON.stringify(list.slice(0, 3))); localStorage.removeItem("lq_guest_email"); } catch { /* sin almacenamiento */ }
+  }
+  function rememberEmail(email) {
+    const e = String(email || "").trim().toLowerCase();
+    if (isValidEmail(e)) saveUsedEmails([e, ...usedEmails().filter(x => x !== e)]);
+  }
+  function paintUsedEmails() {
+    document.getElementById("guest-usados").innerHTML = usedEmails().map(e => `<div><button type="button" data-usar="${escapeHtml(e)}"><span><small>Usado antes</small>${escapeHtml(e)}</span><i>Pagar</i></button><button type="button" class="es-olvida" data-olvida="${escapeHtml(e)}" aria-label="Quitar ${escapeHtml(e)}">✕</button></div>`).join("");
+  }
+  let guestCtx = null;       // { kind: platform|combo|armado, id, platforms, months, clientEmail, clientPassword, expected, platformLabel, price, image }
   let guestTypoAsked = false;
 
   function guestTypoFix(email) {
@@ -2945,7 +2971,9 @@
     const doms = !fix && !ok && !!v && (!v.includes("@") || v.endsWith("@"));
     fixBtn.hidden = !fix;
     document.getElementById("guest-doms").hidden = !doms;
-    document.getElementById("guest-help").hidden = !!fix || doms;
+    const used = !v && !!document.getElementById("guest-usados").children.length;
+    document.getElementById("guest-usados").hidden = !used;
+    document.getElementById("guest-help").hidden = !!fix || doms || used;
     if (fix) { fixBtn.dataset.fix = fix; fixBtn.innerHTML = "<span>¿Es <b>" + escapeHtml(fix) + "</b>?</span><i>Corregir</i>"; }
     paintEsField(input, ok && !fix);
     guestTypoAsked = false;
@@ -2960,12 +2988,11 @@
     document.getElementById("guest-pay").textContent = ctx.price ? "Pagar S/ " + ctx.price : "Pagar";
     setFormError("guest-error", "");
     const input = document.getElementById("guest-email");
-    let saved = "";
-    try { saved = localStorage.getItem(GUEST_EMAIL_KEY) || ""; } catch { /* sin almacenamiento */ }
-    input.value = saved;
+    paintUsedEmails();
+    input.value = ctx.clientEmail || ""; // si ya escribió el correo a activar, no lo repite
     paintGuestConfirm();
     showCheckoutState("guest");
-    setTimeout(() => { if (!document.getElementById("checkout-guest").hidden && !input.value) input.focus(); }, 80);
+    setTimeout(() => { if (!document.getElementById("checkout-guest").hidden && document.getElementById("guest-usados").hidden && !input.value) input.focus(); }, 80);
   }
 
   async function submitGuestCheckout() {
@@ -2982,15 +3009,15 @@
     setFormError("guest-error", "");
     const btn = document.getElementById("guest-pay");
     btn.disabled = true;
-    const { kind, id, platformLabel } = guestCtx;
+    const { kind, id, platforms, months, clientEmail, clientPassword, expected, platformLabel } = guestCtx;
     const lp0 = document.querySelector("#checkout-loading p");
     if (lp0) lp0.textContent = "Preparando tu orden…";
     showCheckoutState("loading");
     try {
-      const body = kind === "combo" ? { email, comboId: id } : { email, platform: id };
+      const body = { email, clientEmail, clientPassword, ...(kind === "combo" ? { comboId: id } : kind === "armado" ? { customComboPlatforms: platforms } : { platform: id, months }) };
       const order = await api("/guest/checkout", { method: "POST", body });
-      try { localStorage.setItem(GUEST_EMAIL_KEY, email); } catch { /* sin almacenamiento */ }
-      adBeginCheckout(kind === "combo" ? "combo-" + id : id, platformLabel || id, order.amount, order.gid, order.meta);
+      rememberEmail(email);
+      adBeginCheckout(kind === "platform" ? id : "combo-" + id, platformLabel || id, order.amount, order.gid, order.meta);
       await ensureYapeInfo();
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
@@ -3000,7 +3027,7 @@
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
       document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
       showCheckoutState("ready");
-      startGuestPolling({ gid: order.gid, token: order.token, email, platformLabel: platformLabel || id });
+      startGuestPolling({ gid: order.gid, token: order.token, email, expected, manualEmail: kind === "platform" ? clientEmail : "", platformLabel: platformLabel || id });
       armPayExpiry({
         expiresInMs: order.expiresInMs, amount: order.amount,
         check: async () => {
@@ -3033,7 +3060,8 @@
 
   // «Ya tengo cuenta»: el camino de siempre (inicia sesión y retoma esta misma compra).
   function guestLoginAndBuy(ctx) {
-    requireAuth(() => withEmail(() => startCheckout({ kind: ctx.kind, id: ctx.id, isReserve: false, platformLabel: ctx.platformLabel, price: ctx.price })),
+    requireAuth(() => withEmail(() => ctx.kind === "armado" ? startCustomComboCheckout(ctx.platforms, ctx.clientEmail, ctx.clientPassword)
+      : startCheckout({ kind: ctx.kind, id: ctx.id, months: ctx.months, clientEmail: ctx.clientEmail, clientPassword: ctx.clientPassword, isReserve: false, platformLabel: ctx.platformLabel, price: ctx.price })),
       { label: ctx.platformLabel, price: ctx.price, image: ctx.image });
   }
 
@@ -3051,7 +3079,7 @@
         if (generation !== pollGeneration || !pollTimer) return;
         if (r.paid) {
           if (!paidAt) paidAt = Date.now();
-          if ((r.accounts && r.accounts.length) || Date.now() - paidAt > 45_000) {
+          if ((r.accounts || []).length >= (info.expected || 1) || Date.now() - paidAt > 45_000) {
             stopPolling();
             showGuestSuccess(r, info);
             return;
@@ -3079,6 +3107,7 @@
     sent.innerHTML = r.existing
       ? "Listo, te enviamos tu cuenta a <b>" + escapeHtml(info.email) + "</b>. Inicia sesión para verla en «Mis cuentas»."
       : "Te enviamos tu cuenta a <b>" + escapeHtml(info.email) + "</b>. Ya quedaste dentro: la tienes en «Mis cuentas».";
+    if (info.manualEmail) sent.innerHTML = "Recibimos tu pago. Activamos tu producto en <b>" + escapeHtml(info.manualEmail) + "</b>.";
     if (!accounts.length) {
       document.getElementById("checkout-success-accounts").innerHTML =
         '<p class="muted">Tu cuenta llegará a tu correo en unos minutos. Si no la ves, revisa spam o escríbenos desde Soporte.</p>';
@@ -3400,7 +3429,6 @@
         const el = document.createElement("article");
         list.appendChild(el);
         window.CodigosLista.mount(el, a, {
-          chip: platformChip(a.platform, "sm"),
           call: (path, method, body) => api("/codes/" + a.accountId + path, { method: method || "GET", body }),
         });
       }
@@ -3423,6 +3451,15 @@
     document.getElementById("checkout-close").addEventListener("click", closeCheckout);
     document.getElementById("guest-form").addEventListener("submit", (e) => { e.preventDefault(); submitGuestCheckout(); });
     document.getElementById("guest-email").addEventListener("input", paintGuestConfirm);
+    document.getElementById("guest-usados").addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.olvida) { saveUsedEmails(usedEmails().filter(x => x !== b.dataset.olvida)); paintUsedEmails(); paintGuestConfirm(); return; }
+      document.getElementById("guest-email").value = b.dataset.usar;
+      paintGuestConfirm();
+      guestTypoAsked = true; // ya lo usó: no se le vuelve a preguntar si está bien escrito
+      submitGuestCheckout();
+    });
     document.getElementById("guest-doms").addEventListener("click", e => {
       const b = e.target.closest("button"), i = document.getElementById("guest-email");
       if (!b) return;

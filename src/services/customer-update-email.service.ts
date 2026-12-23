@@ -14,11 +14,11 @@ import { mangoEmail, infoBox, infoRows, para, note, codeBoxes, esc, STORE_URL, t
 //   · bienvenida al crear la cuenta y enlace para restablecer el PIN.
 // ─────────────────────────────────────────────────────────────
 
-export type UpdateEmailType = "account_replaced" | "password_changed" | "support_update" | "support_resolved" | "renewed" | "manguito";
+export type UpdateEmailType = "account_replaced" | "password_changed" | "support_update" | "support_resolved" | "renewed" | "manguito" | "activation";
 
 function platformTitle(platform: string): string {
   if (/^manguito pro$/i.test(platform.trim())) return "Manguito Pro";
-  return getCatalogProductByPlatform(platform)?.title || platform.trim();
+  return (getCatalogProductByPlatform(platform)?.title || platform.trim()).replace(/[\s·-]*\b(1|un) mes$/i, ""); // sin «1 mes»: pudo comprar 3 o 6
 }
 
 function ddmmyyyy(iso: string | null | undefined): string {
@@ -45,8 +45,12 @@ export function updateEmailSubject(type: UpdateEmailType, platform: string, mess
   if (type === "support_resolved") return `✅ Tu soporte de ${name} está listo`;
   if (type === "renewed") return `✅ Tu renovación de ${name} está activa`;
   if (type === "manguito") return `🥭 Novedades de tu Manguito Pro`;
+  if (type === "activation") return isActivationDone(message) ? `🎉 ¡Tu ${name} ya está activo!` : `✅ Recibimos tu pago de ${name}`;
   return isPinMessage(message) ? `🔐 PIN nuevo en tu perfil de ${name}` : `🛠️ Novedades de tu soporte de ${name}`;
 }
+
+/** El aviso de «ya está activo» (el otro es el de pago recibido) — ver notifyActivation. */
+const isActivationDone = (message: string): boolean => /ya está activo/i.test(message);
 
 function heading(type: UpdateEmailType, message: string): { kicker: string; title: string; intro: string; tone: MangoTone; icon: string } {
   if (type === "account_replaced") return { kicker: "Cambio de cuenta", title: "Te dimos una cuenta nueva", intro: "Estos son tus nuevos datos de acceso. Tu fecha de vencimiento no cambia.", tone: "sky", icon: "🔁" };
@@ -54,6 +58,9 @@ function heading(type: UpdateEmailType, message: string): { kicker: string; titl
   if (type === "support_resolved") return { kicker: "Soporte", title: "Tu reporte quedó atendido", intro: "Esto es lo que hicimos con tu cuenta:", tone: "leaf", icon: "✅" };
   if (type === "renewed") return { kicker: "Renovación", title: "¡Tu renovación está activa!", intro: "Ya puedes seguir usando tu cuenta con normalidad.", tone: "leaf", icon: "🔄" };
   if (type === "manguito") return { kicker: "Manguito Pro", title: "Un aviso de tu Manguito Pro", intro: "", tone: "mango", icon: "🥭" };
+  if (type === "activation") return isActivationDone(message)
+    ? { kicker: "Compra lista", title: "¡Tu plan ya está activo! 🎉", intro: "", tone: "leaf", icon: "🎉" }
+    : { kicker: "Compra confirmada", title: "Recibimos tu pago", intro: "", tone: "leaf", icon: "✅" };
   return isPinMessage(message)
     ? { kicker: "PIN nuevo", title: "Tu perfil tiene PIN nuevo", intro: "Lo necesitarás para entrar a tu perfil.", tone: "ink", icon: "🔐" }
     : { kicker: "Soporte", title: "Novedades de tu reporte", intro: "Así va tu soporte:", tone: "sky", icon: "🛠️" };
@@ -92,6 +99,7 @@ export function updateEmailHtml(type: UpdateEmailType, platform: string, message
 
 function updateEmailKind(type: UpdateEmailType, message: string): EmailKind {
   if (type === "support_update") return isPinMessage(message) ? "pin_changed" : "support_update";
+  if (type === "activation") return "purchase"; // sale primero en la cola, como toda compra
   return type;
 }
 

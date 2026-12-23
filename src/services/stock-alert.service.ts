@@ -1,5 +1,5 @@
 import { listCatalogProducts } from "../db/catalog.repository";
-import { findCustomerById } from "../db/customer.repository";
+import { findCustomerById, hasUsableEmail } from "../db/customer.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { platformsWithPendingAlerts, pendingAlertsFor, markStockAlertNotified } from "../db/stock-alerts.repository";
 import { availabilityByPlatform, availableFor } from "../routes/store.routes";
@@ -49,7 +49,7 @@ export async function runStockAlerts(): Promise<number> {
         if (!c) continue;
         try {
           createCustomerNotification(c.phone, "manguito", product.platform, "", `🔔 ¡Ya hay stock de ${product.title}! Entra a la tienda y compra ahora.`, false, { noEmail: true });
-          const to = c.emailVerified ? c.email?.trim() : "";
+          const to = hasUsableEmail(c) ? c.email?.trim() : "";
           if (to) await sendEmail(to, `🔔 ¡Ya hay stock de ${product.title}!`, stockAlertEmailHtml(product.title, product.price, product.platform), { kind: "stock_alert" });
           sent++;
         } catch (err: any) { console.error("⚠️ aviso de stock:", err?.message); }

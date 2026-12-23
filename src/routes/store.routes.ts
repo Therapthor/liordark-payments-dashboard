@@ -22,7 +22,7 @@ import { env } from "../config/env";
 import { isInternalPhone } from "../utils/phone.util";
 import { requireCustomerSession, customerIdFromRequest, type RequestWithCustomer } from "../services/customer-auth.service";
 import { sendWelcomeEmail } from "../services/customer-update-email.service";
-import { findCustomerById, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
+import { findCustomerById, hasUsableEmail, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listActiveStockAlerts, addStockAlert, removeStockAlert, MAX_ACTIVE_STOCK_ALERTS } from "../db/stock-alerts.repository";
 import { listCombos } from "../db/combo.repository";
@@ -289,7 +289,7 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
     return res.status(400).json({ message: "Falta 'phone' o 'platform'." });
   }
   const renewer = findCustomerById((req as RequestWithCustomer).customerId);
-  if (renewer && !renewer.emailVerified) {
+  if (renewer && !hasUsableEmail(renewer)) {
     return res.status(409).json({ message: NEED_EMAIL_MESSAGE, needEmail: true });
   }
 
@@ -1078,7 +1078,7 @@ router.get("/account/email", (req, res) => {
   if (!customer) {
     return res.status(401).json({ message: "Sesión inválida." });
   }
-  res.json({ email: customer.email, verified: customer.emailVerified });
+  res.json({ email: customer.email, verified: hasUsableEmail(customer) });
 });
 
 // El correo ya no se guarda directo: se confirma con un código de 4 dígitos
@@ -1132,13 +1132,13 @@ router.get("/notifications", (req, res) => {
 router.get("/stock-alerts", (req, res) => {
   const customer = findCustomerById((req as RequestWithCustomer).customerId);
   if (!customer) return res.status(401).json({ message: "Sesión inválida." });
-  res.json({ platforms: listActiveStockAlerts(customer.id), hasEmail: !!customer.emailVerified });
+  res.json({ platforms: listActiveStockAlerts(customer.id), hasEmail: hasUsableEmail(customer) });
 });
 
 router.post("/stock-alerts", (req, res) => {
   const customer = findCustomerById((req as RequestWithCustomer).customerId);
   if (!customer) return res.status(401).json({ message: "Sesión inválida." });
-  if (!customer.emailVerified) return res.status(409).json({ message: "Confirma tu correo para recibir el aviso.", needEmail: true });
+  if (!hasUsableEmail(customer)) return res.status(409).json({ message: "Confirma tu correo para recibir el aviso.", needEmail: true });
   const platform = String(req.body?.platform ?? "").trim().toUpperCase();
   const product = listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform);
   if (!product) return res.status(404).json({ message: "Ese producto no existe." });
@@ -1276,7 +1276,7 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
   let customer: Customer = customerArg as Customer;
   let customerId = customer?.id ?? 0;
   // Desde ahora el correo es obligatorio para comprar (sin sesión, el correo se escribe en el mismo pago).
-  if (!guest && !customer.emailVerified) {
+  if (!guest && !hasUsableEmail(customer)) {
     return res.status(409).json({ message: NEED_EMAIL_MESSAGE, needEmail: true });
   }
 
@@ -1313,11 +1313,8 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
   if (!platform && !comboId && !customComboPlatforms) {
     return res.status(400).json({ message: "Falta 'platform', 'comboId' o 'customComboPlatforms'." });
   }
-  // Sin sesión solo se compra un producto o combo de catálogo con stock propio: lo que se activa a mano
-  // (CANVA, GEMINI, YOUTUBE), los planes por meses y el combo armado piden iniciar sesión.
-  if (guest && (customComboPlatforms || plan || planOptions || (platform && (isManualActivationPlatform(platform) || requiresPasswordPlatform(platform))))) {
-    return res.status(409).json({ message: "Para este producto inicia sesión y compra desde tu cuenta.", needLogin: true });
-  }
+  // Sin sesión se compra TODO (planes por meses, combos armados y lo que se activa a mano): regla del
+  // dueño (dic-2026), nadie pone un código para comprar. Solo cambia que el saldo a favor no aplica.
 
   // CANVA, GEMINI AI PRO y YOUTUBE PREMIUM se activan a mano con el correo
   // del cliente (YOUTUBE además con su contraseña) — sin eso el pedido
