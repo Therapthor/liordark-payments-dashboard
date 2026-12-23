@@ -691,7 +691,8 @@ router.get("/catalog", (_req, res) => {
   const products = listCatalogProducts(true).map(p => {
     const plans = plansFor(p.platform);
     const pv = promos.get(p.platform.trim().toUpperCase());
-    const { planPrices: _planPrices, ...pub } = p;
+    // Este catálogo lo puede leer cualquiera: nunca van los precios de mayorista.
+    const { planPrices: _pp, wholesalePrice: _w, wholesaleFullPrice: _wf, ...pub } = p;
     return {
       ...pub,
       // Promo (solo plan de 1 mes). La tienda solo la muestra; el precio real lo recalcula /checkout.
