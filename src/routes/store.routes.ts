@@ -17,7 +17,9 @@ import manguitoRoutes from "./manguito.routes";
 import manguitoPublicRoutes from "./manguito-public.routes";
 import { supportAiPublicRoutes } from "./support-ai.routes";
 import { requireAiUser } from "../services/manguito-keys.service";
-import { manguitoMaintenanceGate } from "../services/manguito-maintenance.service";
+import { startAiPurchase, aiPurchaseStatus, aiPackExists } from "../services/manguito.service";
+import { hasAnyPaidAiPurchase } from "../db/manguito.repository";
+import { manguitoMaintenanceGate, manguitoInMaintenance } from "../services/manguito-maintenance.service";
 import { env } from "../config/env";
 import { isInternalPhone } from "../utils/phone.util";
 import { requireCustomerSession, customerIdFromRequest, type RequestWithCustomer } from "../services/customer-auth.service";
@@ -817,7 +819,8 @@ const GUEST_TTL_HOURS = 48;
 function isUnclaimedGuestCustomer(c: Customer): boolean {
   if (!isInternalPhone(c.phone) || c.emailVerified) return false;
   const made = db.prepare(`SELECT 1 FROM guest_checkouts WHERE customer_id = ? AND created_new = 1 LIMIT 1`).get(c.id);
-  return !!made && listAccountsByClientPhone(c.phone).length === 0;
+  // Con un pago de Manguito Pro ya es de alguien: adentro están su saldo y sus chats.
+  return !!made && listAccountsByClientPhone(c.phone).length === 0 && !hasAnyPaidAiPurchase(c.id);
 }
 
 router.post("/guest/checkout", async (req, res) => {
@@ -861,8 +864,23 @@ router.post("/guest/checkout", async (req, res) => {
       }
     },
   };
+  if (req.body?.ai) return guestAiCheckout(req, res, ctx);
   return runCheckout(req, res, null, ctx);
 });
+
+/** Manguito Pro sin sesión: el saldo queda en la cuenta de ese correo; para usarlo hay que entrar con él. */
+async function guestAiCheckout(req: any, res: any, guest: GuestCheckoutCtx) {
+  if (manguitoInMaintenance()) return res.status(503).json({ message: "Manguito Pro está en mantenimiento. Vuelve en un rato." });
+  const kind = req.body.ai.kind === "images" ? "images" : "credits";
+  const pack = Number(req.body.ai.pack);
+  if (!Number.isInteger(pack) || pack < 0 || !aiPackExists(pack, kind)) return res.status(400).json({ message: "Ese paquete ya no existe. Recarga la página." });
+  const got = await guest.ensureCustomer();
+  if (!got) return;
+  const r = await startAiPurchase(got.customer, pack, kind);
+  if (!r.ok) return res.status(r.status).json({ message: r.message });
+  const g = createGuestCheckout({ orderName: r.orderName, customerId: got.customer.id, createdNew: got.createdNew, email: guest.email, ip: guest.ip });
+  res.json({ gid: g.gid, token: g.token, amount: r.amount, expiresInMs: r.expiresInMs, newCustomer: got.createdNew });
+}
 
 // POST /api/store/guest/status { gid, token } — ¿ya pagó? Devuelve SOLO la(s) cuenta(s) de ESE pedido.
 // Para un correo nuevo, al pagar deja la sesión iniciada en este navegador (correo aún sin verificar).
@@ -873,7 +891,7 @@ router.post("/guest/status", (req, res) => {
   const ageH = (Date.now() - new Date(g.createdAt.replace(" ", "T") + "Z").getTime()) / 3600_000;
   if (!(ageH < GUEST_TTL_HOURS)) return res.status(410).json({ message: "Este pedido venció.", expired: true });
   // Gana el pago confirmado; si no hay pago y el monto ya venció, se avisa (200, no 410: el pedido sigue siendo suyo).
-  if (!storeOrderPaymentStatus(g.orderName, g.customerId).paid) {
+  if (!storeOrderPaymentStatus(g.orderName, g.customerId).paid && !aiPurchaseStatus(g.customerId, g.orderName).paid) {
     const left = payWindowLeftMs(g.createdAt);
     return res.json({ paid: false, expiresInMs: left, payExpired: left <= 0 });
   }
@@ -883,12 +901,14 @@ router.post("/guest/status", (req, res) => {
   const accounts = listAccountsByClientPhone(customer.phone, { retailOnly: true })
     .filter(a => a.orderRef === g.orderName || a.orderRef === "combo:" + g.orderName)
     .map(a => ({ platform: a.platform, email: a.email, password: a.password, profileName: a.profileName, pin: a.pin, expiresAt: a.expiresAt, link: a.link }));
+  // Si mientras tanto alguien confirmó ese correo con su código, la cuenta ya tiene dueño: que entre con él.
+  const fresh = g.createdNew && !customer.emailVerified;
   let loggedIn = false;
-  if (g.createdNew && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
+  if (fresh && !isCustomerSuspended(customer) && !isPhoneBlocked(customer.phone)) {
     issueCustomerSession(req, res, customer.id);
     loggedIn = true;
   }
-  res.json({ paid: true, accounts, loggedIn, existing: !g.createdNew });
+  res.json({ paid: true, accounts, loggedIn, existing: !fresh });
 });
 
 router.use(requireCustomerSession);

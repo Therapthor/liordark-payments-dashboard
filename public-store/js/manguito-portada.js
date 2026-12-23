@@ -69,7 +69,7 @@
       o.innerHTML = antes + c.soles(p.priceSoles);
       o.classList.remove("cambia"); void o.offsetWidth; o.classList.add("cambia");
       el.querySelector(".pt-monto small").textContent = "Recibes " + c.usd(p.usd) + " de saldo";
-      el.querySelector('[data-buy="credits"]').textContent = c.authed ? "Pagar " + c.soles(p.priceSoles) + " con Yape" : "Entrar y comprar";
+      el.querySelector('[data-buy="credits"]').textContent = "Pagar " + c.soles(p.priceSoles) + " con Yape";
     };
     el.querySelectorAll('input[name="mg-pack"]').forEach(r => r.addEventListener("change", elige));
     elige();

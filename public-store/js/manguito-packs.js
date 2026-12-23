@@ -68,11 +68,6 @@
     });
     set(Math.min(1, list.length - 1));
     body.querySelector("[data-pay]").addEventListener("click", () => {
-      if (!ctx.state.authed) {
-        try { sessionStorage.setItem("mg_return", "/manguito/#planes"); } catch { /* sin storage */ }
-        location.assign("/#manguito");
-        return;
-      }
       ctx.startCheckout("images", cur, { n: list[cur].images, onPaid: o.onPaid });
     });
     const cr = body.querySelector("[data-credits]");

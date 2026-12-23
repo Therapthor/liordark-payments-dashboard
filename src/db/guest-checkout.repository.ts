@@ -50,7 +50,8 @@ export function findGuestCheckout(gid: string, token: string): GuestCheckout | n
 }
 
 const UNPAID = `NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_name = g.order_name AND p.status = 'matched')
-  AND NOT EXISTS (SELECT 1 FROM pending_orders_log l WHERE l.order_name = g.order_name AND l.payment_confirmed = 1)`;
+  AND NOT EXISTS (SELECT 1 FROM pending_orders_log l WHERE l.order_name = g.order_name AND l.payment_confirmed = 1)
+  AND NOT EXISTS (SELECT 1 FROM ai_purchases a WHERE a.order_name = g.order_name AND a.status = 'paid')`; // Manguito Pro
 
 /** Pedidos SIN pagar de esa IP o de ese correo en la última hora (límite anti-spam). */
 export function countUnpaidGuestOrders(ip: string, email: string): { byIp: number; byEmail: number } {

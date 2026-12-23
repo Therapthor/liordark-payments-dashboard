@@ -717,6 +717,11 @@ export function hasPaidAiPurchase(customerId: number): boolean {
   return !!db.prepare(`SELECT 1 FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind != 'images' LIMIT 1`).get(customerId);
 }
 
+/** ¿Pagó algo alguna vez (créditos o imágenes)? */
+export function hasAnyPaidAiPurchase(customerId: number): boolean {
+  return !!db.prepare(`SELECT 1 FROM ai_purchases WHERE customer_id = ? AND status = 'paid' LIMIT 1`).get(customerId);
+}
+
 export function recentAiPurchases(limit = 30): (AiPurchase & { phone: string })[] {
   return db.prepare(`
     SELECT ${PURCHASE_COLS.split(", ").map(c => "p." + c).join(", ")}, COALESCE(c.phone, '') AS phone

@@ -2114,6 +2114,10 @@ export async function startAiPurchase(customer: { id: number; phone: string }, p
   }
 }
 
+export function aiPackExists(pack: number, kind: "credits" | "images"): boolean {
+  return !!(kind === "images" ? imagePacks()[pack] : storeConfig().packs[pack]);
+}
+
 export function aiPurchaseStatus(customerId: number, orderName: string): { found: boolean; paid: boolean; expiresInMs?: number } {
   const p = findAiPurchase(orderName);
   if (!p || p.customerId !== customerId) return { found: false, paid: false };

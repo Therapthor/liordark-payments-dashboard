@@ -117,3 +117,13 @@
   .mg .pt .mg-plan.pi-plan { padding: 20px 20px 22px; border-radius: 30px; }
 }
 @media (prefers-reduced-motion: reduce) { .pt *, .pt-luz i { animation: none !important; } }
+
+/* Compra sin sesión: el mismo paso del correo de la tienda, dentro de la ventana de Manguito Pro. */
+#checkout-guest.mg-correo { padding: 4px 0 0; background: none; }
+.mg-correo .es-line { margin-right: 34px; }
+.mg-correo .es-field input:focus, .mg-correo .es-field input:focus-visible { outline: 0; box-shadow: none; }
+.mg-correo .es-field:focus-within { border-bottom-color: #F5A30A; }
+.mg-correo .mg-err { margin: 0 0 12px; }
+.mg-correo .legal-accept { font-size: 13px; text-align: center; color: var(--es-soft); }
+.mg-correo .legal-accept a { color: inherit; }
+.mg-correo .btn-link-small { padding: 0 14px; border: 0; background: none; font: 800 15px var(--font-body); cursor: pointer; }

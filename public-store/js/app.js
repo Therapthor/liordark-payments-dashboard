@@ -483,24 +483,7 @@
   }
 
   // «gmial.com», «gmail.con», «hotmal.com»…: ofrece corregir antes de enviar.
-  const EMAIL_DOMAIN_FIXES = {
-    "gmial.com": "gmail.com", "gamil.com": "gmail.com", "gmai.com": "gmail.com", "gmal.com": "gmail.com", "gnail.com": "gmail.com",
-    "gmail.co": "gmail.com", "gmail.con": "gmail.com", "gmail.cm": "gmail.com", "gmail.om": "gmail.com", "gmail.es": "gmail.com", "gmail.com.pe": "gmail.com",
-    "hotmial.com": "hotmail.com", "hotmal.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.con": "hotmail.com", "hotmail.co": "hotmail.com",
-    "outlok.com": "outlook.com", "outlook.con": "outlook.com", "yahoo.con": "yahoo.com", "yaho.com": "yahoo.com", "icloud.con": "icloud.com",
-  };
-  // Lo obvio: «.con», «.cm», «.co»… en los correos más usados y sus nombres mal tecleados (mismo diccionario que usa el panel de Soportes).
-  (function extendEmailFixes() {
-    const bad = { gmail: ["gmial", "gamil", "gmai", "gmal", "gnail", "gmaill", "gmeil", "gmil"], hotmail: ["hotmial", "hotmal", "hotmai", "hotmaill", "hormail", "hotmil", "hotnail"],
-      outlook: ["outlok", "outllok", "outlock", "outook"], yahoo: ["yaho", "yahooo", "yahho", "yaoo", "yhoo"], icloud: ["iclod", "iclould", "icolud"] };
-    const tlds = ["con", "cm", "co", "om", "vom", "xom", "comm", "copm", "cim", "c0m", "ocm", "cpm"];
-    for (const base of Object.keys(bad)) {
-      for (const t of tlds) EMAIL_DOMAIN_FIXES[`${base}.${t}`] = `${base}.com`;
-      EMAIL_DOMAIN_FIXES[`${base}com`] = `${base}.com`;
-      for (const b of bad[base]) { EMAIL_DOMAIN_FIXES[`${b}.com`] = `${base}.com`; for (const t of tlds) EMAIL_DOMAIN_FIXES[`${b}.${t}`] = `${base}.com`; }
-    }
-    EMAIL_DOMAIN_FIXES["gmail.pe"] = "gmail.com"; EMAIL_DOMAIN_FIXES["hotmail.com.pe"] = "hotmail.com"; EMAIL_DOMAIN_FIXES["yahoo.com.pe"] = "yahoo.com";
-  })();
+  const EMAIL_DOMAIN_FIXES = window.Correos.FIXES; // js/correos.js (lo usa también Manguito Pro)
   function confirmEmailTypo(inputId) {
     const input = document.getElementById(inputId);
     const v = input.value.trim().toLowerCase().replace(/\s+/g, "");
@@ -2932,34 +2915,14 @@
   // existente); acá solo se pide el correo y se espera el pago.
   // ─────────────────────────────────────────────────────────────
 
-  // Correos con los que ya se compró o se entró en ESTE celular (máx. 3): un toque y va directo a pagar.
-  const GUEST_EMAILS_KEY = "lq_guest_emails";
-  function usedEmails() {
-    try {
-      const l = JSON.parse(localStorage.getItem(GUEST_EMAILS_KEY) || "null");
-      const old = localStorage.getItem("lq_guest_email"); // versión anterior: guardaba uno solo
-      return (Array.isArray(l) ? l : old ? [old] : []).filter(e => typeof e === "string" && isValidEmail(e)).slice(0, 3);
-    } catch { return []; }
-  }
-  function saveUsedEmails(list) {
-    try { localStorage.setItem(GUEST_EMAILS_KEY, JSON.stringify(list.slice(0, 3))); localStorage.removeItem("lq_guest_email"); } catch { /* sin almacenamiento */ }
-  }
-  function rememberEmail(email) {
-    const e = String(email || "").trim().toLowerCase();
-    if (isValidEmail(e)) saveUsedEmails([e, ...usedEmails().filter(x => x !== e)]);
-  }
+  const { used: usedEmails, remember: rememberEmail, forget: forgetEmail } = window.Correos;
   function paintUsedEmails() {
     document.getElementById("guest-usados").innerHTML = usedEmails().map(e => `<div><button type="button" data-usar="${escapeHtml(e)}"><span><small>Usado antes</small>${escapeHtml(e)}</span><i>Usar</i></button><button type="button" class="es-olvida" data-olvida="${escapeHtml(e)}" aria-label="Quitar ${escapeHtml(e)}">✕</button></div>`).join("");
   }
   let guestCtx = null;       // { kind: platform|combo|armado, id, platforms, months, clientEmail, clientPassword, expected, platformLabel, price, image }
   let guestTypoAsked = false;
 
-  function guestTypoFix(email) {
-    const v = String(email || "").trim().toLowerCase().replace(/\s+/g, "");
-    const at = v.lastIndexOf("@");
-    const fixed = at > 0 ? EMAIL_DOMAIN_FIXES[v.slice(at + 1)] : null;
-    return fixed ? v.slice(0, at + 1) + fixed : "";
-  }
+  const guestTypoFix = window.Correos.fix;
 
   function paintGuestConfirm() {
     const input = document.getElementById("guest-email");
@@ -3454,7 +3417,7 @@
     document.getElementById("guest-usados").addEventListener("click", e => {
       const b = e.target.closest("button");
       if (!b) return;
-      if (b.dataset.olvida) { saveUsedEmails(usedEmails().filter(x => x !== b.dataset.olvida)); paintUsedEmails(); paintGuestConfirm(); return; }
+      if (b.dataset.olvida) { forgetEmail(b.dataset.olvida); paintUsedEmails(); paintGuestConfirm(); return; }
       document.getElementById("guest-email").value = b.dataset.usar;
       paintGuestConfirm();
       guestTypoAsked = true; // ya lo usó: no se le vuelve a preguntar si está bien escrito

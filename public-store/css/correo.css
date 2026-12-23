@@ -32,14 +32,14 @@
 .es-ok svg { width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
 .es-field.ok .es-ok { transform: none; }
 
-.es-zona { display: grid; align-items: center; min-height: 52px; margin: 12px 0 14px; }
+.es-zona { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: 52px; margin: 12px 0 14px; }
 .guest-help { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--es-soft); }
 .guest-usados[hidden], .guest-help[hidden], .guest-doms[hidden], .guest-fix[hidden] { display: none; }
-.guest-usados { display: grid; gap: 8px; }
+.guest-usados { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .guest-usados div { display: flex; align-items: stretch; border-radius: 18px; background: #F7F4EF; }
 .guest-usados button { border: 0; background: none; color: var(--es-ink); cursor: pointer; font: 700 15.5px/1.25 var(--font-body); }
 .guest-usados [data-usar] { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 60px; padding: 8px 4px 8px 16px; text-align: left; }
-.guest-usados span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.guest-usados span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .guest-usados small { display: block; margin-bottom: 2px; font-size: 12.5px; font-weight: 600; color: var(--es-soft); }
 .guest-usados i { flex: none; padding: 12px 15px; border-radius: 13px; background: linear-gradient(135deg, #FFD65C, #FFB01F); font: 800 14px/1 var(--font-display); }
 .guest-usados .es-olvida { flex: none; width: 44px; font-size: 13px; color: var(--es-soft); }

@@ -45,6 +45,7 @@ export function updateEmailSubject(type: UpdateEmailType, platform: string, mess
   if (type === "password_changed") return `🔑 Nueva contraseña para tu cuenta de ${name}`;
   if (type === "support_resolved") return `✅ Tu soporte de ${name} está listo`;
   if (type === "renewed") return `✅ Tu renovación de ${name} está activa`;
+  if (type === "manguito" && isAiPaid(message)) return `🎉 ¡Tu Manguito Pro está listo! Entra para usarlo`;
   if (type === "manguito") return `🥭 Novedades de tu Manguito Pro`;
   if (type === "activation") return isActivationDone(message) ? `🎉 ¡Tu ${name} ya está activo!` : `✅ Recibimos tu pago de ${name}`;
   return isPinMessage(message) ? `🔐 PIN nuevo en tu perfil de ${name}` : `🛠️ Novedades de tu soporte de ${name}`;
@@ -53,11 +54,14 @@ export function updateEmailSubject(type: UpdateEmailType, platform: string, mess
 /** El aviso de «ya está activo» (el otro es el de pago recibido) — ver notifyActivation. */
 const isActivationDone = (message: string): boolean => /ya está activo/i.test(message);
 
+const isAiPaid = (message: string): boolean => /^✅ ¡Pago recibido!/.test(message); // ver onAiPurchasePaid
+
 function heading(type: UpdateEmailType, message: string): { kicker: string; title: string; intro: string; tone: MangoTone; icon: string } {
   if (type === "account_replaced") return { kicker: "Cambio de cuenta", title: "Te dimos una cuenta nueva", intro: "Estos son tus nuevos datos de acceso. Tu fecha de vencimiento no cambia.", tone: "sky", icon: "🔁" };
   if (type === "password_changed") return { kicker: "Contraseña nueva", title: "Tu cuenta tiene contraseña nueva", intro: "Usa estos datos la próxima vez que ingreses.", tone: "ink", icon: "🔑" };
   if (type === "support_resolved") return { kicker: "Soporte", title: "Tu reporte quedó atendido", intro: "Esto es lo que hicimos con tu cuenta:", tone: "leaf", icon: "✅" };
   if (type === "renewed") return { kicker: "Renovación", title: "¡Tu renovación está activa!", intro: "Ya puedes seguir usando tu cuenta con normalidad.", tone: "leaf", icon: "🔄" };
+  if (type === "manguito" && isAiPaid(message)) return { kicker: "Compra confirmada", title: "¡Tu Manguito Pro está listo! 🎉", intro: "", tone: "leaf", icon: "🥭" };
   if (type === "manguito") return { kicker: "Manguito Pro", title: "Un aviso de tu Manguito Pro", intro: "", tone: "mango", icon: "🥭" };
   if (type === "activation") return isActivationDone(message)
     ? { kicker: "Compra lista", title: "¡Tu plan ya está activo! 🎉", intro: "", tone: "leaf", icon: "🎉" }
@@ -84,7 +88,7 @@ function messageBody(message: string): string {
   return texts.map(t => para(esc(t))).join("") + (rows.length ? infoBox(infoRows(rows)) : "");
 }
 
-export function updateEmailHtml(type: UpdateEmailType, platform: string, message: string, codesUrl = ""): string {
+export function updateEmailHtml(type: UpdateEmailType, platform: string, message: string, codesUrl = "", to = ""): string {
   const h = heading(type, message);
   return mangoEmail({
     preheader: `${h.title} · ${platformTitle(platform)}`,
@@ -93,14 +97,17 @@ export function updateEmailHtml(type: UpdateEmailType, platform: string, message
     intro: h.intro,
     tone: h.tone,
     icon: h.icon,
-    body: messageBody(message) + codesButton(platform, codesUrl),
-    cta: type === "manguito" ? { label: "Abrir Manguito Pro", url: STORE_URL + "manguito/" } : { label: "Ver mis cuentas", url: STORE_URL },
+    body: messageBody(message) + codesButton(platform, codesUrl) + (type === "manguito" && isAiPaid(message) ? infoBox(infoRows([
+      { label: "1. Toca el botón verde y pon este correo", value: to },
+      { label: "2. Escribe tu código", value: "Te llega aquí, son 4 dígitos" },
+    ]), { title: "Para usarlo, inicia sesión" }) : ""),
+    cta: type === "manguito" ? { label: isAiPaid(message) ? "Entrar a Manguito Pro" : "Abrir Manguito Pro", url: STORE_URL + (isAiPaid(message) ? "#manguito" : "manguito/") } : { label: "Ver mis cuentas", url: STORE_URL },
   });
 }
 
 function updateEmailKind(type: UpdateEmailType, message: string): EmailKind {
   if (type === "support_update") return isPinMessage(message) ? "pin_changed" : "support_update";
-  if (type === "activation") return "purchase"; // sale primero en la cola, como toda compra
+  if (type === "activation" || (type === "manguito" && isAiPaid(message))) return "purchase"; // sale primero en la cola, como toda compra
   return type;
 }
 
@@ -112,8 +119,8 @@ export async function emailCustomerUpdate(clientPhone: string, type: UpdateEmail
     if (!to || !message.trim()) return;
     // Renovada o cambiada: el botón de sus códigos, igual que al comprar.
     const codesUrl = accountEmail && (type === "renewed" || type === "account_replaced") ? deliveredAccount(clientPhone, platform, accountEmail)?.codesUrl ?? "" : "";
-    await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message, codesUrl), { kind: updateEmailKind(type, message) });
-    if (type === "activation" && customer) await sendWelcomeEmail(customer); // compró Canva, Gemini o YouTube como cliente nuevo
+    await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message, codesUrl, to), { kind: updateEmailKind(type, message) });
+    if ((type === "activation" || (type === "manguito" && isAiPaid(message))) && customer) await sendWelcomeEmail(customer); // compró como cliente nuevo
   } catch (err: any) {
     console.error("⚠️ correo de novedades al cliente:", err?.message);
   }

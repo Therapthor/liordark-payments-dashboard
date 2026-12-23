@@ -1130,12 +1130,7 @@
   $("mg-plan-grid").addEventListener("click", e => {
     const b = e.target.closest("[data-buy], [data-login]");
     if (!b) return;
-    if (!state.authed) {
-      // «Entrar» va al chat; quien iba a comprar vuelve a elegir su saldo.
-      if (b.dataset.buy) try { sessionStorage.setItem("mg_return", "/manguito/#planes"); } catch { /* sin storage */ }
-      location.assign("/#manguito");
-      return;
-    }
+    if (!b.dataset.buy) { location.assign("/#manguito"); return; } // «Entrar» va al chat
     const pack = Number((document.querySelector('input[name="mg-pack"]:checked') || {}).value || 0);
     startCheckout("credits", pack);
   });
@@ -1143,13 +1138,35 @@
   let pollTimer = null, countdownTimer = null;
   function stopPay() { clearInterval(pollTimer); pollTimer = null; if (countdownTimer) countdownTimer.stop(); countdownTimer = null; }
 
-  /** kind «credits» o «images» (o = { n: cuántas imágenes, onPaid: seguir con el pedido pendiente }). */
+  /** Sin sesión: solo el correo. La compra queda en esa cuenta y para usarla se entra con él. */
+  function askEmail(kind, pack, o, error) {
+    const p = ((kind === "images" ? state.store.imagePacks : state.store.packs) || [])[pack];
+    if (!p) return;
+    window.MangoCorreo.open({
+      openModal, onClose: stopPay, esc, error, email: o && o.email, price: soles(p.priceSoles),
+      label: kind === "images" ? `Manguito Pro · ${p.images} imágenes` : "Manguito Pro · Saldo",
+      onEmail: email => startCheckout(kind, pack, { ...(o || {}), email, confirmado: true }),
+      onLogin() { // vuelve a elegir su saldo, ya dentro de su cuenta
+        try { sessionStorage.setItem("mg_return", "/manguito/#planes"); } catch { /* sin storage */ }
+        location.assign("/#manguito");
+      },
+    });
+  }
+
+  /** kind «credits» o «images» (o = { n: cuántas imágenes, onPaid: seguir con el pedido pendiente, email: compra sin sesión }). */
   async function startCheckout(kind, pack, o) {
     stopPay();
+    const guest = !state.authed && o && o.confirmado ? o.email : "";
+    if (!state.authed && !guest) { askEmail(kind, pack, o); return; }
     openModal(`<h2 id="mg-modal-title">Preparando tu pago…</h2><div class="mg-pay-wait"><span class="mg-spin"></span></div>`, stopPay);
     let order;
-    try { order = await api("/buy", jsonBody("POST", { kind, pack })); }
+    try { order = guest ? await api("/api/store/guest/checkout", jsonBody("POST", { email: guest, ai: { kind, pack } })) : await api("/buy", jsonBody("POST", { kind, pack })); }
     catch (err) {
+      if (guest) {
+        if (err.data && err.data.hasSession && await enterApp()) { startCheckout(kind, pack, o); return; } // entró en otra pestaña
+        askEmail(kind, pack, o, err.status ? err.message : "Revisa tu conexión y toca «Pagar» otra vez.");
+        return;
+      }
       const body = openModal(`<h2 id="mg-modal-title">No se pudo crear el pago</h2><p class="mg-err">${esc(err.message)}</p>
         <div class="mg-modal-actions"><button class="mg-btn-solid" type="button" data-retry>Intentar de nuevo</button></div>`, stopPay);
       body.querySelector("[data-retry]").addEventListener("click", () => startCheckout(kind, pack, o));
@@ -1173,8 +1190,11 @@
     body.querySelector("[data-copy-amount]").addEventListener("click", () => copyText(order.amount, "✓ Monto copiado"));
     // Vencimiento real (lo manda el servidor). Al llegar a 0 se confirma con él:
     // si el pago llegó justo antes gana el pago; si no, «Pago cancelado» + reiniciar.
+    let last = null;
+    const status = async () => (last = guest ? await api("/api/store/guest/status", jsonBody("POST", { gid: order.gid, token: order.token })) : await api("/buy/" + encodeURIComponent(order.orderName)));
+    const paid = () => onPaid(kind, o, guest ? { email: guest, dentro: !!(last && last.loggedIn) } : null);
     const check = async () => {
-      const st = await api("/buy/" + encodeURIComponent(order.orderName));
+      const st = await status();
       return { paid: !!st.paid, expired: !!st.payExpired, expiresInMs: st.expiresInMs };
     };
     const showExpired = () => {
@@ -1195,7 +1215,7 @@
         if (el) el.textContent = window.PayExpiry.fmt(ms);
       },
       check,
-      onPaid() { stopPay(); onPaid(kind, o); },
+      onPaid() { stopPay(); paid(); },
       onExpired: showExpired,
     });
     countdownTimer = { stop: () => watcher.stop() };
@@ -1203,20 +1223,29 @@
     pollTimer = setInterval(async () => {
       if (Date.now() - started > POLL_MAX_MS) { stopPay(); return; }
       try {
-        const st = await api("/buy/" + encodeURIComponent(order.orderName));
-        if (st.paid) { stopPay(); onPaid(kind, o); }
+        const st = await status();
+        if (st.paid) { stopPay(); paid(); }
       } catch { /* red momentánea */ }
     }, POLL_MS);
   }
 
   let paidShown = false;
-  async function onPaid(kind, o) {
+  async function onPaid(kind, o, g) {
     if (paidShown) return;           // el reloj y el sondeo pueden confirmar a la vez
     paidShown = true; setTimeout(() => { paidShown = false; }, 3000);
+    // Compró sin sesión con un correo que ya tenía cuenta: para usarlo entra con ese correo.
+    if (g && !g.dentro) {
+      const b = openModal(`<div class="mg-paid"><div class="big">🥭</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
+        <p class="mg-muted">Para usarlo, inicia sesión con <b>${esc(g.email)}</b>. También te lo enviamos a ese correo.</p>
+        <button class="mg-btn-solid" type="button" data-in>Iniciar sesión</button></div>`);
+      b.querySelector("[data-in]").addEventListener("click", () => location.assign("/#manguito"));
+      return;
+    }
+    const vuelve = g ? ` Para volver otro día, inicia sesión con <b>${esc(g.email)}</b>.` : "";
     if (kind === "images") {
       const again = o && o.onPaid;
       const b = openModal(`<div class="mg-paid"><div class="big">🎨</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
-        <p class="mg-muted">Ya tienes ${o ? esc(o.n) + " imágenes más" : "tus imágenes"}. ${again ? "Seguimos con tu pedido." : "Describe lo que quieres ver."}</p>
+        <p class="mg-muted">Ya tienes ${o ? esc(o.n) + " imágenes más" : "tus imágenes"}. ${again ? "Seguimos con tu pedido." : "Describe lo que quieres ver."}${vuelve}</p>
         <button class="mg-btn-solid" type="button" data-go>${again ? "Crear mi imagen" : "Empezar"}</button></div>`);
       const ready = enterApp();
       if (location.hash === "#planes") history.replaceState(null, "", location.pathname);
@@ -1224,7 +1253,7 @@
       return;
     }
     const body = openModal(`<div class="mg-paid"><div class="big">🥭</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
-      <p class="mg-muted">Tus créditos ya están cargados. ¡A conversar!</p>
+      <p class="mg-muted">Tus créditos ya están cargados. ¡A conversar!${vuelve}</p>
       <button class="mg-btn-solid" type="button" data-go>Empezar</button></div>`);
     body.querySelector("[data-go]").addEventListener("click", closeModal);
     if (location.hash === "#planes") history.replaceState(null, "", location.pathname);
