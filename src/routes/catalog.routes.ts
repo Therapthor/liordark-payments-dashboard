@@ -30,6 +30,7 @@ import { generateCatalogPdf } from "../services/catalog-pdf.service";
 import { saveProductImageSet, migrateExternalProductImages, isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "../services/product-media.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
+import { plansFor } from "../services/plans.service";
 const router = Router();
 
 // GET /api/catalog/pdf — catálogo actual en PDF, con el número de
@@ -49,8 +50,20 @@ router.get("/pdf", async (_req, res) => {
 
 // ── PRODUCTOS ──
 
+/** Precios a mano de los planes largos: {"3": 30}. Vacío o 0 = automático. */
+function parsePlanPrices(raw: any): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, number> = {};
+  for (const m of [3, 6, 12]) {
+    const n = Math.round(Number(raw[m]) * 100) / 100;
+    if (Number.isFinite(n) && n > 0 && n < 10000) out[m] = n;
+  }
+  return out;
+}
+
 function parseProductBody(body: any): CatalogProductInput {
   return {
+    planPrices:  parsePlanPrices(body?.planPrices),
     platform:    String(body?.platform ?? "").trim(),
     title:       String(body?.title ?? "").trim(),
     price:       String(body?.price ?? "0").trim(),
@@ -97,9 +110,18 @@ router.post("/image", (req, res) => {
   });
 });
 
+// Planes largos para el panel: precio vigente, el automático y el descuento
+// (para que el formulario muestre el automático mientras se cambia el de 1 mes).
+function planRows(p: { platform: string }) {
+  const now = plansFor(p.platform), auto = plansFor(p.platform, { auto: true }), per100 = plansFor(p.platform, { auto: true, monthly: 1e6 });
+  if (!now || !auto || !per100) return null;
+  const monthly = now[0]!.price;
+  return now.slice(1).map((x, i) => ({ months: x.months, label: x.label, price: x.price, auto: auto[i + 1]!.price, monthly, rate: per100[i + 1]!.price / 1e6 }));
+}
+
 router.get("/products", (_req, res) => {
   const waiting = pendingAlertCounts();
-  res.json({ products: listCatalogProducts().map(p => ({ ...p, stockAlerts: waiting[p.platform.trim().toUpperCase()] ?? 0 })) });
+  res.json({ products: listCatalogProducts().map(p => ({ ...p, plans: planRows(p), stockAlerts: waiting[p.platform.trim().toUpperCase()] ?? 0 })) });
 });
 
 router.post("/products", (req, res) => {

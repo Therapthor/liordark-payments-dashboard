@@ -85,7 +85,7 @@ import { mediaFilePath, migrateExternalProductImages } from "./services/product-
 import { localizeAvisoImages } from "./routes/avisos.routes";
 import { runPinRecovery } from "./services/pin-recovery.service";
 import { ensureWebAccessForAccountHolders } from "./services/web-access.service";
-import { syncPlanCatalogPrices, cleanOldPlanOrders } from "./services/plans.service";
+import { cleanPlanCatalogTitles, cleanOldPlanOrders } from "./services/plans.service";
 import { applyPendingPasswordRotation } from "./services/auth.service";
 import { scanPastChatMessages, runPendingFraudCleanups } from "./services/security.service";
 import { removeFakePayments } from "./db/payments.repository";
@@ -556,7 +556,7 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   getPlatformCatalog()
     .then(seedCatalogIfEmpty)
     .catch((err: any) => console.error("⚠️ No se pudo sembrar el catálogo del panel:", err?.message));
-  try { syncPlanCatalogPrices(); } catch (err: any) { console.error("⚠️ precios de planes:", err?.message); }
+  try { cleanPlanCatalogTitles(); } catch (err: any) { console.error("⚠️ títulos de planes:", err?.message); }
   // Códigos: registro de consultas, bandeja y vigilante de fuentes con lista.
   try { startCodeBrain(); } catch (err: any) { console.error("⚠️ cerebro de códigos:", err?.message); }
   try { startCodeRequests(); } catch (err: any) { console.error("⚠️ pedidos de código:", err?.message); }

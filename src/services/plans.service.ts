@@ -1,4 +1,5 @@
 import { db } from "../db/db";
+import { listCatalogProducts, getCatalogProductByPlatform } from "../db/catalog.repository";
 import { addDaysISO, limaTodayISO } from "./access.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -10,8 +11,11 @@ import { addDaysISO, limaTodayISO } from "./access.service";
 //    el cliente tiene su propia fecha dentro de la cuenta (ver
 //    services/brain.service.ts). El mayorista solo compra los planes con
 //    `wholesale` (1 mes y, en Crunchyroll, el anual).
-// wholesalePrice null = el precio mayorista del catálogo (Configuración ›
-// Catálogo), para no pisar lo que ya está configurado.
+// EL PRECIO MANDA EN EL CATÁLOGO (Configuración › Catálogo): el plan de
+// 1 mes vale lo que diga ahí, y los largos se ajustan solos manteniendo el
+// mismo descuento, salvo que tengan un precio puesto a mano. Las tablas de
+// abajo solo dicen qué planes hay y cuánto descuento lleva cada uno.
+// wholesalePrice null = el precio mayorista del catálogo.
 // ─────────────────────────────────────────────────────────────
 
 export type PlanOption = {
@@ -56,7 +60,7 @@ const SPOTIFY_PLANS:     PlanOption[] = [plan(1, 12, null), plan(3, 33, false), 
 // Adobe (1 dispositivo, cuenta individual): −13 / −20 / −30 % por mes.
 const ADOBE_PLANS:       PlanOption[] = [plan(1, 25, null), plan(3, 65, false), plan(6, 120, false), plan(12, 210, false)];
 
-export function plansFor(platform: string | null | undefined): PlanOption[] | null {
+function basePlansFor(platform: string | null | undefined): PlanOption[] | null {
   const p = String(platform ?? "");
   if (/gemini/i.test(p)) return GEMINI_PLANS;
   if (/canva/i.test(p))  return CANVA_PLANS;
@@ -73,6 +77,29 @@ export function plansFor(platform: string | null | undefined): PlanOption[] | nu
   if (/adobe/i.test(p))       return ADOBE_PLANS;
   if (/\bvix\b/i.test(p))     return VIX_PLANS;
   return null;
+}
+
+const num = (v: unknown): number => { const n = parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; };
+
+/** Precio automático de un plan largo: mismo descuento de la tabla, al medio sol. */
+function scaled(base: PlanOption, baseMonthly: number, monthly: number): number {
+  return monthly === baseMonthly ? base.price : Math.max(0.5, Math.round((base.price * monthly / baseMonthly) * 2) / 2);
+}
+
+/** Planes de la plataforma con los precios del catálogo. auto=true: sin los puestos a mano. */
+export function plansFor(platform: string | null | undefined, opts: { auto?: boolean; monthly?: number } = {}): PlanOption[] | null {
+  const base = basePlansFor(platform);
+  if (!base) return null;
+  const prod = getCatalogProductByPlatform(String(platform)) ?? listCatalogProducts(true).find(p => basePlansFor(p.platform) === base) ?? null;
+  const first = base[0]!;
+  const monthly = opts.monthly || num(prod?.price) || first.price;
+  return base.map(b => {
+    if (b.months === 1) return { ...b, price: monthly, wholesalePrice: b.wholesalePrice === null ? null : num(prod?.wholesalePrice) || b.wholesalePrice };
+    const price = (!opts.auto && prod?.planPrices[String(b.months)]) || scaled(b, first.price, monthly);
+    // El mayorista paga la misma diferencia de siempre (S/ 1 menos; Crunchyroll anual, S/ 5 menos).
+    const wholesalePrice = b.wholesalePrice === null ? null : Math.max(0.5, Math.round((price - (b.price - b.wholesalePrice)) * 100) / 100);
+    return { ...b, price, wholesalePrice };
+  });
 }
 
 /** Planes que puede comprar un mayorista, con su precio ya resuelto
@@ -104,24 +131,13 @@ export function money(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2);
 }
 
-// El catálogo (WhatsApp, renovaciones, tarjeta de la tienda) usa el precio
-// del plan mensual — se mantiene alineado con esta tabla en cada arranque.
 // Con planes, el título no lleva la duración ("Canva Pro Anual" → "Canva Pro"):
-// la elige el cliente.
-export function syncPlanCatalogPrices(): void {
-  const rows = db.prepare(`SELECT id, platform, title, active FROM catalog_products`).all() as { id: number; platform: string; title: string; active: number }[];
-  for (const r of rows) {
-    const plans = plansFor(r.platform);
-    // Apagado (ej. «Crunchyroll Anual», ya unido a Crunchyroll): no se toca.
-    if (!plans || r.active === 0) continue;
-    const monthly = plans[0]!;
-    const title = String(r.title ?? "").replace(/\s+anual\s*$/i, "").trim() || r.title;
-    if (monthly.wholesalePrice !== null) {
-      db.prepare(`UPDATE catalog_products SET price = ?, wholesale_price = ?, title = ? WHERE id = ?`)
-        .run(money(monthly.price), money(monthly.wholesalePrice), title, r.id);
-    } else {
-      db.prepare(`UPDATE catalog_products SET price = ?, title = ? WHERE id = ?`).run(money(monthly.price), title, r.id);
-    }
+// la elige el cliente. Los PRECIOS no se tocan: son los que puso el dueño.
+export function cleanPlanCatalogTitles(): void {
+  for (const r of listCatalogProducts(true)) {
+    if (!basePlansFor(r.platform)) continue;
+    const title = r.title.replace(/\s+anual\s*$/i, "").trim();
+    if (title && title !== r.title) db.prepare(`UPDATE catalog_products SET title = ? WHERE id = ?`).run(title, r.id);
   }
 }
 

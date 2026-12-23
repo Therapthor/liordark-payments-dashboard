@@ -691,8 +691,9 @@ router.get("/catalog", (_req, res) => {
   const products = listCatalogProducts(true).map(p => {
     const plans = plansFor(p.platform);
     const pv = promos.get(p.platform.trim().toUpperCase());
+    const { planPrices: _planPrices, ...pub } = p;
     return {
-      ...p,
+      ...pub,
       // Promo (solo plan de 1 mes). La tienda solo la muestra; el precio real lo recalcula /checkout.
       ...(pv ? { promo: { price: money(pv.promoPrice), mode: pv.mode, endsAt: pv.endsAt, ...(pv.mode === "stock" ? { left: Math.max(0, pv.stockTotal - pv.stockSold) } : {}) } } : {}),
       ...(plans ? {

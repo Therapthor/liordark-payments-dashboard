@@ -23,6 +23,7 @@ export type CatalogProduct = {
   description: string;
   imageUrl:    string;
   keywords:    string;
+  planPrices:  Record<string, number>; // planes largos con precio a mano (meses → S/)
   active:      boolean;
   createdAt:   string;
   updatedAt:   string;
@@ -40,11 +41,19 @@ export type CatalogProductInput = {
   description: string;
   imageUrl:    string;
   keywords:    string;
+  planPrices?: Record<string, number> | undefined; // sin definir = no se toca
 };
 
 export function clampProfiles(n: unknown): number {
   const v = Math.round(Number(n));
   return Number.isFinite(v) ? Math.min(10, Math.max(1, v)) : 5;
+}
+
+function parsePlanPrices(raw: unknown): Record<string, number> {
+  try {
+    const o = JSON.parse(String(raw || "{}"));
+    return Object.fromEntries(Object.entries(o ?? {}).filter(([k, v]) => /^\d+$/.test(k) && Number(v) > 0).map(([k, v]) => [k, Number(v)]));
+  } catch { return {}; }
 }
 
 function toProduct(row: any): CatalogProduct {
@@ -62,6 +71,7 @@ function toProduct(row: any): CatalogProduct {
     description: row.description,
     imageUrl:    row.image_url,
     keywords:    row.keywords ?? "",
+    planPrices:  parsePlanPrices(row.plan_prices),
     active:      !!row.active,
     createdAt:   row.created_at,
     updatedAt:   row.updated_at,
@@ -98,12 +108,17 @@ export function getCatalogProductByPlatform(platform: string): CatalogProduct | 
   return row ? toProduct(row) : null;
 }
 
+function savePlanPrices(id: number, prices: Record<string, number>): void {
+  db.prepare(`UPDATE catalog_products SET plan_prices = ? WHERE id = ?`).run(Object.keys(prices).length ? JSON.stringify(prices) : "", id);
+}
+
 export function createCatalogProduct(p: CatalogProductInput): CatalogProduct {
   const result = db.prepare(`
     INSERT INTO catalog_products (platform, title, price, wholesale_price, wholesale_full_price, has_profiles, description, image_url, keywords, profiles_per_account, exclusive, sort_order)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT CASE WHEN MAX(sort_order) > 0 THEN MAX(sort_order) + 1 ELSE 0 END FROM catalog_products))
   `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, p.description, p.imageUrl, p.keywords, clampProfiles(p.profilesPerAccount), p.exclusive ? 1 : 0);
 
+  if (p.planPrices) savePlanPrices(Number(result.lastInsertRowid), p.planPrices);
   return toProduct(db.prepare(`SELECT * FROM catalog_products WHERE id = ?`).get(result.lastInsertRowid));
 }
 
@@ -114,6 +129,7 @@ export function updateCatalogProduct(id: number, p: CatalogProductInput): Catalo
         has_profiles = ?, profiles_per_account = ?, exclusive = ?, description = ?, image_url = ?, keywords = ?, updated_at = datetime('now')
     WHERE id = ?
   `).run(p.platform, p.title, p.price, p.wholesalePrice, p.wholesaleFullPrice, p.hasProfiles ? 1 : 0, clampProfiles(p.profilesPerAccount), p.exclusive ? 1 : 0, p.description, p.imageUrl, p.keywords, id);
+  if (p.planPrices) savePlanPrices(id, p.planPrices);
 
   const row = db.prepare(`SELECT * FROM catalog_products WHERE id = ?`).get(id);
   return row ? toProduct(row) : null;

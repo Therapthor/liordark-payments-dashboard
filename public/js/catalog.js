@@ -159,6 +159,26 @@
   // ─────────────────────────────────────────────────────────────
 
   let cachedProducts = [];
+  const soles = n => (Number.isInteger(Number(n)) ? String(Number(n)) : Number(n).toFixed(2));
+
+  // Planes largos: cada casilla muestra en gris el precio automático, que cambia con el de 1 mes.
+  let planRows = [];
+  function autoPlan(x) {
+    const m = Number(document.getElementById("catalog-price").value) || 0;
+    if (!m) return "";
+    return soles(m === x.monthly ? x.auto : Math.max(0.5, Math.round(m * x.rate * 2) / 2));
+  }
+  function refreshPlanHints() {
+    for (const x of planRows) { const i = document.getElementById("catalog-plan-" + x.months); if (i) i.placeholder = autoPlan(x); }
+  }
+  function showPlans(product) {
+    planRows = (product && product.plans) || [];
+    document.getElementById("catalog-plans").hidden = !planRows.length;
+    const manual = (product && product.planPrices) || {};
+    document.getElementById("catalog-plans-row").innerHTML = planRows.map(x =>
+      `<label>${escapeHtml(x.label)}<input id="catalog-plan-${x.months}" type="number" step="0.01" min="0" value="${escapeHtml(manual[x.months] ?? "")}" /></label>`).join("");
+    refreshPlanHints();
+  }
 
   function renderProduct(p) {
     const li = document.createElement("li");
@@ -184,6 +204,7 @@
       </div>
       <div class="catalog-price">
         S/ ${escapeHtml(p.price)}
+        ${p.plans && p.plans.length ? `<div class="catalog-price-wholesale text-muted">${p.plans.map(x => `${x.months} meses: S/ ${escapeHtml(soles(x.price))}`).join(" · ")}</div>` : ""}
         <div class="catalog-price-wholesale text-muted">Mayorista: S/ ${escapeHtml(p.wholesalePrice)} · Completa: S/ ${escapeHtml(p.wholesaleFullPrice)}</div>
       </div>
       <div class="catalog-actions">
@@ -297,6 +318,7 @@
     document.getElementById("catalog-price").value          = product?.price ?? "";
     document.getElementById("catalog-wholesale-price").value      = product?.wholesalePrice ?? "";
     document.getElementById("catalog-wholesale-full-price").value = product?.wholesaleFullPrice ?? "";
+    showPlans(product);
     document.getElementById("catalog-has-profiles").checked = product ? product.hasProfiles : true;
     document.getElementById("catalog-ppa").value = product?.profilesPerAccount ?? 5;
     document.getElementById("catalog-exclusive").checked = !!product?.exclusive;
@@ -316,6 +338,7 @@
 
   function initProductModal() {
     document.getElementById("catalog-has-profiles").addEventListener("change", syncPpaRow);
+    document.getElementById("catalog-price").addEventListener("input", refreshPlanHints);
     document.getElementById("catalog-new-btn").addEventListener("click", () => openProductModal(null));
     wireImageField("catalog", () => document.getElementById("catalog-platform").value.trim() || "producto", () => editingProductId);
     document.getElementById("catalog-cancel").addEventListener("click", () => {
@@ -333,6 +356,7 @@
         price:       document.getElementById("catalog-price").value,
         wholesalePrice:     document.getElementById("catalog-wholesale-price").value,
         wholesaleFullPrice: document.getElementById("catalog-wholesale-full-price").value,
+        ...(planRows.length ? { planPrices: Object.fromEntries(planRows.map(x => [x.months, document.getElementById("catalog-plan-" + x.months).value])) } : {}),
         hasProfiles: document.getElementById("catalog-has-profiles").checked,
         profilesPerAccount: Math.min(10, Math.max(1, Math.round(Number(document.getElementById("catalog-ppa").value) || 5))),
         exclusive:   document.getElementById("catalog-exclusive").checked,

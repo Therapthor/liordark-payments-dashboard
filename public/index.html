@@ -1869,6 +1869,10 @@
       <label>Precio (S/)
         <input id="catalog-price" type="number" step="0.01" min="0" required />
       </label>
+      <div id="catalog-plans" hidden>
+        <span>Planes por meses (S/) <span class="text-muted">vacío = automático según el precio de 1 mes</span></span>
+        <div id="catalog-plans-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:6px"></div>
+      </div>
       <label>Precio mayorista (S/) <span class="text-muted">(perfil suelto, descuenta del saldo del mayorista)</span>
         <input id="catalog-wholesale-price" type="number" step="0.01" min="0" />
       </label>

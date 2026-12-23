@@ -342,6 +342,8 @@ ensureColumn("customers", "pin_recovery", "pin_recovery TEXT NOT NULL DEFAULT ''
 
 ensureColumn("catalog_products", "wholesale_price", "wholesale_price TEXT NOT NULL DEFAULT '0'");
 ensureColumn("catalog_products", "wholesale_full_price", "wholesale_full_price TEXT NOT NULL DEFAULT '0'");
+// Precio de los planes largos puesto a mano en el Catálogo: {"3":33}. Vacío = automático (plans.service.ts).
+ensureColumn("catalog_products", "plan_prices", "plan_prices TEXT NOT NULL DEFAULT ''");
 
 // Correo de la cuenta que originó la notificación — para que, al tocarla
 // en liordark.com, se pueda resaltar la tarjeta exacta en "Mis cuentas"
