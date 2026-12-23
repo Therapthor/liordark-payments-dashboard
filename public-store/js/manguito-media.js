@@ -67,7 +67,7 @@
     sug.className = "mgm-suggest"; sug.id = "mgm-suggest"; sug.hidden = true;
     const box = document.querySelector("#mg-composer .mg-box");
     box.parentNode.insertBefore(sug, box);
-    $("mgm-img").addEventListener("click", () => generate("image"));
+    $("mgm-img").addEventListener("click", () => generate("image", "", { auto: !!(window.MangoPacks && window.MangoPacks.info().only) }));
     $("mgm-q").addEventListener("change", paintButtons);
     $("mgm-vid").addEventListener("click", () => generate("video"));
     $("mgm-readfile").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readFile(f); });
@@ -90,6 +90,11 @@
     if (!t || t.length < 8 || t.length > 1500 || CODE_RE.test(t)) return "";
     return VIDEO_RE.test(t) ? "video" : IMAGE_RE.test(t) ? "image" : "";
   }
+  const FIX_RE = /^(por favor,?\s*)?(ahora\s+)?(c[aá]mbia\w*|corr[ií]ge\w*|qu[ií]ta\w*|b[oó]rra\w*|agr[eé]ga\w*|a[ñn][aá]de\w*|p[oó]n\w*|h[aá]zl[oae]\w*|modif[ií]ca\w*|aj[uú]sta\w*|mej[oó]ra\w*|m[aá]s\b|menos\b|sin\b|con\b|que\s+(sea|tenga|est[eé]|diga))/i;
+  function lastIsImage() {
+    const all = document.querySelectorAll("#mg-messages .mg-msg.assistant"), last = all[all.length - 1];
+    return !!(last && last.querySelector(".mgm-media img"));
+  }
   function detect() {
     const sug = $("mgm-suggest"); if (!sug) return;
     const t = $("mg-input").value;
@@ -104,7 +109,16 @@
   /** Al enviar: si pide una imagen o un video, se crea directo. Devuelve true si se encargó. */
   function intercept(text) {
     const sug = $("mgm-suggest");
-    if (!ctx || busy || (sug && sug.dataset.off === text)) return false;
+    // Solo tiene paquete de imágenes: todo lo que escribe es un pedido de imagen (el servidor descarta lo demás sin cobrar).
+    if (ctx && window.MangoPacks && window.MangoPacks.info().only) {
+      if (busy) ctx.toast("Espera a que termine la imagen anterior.");
+      else if (!text) ctx.toast("Escribe qué quieres hacer con tu foto.");
+      else generate("image", "", { auto: true });
+      return true;
+    }
+    if (!text || !ctx || busy || (sug && sug.dataset.off === text)) return false;
+    // Justo después de una imagen: «ponle…», «quítale…», «más grande» la corrige; si no era eso, sigue al chat.
+    if (cfg.image && FIX_RE.test(text) && text.length < 400 && !CODE_RE.test(text) && lastIsImage() && kindOf(text) !== "video") { generate("image", "", { auto: true }); return true; }
     const kind = kindOf(text);
     if (!kind || !cfg[kind]) return false;
     generate(kind);
@@ -121,7 +135,8 @@
     el.innerHTML = '<div class="mg-who"><img src="/assets/manguito-pro.svg" alt=""><b>Manguito</b></div><div class="mg-answer"><div class="mgm-prog"><span class="mg-spin"></span><span class="mgm-txt"></span></div></div>';
     box.appendChild(el);
     ctx.scrollToEnd(true);
-    return { set: t => { const x = el.querySelector(".mgm-txt"); if (x) x.textContent = t; }, fail: m => { el.querySelector(".mg-answer").innerHTML = `<div class="mg-note">${esc(m)}</div>`; } };
+    const userEl = noUser ? null : el.previousElementSibling;
+    return { remove() { el.remove(); if (userEl) userEl.remove(); }, set: t => { const x = el.querySelector(".mgm-txt"); if (x) x.textContent = t; }, fail: m => { el.querySelector(".mg-answer").innerHTML = `<div class="mg-note">${esc(m)}</div>`; } };
   }
 
   async function waitJob(jobId, ui, label) {
@@ -138,7 +153,9 @@
     }
   }
 
-  async function generate(kind, fromChat) {
+  /** o.auto: el servidor decide si es crear, corregir la última o nada de imágenes · o.useCredits: pagar esta con créditos. */
+  async function generate(kind, fromChat, o) {
+    o = o || {};
     if (!ctx || busy) return;
     await refreshConfig(true);
     if (!cfg[kind]) { ctx.toast("Motor no disponible ahora."); return; }
@@ -151,8 +168,15 @@
     const hd = kind === "image" && $("mgm-q") && $("mgm-q").value === "hd";
     ui.set(kind === "image" ? "Creando imagen…" : "Creando video (puede tardar varios minutos)…");
     if (!fromChat) { input.value = ""; input.dispatchEvent(new Event("input")); }
+    let toChat = false;
     try {
-      const { jobId } = await post("/generate", { kind, prompt, conversationId: ctx.state.convId || undefined, refImage: ref ? ref.id : undefined, hd: hd || undefined });
+      const made = await post("/generate", { kind, prompt, conversationId: ctx.state.convId || undefined, refImage: ref ? ref.id : undefined, hd: hd || undefined, auto: o.auto || undefined, useCredits: o.useCredits || undefined });
+      if (made.off) {
+        if (window.MangoPacks && window.MangoPacks.info().only) ui.fail(made.message);
+        else { toChat = true; ui.remove(); }
+        return;
+      }
+      const jobId = made.jobId;
       if (ref) { ctx.state.pending = ctx.state.pending.filter(p => p !== ref); ctx.renderThumbs(); }
       const r = await waitJob(jobId, ui, kind === "image" ? "Creando imagen…" : "Creando video…");
       ctx.state.convId = r.conversationId;
@@ -160,9 +184,22 @@
       await ctx.openConversation(r.conversationId);
       ctx.loadConversations(); ctx.refreshMeter();
     } catch (e) {
-      ui.fail(e.message || "No se pudo crear.");
+      const canPack = e.code === "no_images" && window.MangoPacks;
+      if (canPack && !fromChat) ui.remove(); else ui.fail(e.message || "No se pudo crear.");
+      if (canPack) {
+        const c = ctx.state.meter && ctx.state.meter.credits;
+        const again = extra => { if (fromChat) ui.remove(); generate(kind, fromChat, { ...o, ...extra }); };
+        ctx.refreshMeter();
+        window.MangoPacks.open({
+          pending: true, price: cfg.imageUsd, onPaid: () => again({}),
+          onCredits: c && c.balance >= cfg.imageUsd ? () => again({ useCredits: true }) : null,
+        });
+      }
       if (!fromChat) { input.value = prompt; input.dispatchEvent(new Event("input")); }
-    } finally { busy = false; refreshConfig(true); }
+    } finally {
+      busy = false; refreshConfig(true);
+      if (toChat) { input.value = prompt; input.dispatchEvent(new Event("input")); const s = $("mgm-suggest"); s.dataset.off = prompt; s.hidden = true; $("mg-composer").requestSubmit(); }
+    }
   }
 
   // ── Lectura de audio/video con Gemini ──

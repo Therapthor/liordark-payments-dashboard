@@ -81,6 +81,7 @@
   function openModal(html, onClose) {
     if (modalOnClose) { const f = modalOnClose; modalOnClose = null; f(); }
     // Cuerpo nuevo cada vez: así no quedan escuchas de la ventana anterior.
+    $("mg-modal").querySelector(".mg-modal-card").classList.remove("pi-card");
     const old = $("mg-modal-body");
     const body = old.cloneNode(false);
     old.replaceWith(body);
@@ -288,6 +289,7 @@
   });
   if (window.MangoSVG) window.MangoSVG.bind(toast);
   // Imágenes, videos y lectura con motores externos (manguito-media.js).
+  if (window.MangoPacks) window.MangoPacks.bind({ state, toast, openModal, closeModal, startCheckout });
   if (window.MangoMedia) window.MangoMedia.bind({ state, toast, openConversation, loadConversations, refreshMeter, scrollToEnd, renderThumbs, userMessageEl });
   document.addEventListener("click", e => {
     const code = e.target.closest("[data-copy-code]");
@@ -688,7 +690,8 @@
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, window.innerHeight * 0.4) + "px"; }
   function updateSend() {
     const uploading = state.pending.some(p => p.loading);
-    const blocked = state.meter && !state.meter.canChat;
+    const im = state.meter && state.meter.images;
+    const blocked = state.meter && !state.meter.canChat && !(im && im.only);
     $("mg-send").disabled = state.streaming || blocked || uploading || (!input.value.trim() && !state.pending.length);
   }
   input.addEventListener("input", () => { autosize(); updateSend(); });
@@ -701,7 +704,7 @@
   });
   if (matchMedia("(pointer: coarse)").matches) $("mg-box-hint").textContent = "";
 
-  $("mg-sugg").addEventListener("click", e => {
+  for (const id of ["mg-sugg", "mg-sugg-img"]) $(id).addEventListener("click", e => {
     const b = e.target.closest("[data-prompt]");
     if (!b) return;
     input.value = b.dataset.prompt;
@@ -909,7 +912,7 @@
     const ready = state.pending.filter(p => !p.loading && (p.id || (p.frames && p.frames.length)));
     if (!text && !ready.length) return;
     // Pide una imagen o un video: se crea directo (ChatGPT / Gemini), sin pasar por el chat.
-    if (text && window.MangoMedia && window.MangoMedia.intercept && window.MangoMedia.intercept(text)) return;
+    if (window.MangoMedia && window.MangoMedia.intercept && window.MangoMedia.intercept(text)) return;
 
     const imgs = ready.filter(p => p.kind === "image");
     const images = imgs.map(p => p.id);
@@ -1025,11 +1028,21 @@
       name = "Acceso de prueba";
       html += `<div class="mg-meter-head"><b>Acceso de prueba</b><span></span></div><div class="mg-bars">${barRow("Mes", m.free.monthPct, 100)}</div>`;
     }
+    if (m && m.images && (m.images.left || m.images.only)) html += `<div class="mg-meter-head"><b>🎨 Imágenes</b><span>${m.images.left}</span></div>`;
+    if (m && m.images && m.images.only) html = `<div class="mg-meter-head"><b>🎨 Imágenes</b><span>${m.images.left}</span></div>`;
     el.innerHTML = html;
     applyWidths(el);
     el.hidden = !html;
     const ts = $("mg-top-saldo");
-    if (ts) { ts.hidden = !(m && m.credits); if (m && m.credits) $("mg-top-saldo-amt").textContent = usd(m.credits.balance); }
+    const im = m && m.images, only = !!(im && im.only);
+    if (ts) {
+      ts.hidden = !(m && (m.credits || only));
+      ts.querySelector("small").textContent = only ? "Imágenes" : "Saldo";
+      ts.title = only ? "Imágenes que te quedan" : "Tu saldo de créditos";
+      if (m && (m.credits || only)) $("mg-top-saldo-amt").textContent = only ? "🎨 " + im.left : usd(m.credits.balance);
+    }
+    if (only) { name = "Paquete de imágenes"; if (state.mode === "code") applyMode("chat"); }
+    if (window.MangoPacks) window.MangoPacks.paint();
     $("mg-plan-name").textContent = name || "Sin créditos";
     renderBanner();
     updateSend();
@@ -1046,7 +1059,9 @@
     if (!m || state.view !== "chat") { b.hidden = true; return; }
     const canBuy = state.store && state.store.enabled;
     let text = "", cls = "", btn = "";
-    if (!m.canChat && m.block) {
+    if (!m.canChat && m.images && m.images.only) {
+      if (m.images.left < 1) { text = "Se te acabaron las imágenes."; cls = "block"; btn = canBuy ? "Comprar imágenes" : ""; }
+    } else if (!m.canChat && m.block) {
       text = m.block.message; cls = "block";
       if (canBuy && m.block.code !== "free_limit") btn = m.block.code === "no_access" ? "Ver paquetes" : "Recargar";
       refreshTimer = setTimeout(refreshMeter, 60e3); // se revisa solo cada minuto
@@ -1058,7 +1073,7 @@
     }
     b.hidden = !text;
     b.className = "mg-banner" + (cls ? " " + cls : "");
-    b.innerHTML = text ? `<span>${esc(text)}</span>${btn ? `<button type="button" data-open-plans>${btn}</button>` : ""}` : "";
+    b.innerHTML = text ? `<span>${esc(text)}</span>${btn ? `<button type="button" ${btn === "Comprar imágenes" ? "data-open-images" : "data-open-plans"}>${btn}</button>` : ""}` : "";
   }
 
   async function refreshMeter() {
@@ -1077,7 +1092,7 @@
     closeSide();
     const m = state.meter;
     if (!m) return;
-    let html = `<h2 id="mg-modal-title">Mi saldo</h2><p class="mg-muted">Así vas con tu Manguito Pro. Las respuestas difíciles (Opus) gastan más que las simples.</p>`;
+    let html = `<h2 id="mg-modal-title">Mi saldo</h2><p class="mg-muted">Así vas con tu Manguito Pro. ${m.images && m.images.only ? "Crear o corregir una imagen descuenta 1." : "Las respuestas difíciles (Opus) gastan más que las simples."}</p>`;
     if (m.credits) {
       const c = m.credits;
       html += `<div class="mg-usage-block"><h3>Créditos</h3><div class="mg-meter-big">${usd(c.balance)}</div>` +
@@ -1085,8 +1100,9 @@
         (c.hoursLeft !== null ? `: a ese ritmo te duran ~${c.hoursLeft < 1 ? "menos de 1 hora" : Math.round(c.hoursLeft) + " horas"}.` : ".") +
         ` Los créditos no tienen límite de tiempo.</p></div>`;
     }
+    if (m.images && (m.images.left || m.images.bought)) html += `<div class="mg-usage-block"><h3>🎨 Imágenes</h3><div class="mg-meter-big">${m.images.left}</div><p class="mg-muted mg-m0">De tu paquete, para crear o corregir. No vencen.</p></div>`;
     if (m.free) html += `<div class="mg-usage-block"><h3>Acceso de prueba</h3>${usageLine("Este mes", m.free.monthPct, 100, "Se renueva el 1 del próximo mes.")}</div>`;
-    if (!m.canChat && m.block) html += `<p class="mg-err">${esc(m.block.message)}</p>`;
+    if (!m.canChat && m.block && !(m.images && m.images.only)) html += `<p class="mg-err">${esc(m.block.message)}</p>`;
     const canBuy = state.store && state.store.enabled;
     html += `<div class="mg-modal-actions">${canBuy ? `<button class="mg-btn-ghost" type="button" data-open-plans>Recargar créditos</button>` : ""}<button class="mg-btn-solid" type="button" data-close>Listo</button></div>`;
     const body = openModal(html);
@@ -1124,6 +1140,7 @@
         <button class="mg-btn-solid" type="button" data-buy="credits">${buyLabel || "Comprar créditos"}</button>
         <p class="mg-for-other">🙋 Los créditos son <b>solo para tu cuenta</b>.${s.forOtherUrl ? ` ¿Lo quieres para otra persona o un cliente? <a href="${String(s.forOtherUrl).replace(/[^\w:/?=&%.~+-]/g, "")}" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>.` : ""}</p></div>`;
     }
+    if (window.MangoPacks) html += window.MangoPacks.planCard();
     grid.innerHTML = html;
     const note = $("mg-plans-discount");
     if (note) { note.hidden = !(s.discount > 0); note.textContent = s.discount > 0 ? `🏪 Eres mayorista: tienes ${s.discount} % de descuento en cada paquete.` : ""; }
@@ -1153,7 +1170,8 @@
   let pollTimer = null, countdownTimer = null;
   function stopPay() { clearInterval(pollTimer); pollTimer = null; if (countdownTimer) countdownTimer.stop(); countdownTimer = null; }
 
-  async function startCheckout(kind, pack) {
+  /** kind «credits» o «images» (o = { n: cuántas imágenes, onPaid: seguir con el pedido pendiente }). */
+  async function startCheckout(kind, pack, o) {
     stopPay();
     openModal(`<h2 id="mg-modal-title">Preparando tu pago…</h2><div class="mg-pay-wait"><span class="mg-spin"></span></div>`, stopPay);
     let order;
@@ -1161,7 +1179,7 @@
     catch (err) {
       const body = openModal(`<h2 id="mg-modal-title">No se pudo crear el pago</h2><p class="mg-err">${esc(err.message)}</p>
         <div class="mg-modal-actions"><button class="mg-btn-solid" type="button" data-retry>Intentar de nuevo</button></div>`, stopPay);
-      body.querySelector("[data-retry]").addEventListener("click", () => startCheckout(kind, pack));
+      body.querySelector("[data-retry]").addEventListener("click", () => startCheckout(kind, pack, o));
       return;
     }
     let yape = null;
@@ -1170,7 +1188,7 @@
       yape = (methods || []).find(m => String(m.name).toLowerCase().includes("yape")) || null;
     } catch { /* sin QR, igual se puede pagar */ }
     const qr = yape && yape.imageUrl && /^\/[^/]/.test(yape.imageUrl) ? `<img class="mg-pay-qr" src="${esc(yape.imageUrl)}" alt="QR de Yape">` : "";
-    const what = "Créditos";
+    const what = kind === "images" ? `${o && o.n} imágenes` : "Créditos";
     const body = openModal(`
       <h2 id="mg-modal-title">Paga con Yape · ${what}</h2>
       <p class="mg-muted">Yapea <b>exactamente</b> este monto (con los céntimos) y se activa solo:</p>
@@ -1194,7 +1212,7 @@
         <p class="mg-muted">Este monto ya no es válido. Si ya yapeaste, <a href="/soporte">escríbenos con tu comprobante</a>.</p>
         <button class="mg-btn-solid mg-btn-block" type="button" data-again>🔄 Reiniciar pago</button>
         <button class="mg-btn-ghost mg-btn-block" type="button" data-close>Cerrar</button></div>`, stopPay);
-      eb.querySelector("[data-again]").addEventListener("click", () => startCheckout(kind, pack));
+      eb.querySelector("[data-again]").addEventListener("click", () => startCheckout(kind, pack, o));
       eb.querySelector("[data-close]").addEventListener("click", closeModal);
     };
     const watcher = window.PayExpiry.watch({
@@ -1204,7 +1222,7 @@
         if (el) el.textContent = window.PayExpiry.fmt(ms);
       },
       check,
-      onPaid() { stopPay(); onPaid(kind); },
+      onPaid() { stopPay(); onPaid(kind, o); },
       onExpired: showExpired,
     });
     countdownTimer = { stop: () => watcher.stop() };
@@ -1213,12 +1231,25 @@
       if (Date.now() - started > POLL_MAX_MS) { stopPay(); return; }
       try {
         const st = await api("/buy/" + encodeURIComponent(order.orderName));
-        if (st.paid) { stopPay(); onPaid(kind); }
+        if (st.paid) { stopPay(); onPaid(kind, o); }
       } catch { /* red momentánea */ }
     }, POLL_MS);
   }
 
-  async function onPaid(kind) {
+  let paidShown = false;
+  async function onPaid(kind, o) {
+    if (paidShown) return;           // el reloj y el sondeo pueden confirmar a la vez
+    paidShown = true; setTimeout(() => { paidShown = false; }, 3000);
+    if (kind === "images") {
+      const again = o && o.onPaid;
+      const b = openModal(`<div class="mg-paid"><div class="big">🎨</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
+        <p class="mg-muted">Ya tienes ${o ? esc(o.n) + " imágenes más" : "tus imágenes"}. ${again ? "Seguimos con tu pedido." : "Describe lo que quieres ver."}</p>
+        <button class="mg-btn-solid" type="button" data-go>${again ? "Crear mi imagen" : "Empezar"}</button></div>`);
+      const ready = enterApp();
+      if (location.hash === "#planes") history.replaceState(null, "", location.pathname);
+      b.querySelector("[data-go]").addEventListener("click", async () => { closeModal(); await ready; if (state.view !== "chat" && state.allowed) showView("chat"); if (again) again(); else input.focus(); });
+      return;
+    }
     const body = openModal(`<div class="mg-paid"><div class="big">🥭</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
       <p class="mg-muted">Tus créditos ya están cargados. ¡A conversar!</p>
       <button class="mg-btn-solid" type="button" data-go>Empezar</button></div>`);

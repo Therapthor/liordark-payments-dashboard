@@ -1269,3 +1269,37 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
 /* Monto vencido */
 .mg-expired .mg-pay-old { font-family: var(--font-display); font-size: 30px; font-weight: 700; color: var(--text-2); opacity: .8; margin: 4px 0; }
 .mg-btn-block { display: block; width: 100%; min-height: 48px; margin-top: 10px; }
+
+/* ═══ 🎨 Paquetes de imágenes (manguito-packs.js) ═══ */
+.mg-modal-card.pi-card { max-width: 780px; width: 100%; padding: 14px; }
+.pi-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+.pi-wall { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; padding: 14px; border-radius: 16px; background: var(--side); align-content: center; }
+.mg svg.pi-t { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 5px; stroke: none; }
+.pi-wall .pi-t { opacity: .1; filter: grayscale(1); transform: scale(.86); transition: opacity .3s, filter .3s, transform .35s var(--spring); }
+.pi-wall .pi-t.on { opacity: 1; filter: none; transform: none; }
+.pi-side { padding: 14px 10px 6px 0; display: flex; flex-direction: column; }
+.pi-side h2 { font-size: 22px; } .pi-p { margin: 0 0 12px; }
+.pi-num { display: flex; align-items: baseline; gap: 8px; font-family: var(--font-display); font-weight: 700; } .pi-num b { font-size: 60px; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; } .pi-num span { font-size: 18px; color: var(--text-2); }
+.pi-opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; }
+.pi-opts button { min-height: 58px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); cursor: pointer; display: grid; place-content: center; text-align: center; font: inherit; color: var(--text); line-height: 1.25; }
+.pi-opts b { font-size: 17px; } .pi-opts small { color: var(--text-2); font-size: 12.5px; }
+.pi-opts [aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.pi-tot { display: flex; align-items: baseline; gap: 10px; padding: 10px 0 14px; border-top: 1px solid var(--line); font-weight: 700; color: var(--text-2); } .pi-tot .mg-price { font-size: 28px; color: var(--text); } .pi-tot small { margin-left: auto; font-size: 13px; }
+.pi-pay { min-height: 48px; } .pi-note { margin: 10px 0 2px; font-size: 13px; color: var(--text-2); text-align: center; }
+.pi-alt { border: 0; background: none; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 700; color: var(--accent-ink); min-height: 40px; }
+.pi-chip b { margin-left: 6px; color: var(--accent-ink); }
+.pi-tot .mg-price s { font-size: .6em; }
+.pi-chip { font-weight: 700; }
+.pi-plan .pi-strip { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; padding: 10px; border-radius: 14px; background: var(--side); }
+/* Solo tiene paquete de imágenes: sin chat, documentos, código ni videos. */
+#mg-hello-img, #mg-sugg-img { display: none; }
+.mg-img-only #mg-hello-img { display: block; } .mg-img-only #mg-sugg-img { display: grid; }
+.mg-img-only #mg-hello-title, .mg-img-only #mg-sugg, .mg-img-only #mg-sugg-code, .mg-img-only #mg-hello-code, .mg-img-only #mg-modebar, .mg-img-only #mg-model-wrap,
+.mg-img-only #mg-chatmem-btn, .mg-img-only #mg-visor-btn, .mg-img-only #mgm-vid, .mg-img-only #mgm-read, .mg-img-only #mgm-suggest, .mg-img-only [data-plus="video"] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .pi-wall .pi-t { transition: none; } }
+@media (max-width: 760px) {
+  .mg-modal-card.pi-card { padding: 26px 16px calc(14px + env(safe-area-inset-bottom)); }
+  .pi-body { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .pi-wall { grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; padding: 10px; margin-top: 18px; } .mg .pi-wall .pi-t { border-radius: 3px; }
+  .pi-side { padding: 0; } .pi-num b { font-size: 46px; } .pi-opts { margin: 10px 0; }
+}

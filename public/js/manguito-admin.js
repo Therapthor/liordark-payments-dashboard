@@ -142,7 +142,7 @@
     const rows = new Map();
     let extra = 0;
     for (const s of v.subscribers || []) {
-      rows.set(s.id, { id: s.id, name: s.phone || ("Cliente #" + s.id), isKey: s.id < 0, wholesaler: !!s.wholesaler, credits: s.credits, paid: s.paidSoles, gifts: s.giftsUsd,
+      rows.set(s.id, { id: s.id, name: s.phone || ("Cliente #" + s.id), isKey: s.id < 0, wholesaler: !!s.wholesaler, credits: s.credits, images: s.images, paid: s.paidSoles, gifts: s.giftsUsd,
         cost: (s.costUsd ?? s.spentUsd) * rate, refund: s.refundSoles || 0, last: s.lastAt, blocked: !!s.blocked, phone: s.id > 0 ? s.phone : "", ownerKey: null });
     }
     for (const k of v.ownerKeys || []) {
@@ -182,7 +182,7 @@
         return `<div class="mg2-item${r.blocked ? " off" : ""}" data-id="${r.id}"><div class="mg2-row">` +
           `<span class="c-name"><b>${esc(rowName(r))}</b>${r.blocked ? ` <em class="mg2-tag bad">retirado</em>` : (r.isKey && !r.ownerKey) || (!r.isKey && r.wholesaler) ? ` <em class="mg2-tag">mayorista</em>` : ""}` +
           `<small class="m-sub">Pagó ${soles(r.paid)} · ${esc(lastTxt(r))}</small></span>` +
-          `<span class="c-bal ${r.credits > 0 ? "mgp-good" : "mg2-zero"}"><b>${soles(r.credits)}</b></span>` +
+          `<span class="c-bal ${r.credits > 0 ? "mgp-good" : "mg2-zero"}"><b>${soles(r.credits)}</b>${r.images ? ` <small>🎨 ${esc(r.images)}</small>` : ""}</span>` +
           `<span class="c-paid">${soles(r.paid)}${r.refund ? ` <small>− 💸 ${soles(r.refund)}</small>` : ""}</span>` +
           `<span class="c-cost">${soles(r.cost)}</span>` +
           `<span class="c-gain ${gain >= 0 ? "mgp-good" : "mgp-bad"}">${soles(gain)}</span>` +
@@ -194,7 +194,7 @@
 
   function purchaseKind(p) {
     return p.kind === "plan" ? "Plan mensual (antes)"
-      : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : "Créditos";
+      : p.kind === "gift" ? (String(p.orderName || "").startsWith("conversion-mensual") ? "🔁 Mensual → créditos" : String(p.orderName || "").startsWith("ajuste-") ? "➖ Ajuste (acceso retirado)" : "🎁 Regalo") : p.kind === "images" ? `🎨 ${esc(p.images)} imágenes` : "Créditos";
   }
   function purchasesHtml(r) {
     const list = (V.purchases || []).filter(p => p.customerId === r.id);
@@ -202,7 +202,7 @@
     if (!list.length && !refs.length) return `<p class="text-muted">Sin compras en las últimas registradas.</p>`;
     return `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
       refs.map(x => `<tr><td>${esc(String(x.createdAt).slice(0, 16))}</td><td>💸 Reembolso</td><td>− ${soles(x.soles)}</td><td>—</td></tr>`).join("") +
-      list.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${purchaseKind(p)}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${pen(p.usd)}</td></tr>`).join("") +
+      list.map(p => `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${purchaseKind(p)}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${(p.kind === "images" ? esc(p.images) + " imágenes" : pen(p.usd))}</td></tr>`).join("") +
       `</tbody></table>`;
   }
 
@@ -356,7 +356,7 @@
       `<p class="mgp-label">Últimas ventas</p>` +
       (sales.length || refs.length
         ? `<table class="mgp-table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Qué</th><th>Pagó</th><th>Saldo</th></tr></thead><tbody>` +
-          [...sales.map(p => ({ at: String(p.paidAt || p.createdAt).slice(0, 16), html: `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${purchaseKind(p)}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${pen(p.usd)}</td></tr>` })),
+          [...sales.map(p => ({ at: String(p.paidAt || p.createdAt).slice(0, 16), html: `<tr><td>${esc(String(p.paidAt || p.createdAt).slice(0, 16))}</td><td>${esc(p.phone)}</td><td>${purchaseKind(p)}</td><td>${p.kind === "gift" ? "—" : "S/ " + esc(p.amountSoles)}</td><td>${(p.kind === "images" ? esc(p.images) + " imágenes" : pen(p.usd))}</td></tr>` })),
             ...refs.map(x => ({ at: String(x.createdAt).slice(0, 16), html: `<tr><td>${esc(String(x.createdAt).slice(0, 16))}</td><td>${esc(x.phone)}</td><td>💸 Reembolso</td><td>− ${soles(x.soles)}</td><td>—</td></tr>` }))]
             .sort((a, b) => b.at.localeCompare(a.at)).map(x => x.html).join("") +
           `</tbody></table>`

@@ -247,7 +247,7 @@ export function manguitoPlanFor(customerId: number, now = Date.now()): ManguitoP
   const w = wallet(customerId);
   const planActive = w.planEnd > now;
   if (!(w.credits > 0.0001) && !planActive) return null;
-  const rows = db.prepare(`SELECT kind, usd, amount_soles AS soles, created_at AS at FROM ai_purchases WHERE customer_id = ? AND status = 'paid' ORDER BY id`).all(customerId) as { kind: string; usd: number; soles: string; at: string }[];
+  const rows = db.prepare(`SELECT kind, usd, amount_soles AS soles, created_at AS at FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind != 'images' ORDER BY id`).all(customerId) as { kind: string; usd: number; soles: string; at: string }[];
   const paid = rows.filter(r => r.kind !== "gift").map(r => ({ ...r, s: parseFloat(String(r.soles ?? "").replace(/[^\d.]/g, "")) || 0 }));
   const paidSoles = r2(paid.reduce((a, r) => a + r.s, 0));
   const boughtUsd = paid.reduce((a, r) => a + (r.s > 0 ? r.usd : 0), 0);

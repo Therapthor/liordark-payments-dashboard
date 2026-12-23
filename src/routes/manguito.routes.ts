@@ -9,7 +9,7 @@ import {
 } from "../db/manguito.repository";
 import {
   TIERS, UPLOAD_DIR, chatGate, chatQueueFull, acquireChatSlot, isAiConfigured, newUploadId, runChat, uploadPath,
-  getMemory, clearMemory, getConversationMemoryView, getConversationFiles, compactMemory, isChatBusy, friendlyApiError, modelChoicesView, setModelChoice, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
+  getMemory, clearMemory, getConversationMemoryView, getConversationFiles, compactMemory, isChatBusy, friendlyApiError, modelChoicesView, setModelChoice, isImagesOnly, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
   type ChatEvent, type Tier,
 } from "../services/manguito.service";
 import { createShareFor, mySharesView, removeShare, continueShare, SHARE_TOKEN_RE } from "../services/manguito-share.service";
@@ -74,7 +74,7 @@ router.post("/buy", async (req, res) => {
   if (!c) { res.status(401).json({ message: "Inicia sesión." }); return; }
   if (c.keyId) { res.status(403).json({ message: "Tu acceso lo renueva quien te dio tu key." }); return; }
   if (req.body?.kind === "plan") { res.status(400).json({ message: "El plan mensual ya no existe: Manguito Pro es solo con créditos. Recarga la página y elige un paquete." }); return; }
-  const r = await startAiPurchase(c, Number(req.body?.pack) || 0);
+  const r = await startAiPurchase(c, Number(req.body?.pack) || 0, req.body?.kind === "images" ? "images" : "credits");
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   res.json({ orderName: r.orderName, amount: r.amount, expiresInMs: r.expiresInMs });
 });
@@ -284,6 +284,9 @@ router.post("/upload", (req, res) => {
     if (part === 0) {
       const kindRaw = String(body.kind || "image");
       const kind: UploadKind = (["image", "frame", "pdf", "text", "pdfpage"] as const).find(k => k === kindRaw) || "image";
+      if (kind !== "image" && isImagesOnly(customerId)) {
+        res.status(403).json({ code: "images_only", message: "Tu paquete es solo para imágenes: adjunta una foto. Para documentos o videos, recarga créditos." }); return;
+      }
       const total = Math.min(MAX_PARTS, Math.max(1, Math.floor(Number(body.total) || 1)));
       const recent = recentUploadBytes(customerId);
       if (recent.count >= HOURLY_UPLOADS || recent.bytes > HOURLY_BYTES) {

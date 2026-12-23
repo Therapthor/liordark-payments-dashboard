@@ -55,6 +55,7 @@ export const ID_COLUMNS: { table: string; column: string; mode: "move" | "move-o
   { table: "ai_shares", column: "customer_id", mode: "move" },
   { table: "ai_uploads", column: "customer_id", mode: "move" },
   { table: "ai_usage", column: "customer_id", mode: "move" },
+  { table: "ai_media", column: "customer_id", mode: "move" },
   { table: "ai_support_chats", column: "customer_id", mode: "move" },
   { table: "ai_wallets", column: "customer_id", mode: "wallet" },        // créditos: se suman
   { table: "ai_customer_state", column: "customer_id", mode: "keep-first" }, // memoria: queda la del que se queda
@@ -175,7 +176,8 @@ export function mergeCustomers(keepId: number, dropId: number): MergeOk | MergeE
       } else if (mode === "wallet") {
         const mine = db.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ?`).get(keep.id);
         if (mine) {
-          db.prepare(`UPDATE ${table} SET credits_usd = credits_usd + COALESCE((SELECT credits_usd FROM ${table} WHERE ${column} = ?), 0) WHERE ${column} = ?`).run(drop.id, keep.id);
+          db.prepare(`UPDATE ${table} SET credits_usd = credits_usd + COALESCE((SELECT credits_usd FROM ${table} WHERE ${column} = ?), 0),
+            images = images + COALESCE((SELECT images FROM ${table} WHERE ${column} = ?), 0) WHERE ${column} = ?`).run(drop.id, drop.id, keep.id);
           db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(drop.id);
         } else {
           moved += db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(keep.id, drop.id).changes;

@@ -5,8 +5,9 @@ import { db } from "../db/db";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
 import {
   addMessage, createConversation, getConversation, getUpload, logUsage, chargeMultiplier, chargeRate, saveUpload, touchConversation, wallet,
+  imagesLeft, hasImagePack, takeImage,
 } from "../db/manguito.repository";
-import { UPLOAD_DIR, uploadPath, newUploadId } from "./manguito.service";
+import { UPLOAD_DIR, uploadPath, newUploadId, readImageAsk } from "./manguito.service";
 
 // ─────────────────────────────────────────────────────────────
 // MANGUITO PRO — motores de imagen, video y lectura (OpenAI y Gemini).
@@ -210,7 +211,8 @@ const bearer = (k: MediaKey) => ({ Authorization: `Bearer ${k.secret}` });
 const gkey = (k: MediaKey) => ({ "x-goog-api-key": k.secret });
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-type Ref = { buf: Buffer; mime: string } | null;
+type Shape = "vertical" | "horizontal" | "cuadrada";
+type Ref = { buf: Buffer; mime: string; shape?: Shape | undefined } | null;
 type Out = { buf: Buffer; mime: string; model: string };
 
 /** Forma pedida en el texto: vertical (celular, historia) u horizontal (banner, portada). */
@@ -249,7 +251,7 @@ async function resolveImageModel(k: MediaKey, wanted: string): Promise<string> {
 }
 
 async function openaiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref, hd = false, testLow = false): Promise<Out> {
-  const shape = shapeOf(prompt);
+  const shape = ref?.shape ?? shapeOf(prompt);
   const model = await resolveImageModel(k, cfg.models.openaiImage);
   const dalle = /^dall-e/.test(model);
   let res: Response;
@@ -279,7 +281,7 @@ async function geminiImage(k: MediaKey, cfg: MediaCfg, prompt: string, ref: Ref)
   if (ref) parts.push({ inlineData: { mimeType: ref.mime, data: ref.buf.toString("base64") } });
   const res = await http(`${geminiBase()}/v1beta/models/${model}:generateContent`, {
     method: "POST", headers: { ...gkey(k), "Content-Type": "application/json" },
-    body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ["IMAGE", "TEXT"], imageConfig: { aspectRatio: GEMINI_ASPECT[shapeOf(prompt)] } } }),
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ["IMAGE", "TEXT"], imageConfig: { aspectRatio: GEMINI_ASPECT[ref?.shape ?? shapeOf(prompt)] } } }),
   }, 180_000);
   if (!res.ok) throw await failFrom(res);
   const j: any = await res.json().catch(() => ({}));
@@ -466,7 +468,45 @@ function chargeFor(customerId: number, kind: "media" | "read", model: string, cr
 }
 
 /** Pide la imagen o el video. Verifica motores y saldo antes; cobra solo si sale bien. */
-export function startGeneration(customerId: number, opts: { kind: "image" | "video"; prompt: string; conversationId?: number | undefined; refImageId?: string | undefined; hd?: boolean | undefined }): Start {
+// ── ¿Con qué se paga la imagen? Primero el paquete de imágenes y después los créditos. ──
+type Pay = { ok: true; pack: boolean } | { ok: false; status: number; message: string; code: string };
+function payFor(customerId: number, kind: "image" | "video", price: number, useCredits: boolean): Pay {
+  const pack = kind === "image" && customerId > 0;
+  if (pack && imagesLeft(customerId) > 0) return { ok: true, pack: true };
+  const enough = creditsOf(customerId) >= price;
+  // Ya compró paquetes y se le acabaron: se le pregunta antes de tocar sus créditos.
+  if (pack && hasImagePack(customerId) && !(enough && useCredits)) return { ok: false, status: 402, code: "no_images", message: "Se te acabaron las imágenes. Compra otro paquete para seguir creando." };
+  if (enough) return { ok: true, pack: false };
+  return { ok: false, status: 402, code: "no_credits", message: `Necesitas al menos S/ ${price.toFixed(2)} de saldo para ${kind === "image" ? "crear una imagen" : "crear un video"}. Recarga y vuelve a intentar.` };
+}
+
+/** Última imagen creada en esa conversación (para «corrígela»). */
+function lastImage(customerId: number, conversationId: number): MediaRow | null {
+  const r = conversationId ? db.prepare(`SELECT id FROM ai_media WHERE customer_id = ? AND conversation_id = ? AND kind = 'image' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(customerId, conversationId) as { id: string } | undefined : undefined;
+  const m = r ? getMedia(r.id) : null;
+  return m && fs.existsSync(mediaPath(m)) ? m : null;
+}
+function shapeOfFile(buf: Buffer): Shape | undefined {
+  if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) return undefined;
+  const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
+  return w > h * 1.1 ? "horizontal" : h > w * 1.1 ? "vertical" : "cuadrada";
+}
+
+const OFF_TOPIC = "Con tu paquete solo creo y corrijo imágenes; no veo documentos ni otros temas. Descríbeme la imagen que quieres o el cambio que le hago a la última. No se descontó nada 🎨";
+/** Pedido escrito tal cual por el cliente: se decide si crea, corrige la última o no es de imágenes (no se genera ni se cobra). */
+export async function askImage(customerId: number, opts: { prompt: string; conversationId?: number | undefined; refImageId?: string | undefined; useCredits: boolean }): Promise<Start | { ok: true; off: true; message: string }> {
+  const text = String(opts.prompt || "").replace(/\u0000/g, "").trim().slice(0, 3000);
+  if (text.length < 3) return { ok: false, status: 400, message: "Describe lo que quieres crear (mínimo unas palabras)." };
+  if (busy.has(customerId)) return { ok: false, status: 429, message: "Ya estás creando algo. Espera a que termine." };
+  const pay = payFor(customerId, "image", mediaCfg().imageUsd, opts.useCredits);
+  if (!pay.ok) return pay;
+  const prev = opts.conversationId ? lastImage(customerId, opts.conversationId) : null;
+  const ask = await readImageAsk(customerId, text, prev?.prompt ?? "", !!opts.refImageId);
+  if (ask === "otro") return { ok: true, off: true, message: OFF_TOPIC };
+  return startGeneration(customerId, { kind: "image", ...opts, prompt: text, fixOf: ask === "corregir" && !opts.refImageId ? prev ?? undefined : undefined });
+}
+
+export function startGeneration(customerId: number, opts: { useCredits?: boolean; fixOf?: MediaRow | undefined; kind: "image" | "video"; prompt: string; conversationId?: number | undefined; refImageId?: string | undefined; hd?: boolean | undefined }): Start {
   const prompt = String(opts.prompt || "").replace(/\u0000/g, "").trim().slice(0, 3000);
   if (prompt.length < 3) return { ok: false, status: 400, message: "Describe lo que quieres crear (mínimo unas palabras)." };
   if (busy.has(customerId)) return { ok: false, status: 429, message: "Ya estás creando algo. Espera a que termine." };
@@ -474,9 +514,8 @@ export function startGeneration(customerId: number, opts: { kind: "image" | "vid
   const hd = opts.kind === "image" && !!opts.hd;
   const price = opts.kind === "image" ? (hd ? cfg.imageHdUsd : cfg.imageUsd) : cfg.videoUsd;
   if (!candidates(opts.kind === "video" ? "gemini" : undefined).length) return { ok: false, status: 503, message: UNAVAILABLE, code: "engine_unavailable" };
-  if (creditsOf(customerId) < price) {
-    return { ok: false, status: 402, message: `Necesitas al menos S/ ${price.toFixed(2)} de saldo para ${opts.kind === "image" ? "crear una imagen" : "crear un video"}. Recarga y vuelve a intentar.`, code: "no_credits" };
-  }
+  const pay = payFor(customerId, opts.kind, price, !!opts.useCredits);
+  if (!pay.ok) return pay;
   let conv = opts.conversationId ? getConversation(customerId, opts.conversationId) : null;
   if (opts.conversationId && !conv) return { ok: false, status: 404, message: "Conversación no encontrada." };
   let ref: Ref = null;
@@ -485,19 +524,26 @@ export function startGeneration(customerId: number, opts: { kind: "image" | "vid
     if (!up || up.customerId !== customerId || up.kind !== "image") return { ok: false, status: 400, message: "La imagen de referencia ya no está disponible." };
     try { ref = { buf: fs.readFileSync(uploadPath(up.id, up.mediaType)), mime: up.mediaType }; } catch { return { ok: false, status: 400, message: "La imagen de referencia ya no está disponible." }; }
   }
+  if (!ref && opts.fixOf) {
+    try {
+      const buf = fs.readFileSync(mediaPath(opts.fixOf)), asked = shapeOf(prompt);
+      ref = { buf, mime: opts.fixOf.mime, shape: asked !== "cuadrada" ? asked : shapeOfFile(buf) };
+    } catch { return { ok: false, status: 400, message: "La imagen anterior ya venció. Descríbela otra vez para crearla de nuevo." }; }
+  }
   const job = begin(customerId, opts.kind);
-  void runGeneration(job, opts.kind, prompt, price, hd, ref, conv?.id ?? 0).catch(e => { console.error("⚠️ Manguito media:", e?.message); fail(job, "No se pudo crear. No se cobró nada."); });
+  void runGeneration(job, opts.kind, prompt, price, hd, ref, conv?.id ?? 0, pay.pack, !!opts.fixOf).catch(e => { console.error("⚠️ Manguito media:", e?.message); fail(job, "No se pudo crear. No se cobró nada."); });
   return { ok: true, jobId: job.id };
 }
 
-async function runGeneration(job: Job, kind: "image" | "video", prompt: string, price0: number, hd: boolean, ref: Ref, convId: number): Promise<void> {
+async function runGeneration(job: Job, kind: "image" | "video", prompt: string, price0: number, hd: boolean, ref: Ref, convId: number, pack = false, fix = false): Promise<void> {
   const cfg = mediaCfg();
   let out: Out | null = null, used: MediaKey | null = null, lastErr = "";
+  const ask = fix ? `Edita esta imagen: haz solo el cambio pedido y deja igual todo lo demás (composición, estilo, colores y textos). Cambio pedido: ${prompt}` : prompt;
   // Imágenes: primero ChatGPT y, si falla, Gemini. Videos: Gemini.
   const order = kind === "video" ? candidates("gemini") : [...candidates("openai"), ...candidates("gemini")];
   for (const k of order) {
     try {
-      if (kind === "image") out = k.provider === "openai" ? await openaiImage(k, cfg, prompt, ref, hd) : await geminiImage(k, cfg, prompt, ref);
+      if (kind === "image") out = k.provider === "openai" ? await openaiImage(k, cfg, ask, ref, hd) : await geminiImage(k, cfg, ask, ref);
       else out = k.provider === "openai" ? await openaiVideo(k, cfg, prompt, s => { job.phase = s; }) : await geminiVideo(k, cfg, prompt, s => { job.phase = s; });
       used = k;
       break;
@@ -515,11 +561,11 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
   if (!out || !used) { fail(job, active().length ? (lastErr || "No se pudo crear.") + " No se cobró nada." : UNAVAILABLE, active().length ? "" : "engine_unavailable"); return; }
   if (out.buf.length < 100) { fail(job, "El motor devolvió un archivo vacío. No se cobró nada."); return; }
   // Gemini no tiene calidad HD: se cobra el precio normal. Costo real estimado según el motor usado.
-  const price = kind === "image" && used.provider === "gemini" ? cfg.imageUsd : price0;
+  const price = pack ? 0 : kind === "image" && used.provider === "gemini" ? cfg.imageUsd : price0;
   const real = kind === "video" ? REAL_COST.geminiVideoPerSecond * cfg.videoSeconds
     : used.provider === "gemini" ? REAL_COST.geminiImage : (hd ? REAL_COST.openaiImageHigh : REAL_COST.openaiImageMedium);
   // Saldo otra vez (pudo gastar mientras esperaba): si no alcanza, no se entrega ni se cobra.
-  if (creditsOf(job.customerId) < price) { fail(job, "Tu saldo ya no alcanza para este pedido. No se cobró nada.", "no_credits"); return; }
+  if (pack ? imagesLeft(job.customerId) < 1 : creditsOf(job.customerId) < price) { fail(job, "Tu saldo ya no alcanza para este pedido. No se cobró nada.", "no_credits"); return; }
 
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
   const id = crypto.randomBytes(12).toString("hex");
@@ -530,10 +576,11 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
   if (!conv) conv = createConversation(job.customerId, ((kind === "image" ? "🎨 " : "🎬 ") + prompt).replace(/\s+/g, " ").slice(0, 60));
   db.prepare(`INSERT INTO ai_media (id, customer_id, conversation_id, kind, mime, file, prompt, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, job.customerId, conv.id, kind, kind === "video" ? "video/mp4" : out.mime, file, prompt, price);
-  chargeFor(job.customerId, "media", out.model, used.id, real, price, kind);
+  if (pack) takeImage(job.customerId);
+  chargeFor(job.customerId, "media", out.model, used.id, real, price, pack ? "paquete" : kind);
   patchKey(used.id, { lastOkAt: Date.now(), failedAt: null, failKind: "" });
-  addMessage({ conversationId: conv.id, role: "user", text: `${kind === "image" ? "🎨 Crear imagen" : "🎬 Crear video"}: ${prompt}` });
-  const messageId = addMessage({ conversationId: conv.id, role: "assistant", text: `${kind === "image" ? "Aquí está tu imagen." : "Aquí está tu video."}\n\n[[mgmedia:${id}]]`, model: out.model });
+  addMessage({ conversationId: conv.id, role: "user", text: `${kind === "image" ? (fix ? "🎨 Corregir imagen" : "🎨 Crear imagen") : "🎬 Crear video"}: ${prompt}` });
+  const messageId = addMessage({ conversationId: conv.id, role: "assistant", text: `${kind === "image" ? (fix ? "Listo, aquí está corregida." : "Aquí está tu imagen.") : "Aquí está tu video."}\n\n[[mgmedia:${id}]]`, model: out.model });
   touchConversation(conv.id);
   job.result = { mediaId: id, kind, conversationId: conv.id, messageId, costUsd: price };
   job.status = "done"; finish(job);

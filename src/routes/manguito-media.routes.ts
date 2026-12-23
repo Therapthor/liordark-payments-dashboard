@@ -2,8 +2,9 @@ import express, { Router } from "express";
 import type { AiUser } from "../services/manguito-keys.service";
 import {
   addMediaKey, deleteMediaKey, editMediaKey, getJob, getMedia, mediaAdminView, mediaAvailability, mediaPath, receiveReadChunk,
-  saveMediaCfg, startGeneration, startMediaCleanup, startRead, testMediaKey,
+  askImage, saveMediaCfg, startGeneration, startMediaCleanup, startRead, testMediaKey,
 } from "../services/manguito-media.service";
+import { isImagesOnly } from "../services/manguito.service";
 
 // /api/store/ai/media — imágenes, videos y lectura de audio/video con motores
 // externos (ver services/manguito-media.service.ts). El cliente nunca ve claves.
@@ -17,9 +18,19 @@ router.get("/config", (_req, res) => {
 });
 
 // { kind: "image"|"video", prompt, conversationId?, refImage? } → { jobId }
-router.post("/generate", (req, res) => {
+router.post("/generate", async (req, res) => {
   const kind = req.body?.kind === "video" ? "video" : "image";
-  const r = startGeneration(me(req).id, {
+  const id = me(req).id, useCredits = req.body?.useCredits === true;
+  // Quien solo tiene paquete de imágenes (o pide una corrección): se revisa que sea un pedido de imagen antes de crear.
+  if (kind === "image" && (req.body?.auto === true || isImagesOnly(id))) {
+    const a = await askImage(id, { prompt: req.body?.prompt, conversationId: Number(req.body?.conversationId) || undefined, refImageId: typeof req.body?.refImage === "string" ? req.body.refImage : undefined, useCredits });
+    if (!a.ok) { res.status(a.status).json({ message: a.message, code: a.code || "" }); return; }
+    if ("off" in a) { res.json({ off: true, message: a.message }); return; }
+    res.status(202).json({ jobId: a.jobId });
+    return;
+  }
+  const r = startGeneration(id, {
+    useCredits,
     kind, prompt: req.body?.prompt, conversationId: Number(req.body?.conversationId) || undefined,
     refImageId: kind === "image" && typeof req.body?.refImage === "string" ? req.body.refImage : undefined,
     hd: false, // sin HD: una sola calidad (la HD gastaba el saldo muy rápido)

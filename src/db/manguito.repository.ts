@@ -201,6 +201,12 @@ if (!(db.prepare(`PRAGMA table_info(ai_wallets)`).all() as { name: string }[]).s
   db.exec(`ALTER TABLE ai_wallets ADD COLUMN credits_ref REAL NOT NULL DEFAULT 0`);
   db.exec(`UPDATE ai_wallets SET credits_ref = credits_usd`);
 }
+// 🎨 Paquetes de imágenes: cuántas le quedan al cliente y cuántas trajo cada compra (kind «images»).
+for (const t of ["ai_wallets", "ai_purchases"]) {
+  if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some(c => c.name === "images")) {
+    db.exec(`ALTER TABLE ${t} ADD COLUMN images INTEGER NOT NULL DEFAULT 0`);
+  }
+}
 if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).some(c => c.name === "source")) {
   db.exec(`ALTER TABLE ai_usage ADD COLUMN source TEXT NOT NULL DEFAULT ''`);
 }
@@ -592,15 +598,28 @@ export function creditsSpentSince(customerId: number, sinceMs: number): { usd: n
 // ── Compras ──
 
 export type AiPurchase = {
-  id: number; customerId: number; orderName: string; kind: "plan" | "credits" | "gift";
-  amountSoles: string; usd: number; status: "pending" | "paid"; createdAt: string; paidAt: string | null;
+  id: number; customerId: number; orderName: string; kind: "plan" | "credits" | "gift" | "images";
+  amountSoles: string; usd: number; images: number; status: "pending" | "paid"; createdAt: string; paidAt: string | null;
 };
-const PURCHASE_COLS = `id, customer_id AS customerId, order_name AS orderName, kind, amount_soles AS amountSoles, usd, status, created_at AS createdAt, paid_at AS paidAt`;
+const PURCHASE_COLS = `id, customer_id AS customerId, order_name AS orderName, kind, amount_soles AS amountSoles, usd, images, status, created_at AS createdAt, paid_at AS paidAt`;
 
-export function createAiPurchase(p: { customerId: number; orderName: string; kind: "credits"; amountSoles: string; usd: number }): void {
+export function createAiPurchase(p: { customerId: number; orderName: string; kind: "credits" | "images"; amountSoles: string; usd: number; images?: number }): void {
   db.prepare(`
-    INSERT OR IGNORE INTO ai_purchases (customer_id, order_name, kind, amount_soles, usd) VALUES (?, ?, ?, ?, ?)
-  `).run(p.customerId, p.orderName, p.kind, p.amountSoles, p.usd);
+    INSERT OR IGNORE INTO ai_purchases (customer_id, order_name, kind, amount_soles, usd, images) VALUES (?, ?, ?, ?, ?, ?)
+  `).run(p.customerId, p.orderName, p.kind, p.amountSoles, p.usd, p.images ?? 0);
+}
+
+// ── Imágenes del paquete (aparte de los créditos) ──
+export function imagesLeft(customerId: number): number {
+  return (db.prepare(`SELECT images AS n FROM ai_wallets WHERE customer_id = ?`).get(customerId) as { n: number } | undefined)?.n ?? 0;
+}
+/** Descuenta una imagen del paquete. false = ya no le quedaban. */
+export function takeImage(customerId: number): boolean {
+  return db.prepare(`UPDATE ai_wallets SET images = images - 1 WHERE customer_id = ? AND images > 0`).run(customerId).changes > 0;
+}
+/** ¿Compró alguna vez un paquete de imágenes? */
+export function hasImagePack(customerId: number): boolean {
+  return !!db.prepare(`SELECT 1 FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind = 'images' LIMIT 1`).get(customerId);
 }
 
 export function findAiPurchase(orderName: string): AiPurchase | null {
@@ -614,7 +633,10 @@ export const markAiPurchasePaid = db.transaction((orderName: string, amountSoles
   if (p.status === "paid") return { ok: true, alreadyPaid: true, purchase: p };
   db.prepare(`UPDATE ai_purchases SET status = 'paid', paid_at = datetime('now'), amount_soles = COALESCE(?, amount_soles) WHERE id = ?`)
     .run(amountSoles ?? null, p.id);
-  grant(p.customerId, p.usd);
+  if (p.kind === "images") {
+    ensureWallet(p.customerId);
+    db.prepare(`UPDATE ai_wallets SET images = images + ? WHERE customer_id = ?`).run(p.images, p.customerId);
+  } else grant(p.customerId, p.usd);
   return { ok: true, purchase: { ...p, status: "paid" } };
 });
 
@@ -629,6 +651,8 @@ export const giftAi = db.transaction((customerId: number, usd: number): void => 
 
 /** Pone el saldo en 0 y deja el ajuste registrado en la lista de compras (crédito negativo). */
 export const zeroWallet = db.transaction((customerId: number, note: string): number => {
+  // «Retirar acceso» en 0 también quita las imágenes; el reembolso (solo créditos) no las toca.
+  if (note === "retiro") db.prepare(`UPDATE ai_wallets SET images = 0 WHERE customer_id = ?`).run(customerId);
   const left = Math.max(0, wallet(customerId).credits);
   if (left <= 0) return 0;
   db.prepare(`
@@ -660,7 +684,7 @@ export type RefundQuote = { paidSoles: number; alreadyRefunded: number; saldo: n
 /** Reembolso = lo que pagó (en soles) × min(1, saldo actual ÷ saldo recibido). Todo en la unidad actual (soles):
  *  lo recibido antes de la conversión de saldos valía US$ ÷ 10 × 3.8. */
 export function refundQuote(customerId: number): RefundQuote {
-  const paid = (db.prepare(`SELECT COALESCE(SUM(CAST(amount_soles AS REAL)), 0) AS t FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind != 'gift'`).get(customerId) as { t: number }).t;
+  const paid = (db.prepare(`SELECT COALESCE(SUM(CAST(amount_soles AS REAL)), 0) AS t FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind NOT IN ('gift', 'images')`).get(customerId) as { t: number }).t;
   const refunded = (db.prepare(`SELECT COALESCE(SUM(soles), 0) AS t FROM ai_refunds WHERE customer_id = ?`).get(customerId) as { t: number }).t;
   const conv = db.prepare(`SELECT MAX(at) AS at FROM ai_wallet_conversion WHERE customer_id = ?`).get(customerId) as { at: string | null };
   const rows = db.prepare(`
@@ -688,8 +712,9 @@ export function countConversations(customerId: number): number {
   return (db.prepare(`SELECT COUNT(*) AS n FROM ai_conversations WHERE customer_id = ?`).get(customerId) as { n: number }).n;
 }
 
+/** Compró (o recibió) créditos alguna vez. Los paquetes de imágenes van aparte: hasImagePack. */
 export function hasPaidAiPurchase(customerId: number): boolean {
-  return !!db.prepare(`SELECT 1 FROM ai_purchases WHERE customer_id = ? AND status = 'paid' LIMIT 1`).get(customerId);
+  return !!db.prepare(`SELECT 1 FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND kind != 'images' LIMIT 1`).get(customerId);
 }
 
 export function recentAiPurchases(limit = 30): (AiPurchase & { phone: string })[] {
@@ -780,11 +805,11 @@ export function avgCostPerMessage(customerId: number): number {
 
 /** Suscriptores (plan o créditos) con lo que pagaron y lo que gastaron. */
 export function subscribersSummary(): {
-  customerId: number; phone: string; planEnd: number; planUsd: number; credits: number;
+  customerId: number; phone: string; planEnd: number; planUsd: number; credits: number; images: number;
   paidSoles: number; giftsUsd: number; refundSoles: number; spentUsd: number; monthUsd: number; costUsd: number; monthCostUsd: number; lastAt: string | null;
 }[] {
   return db.prepare(`
-    SELECT w.customer_id AS customerId, COALESCE(c.phone, '') AS phone, w.plan_end AS planEnd, w.plan_usd AS planUsd, w.credits_usd AS credits,
+    SELECT w.customer_id AS customerId, COALESCE(c.phone, '') AS phone, w.plan_end AS planEnd, w.plan_usd AS planUsd, w.credits_usd AS credits, w.images AS images,
       (SELECT COALESCE(SUM(CAST(p.amount_soles AS REAL)), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind != 'gift') AS paidSoles,
       (SELECT COALESCE(SUM(p.usd), 0) FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind = 'gift' AND p.usd > 0) AS giftsUsd,
       (SELECT COALESCE(SUM(r.soles), 0) FROM ai_refunds r WHERE r.customer_id = w.customer_id) AS refundSoles,
@@ -796,7 +821,7 @@ export function subscribersSummary(): {
          AND strftime('%Y-%m', u.created_at, '-5 hours') = strftime('%Y-%m', 'now', '-5 hours')) AS monthCostUsd,
       (SELECT MAX(u.created_at) FROM ai_usage u WHERE u.customer_id = w.customer_id AND u.kind = 'chat') AS lastAt
     FROM ai_wallets w LEFT JOIN customers c ON c.id = w.customer_id
-    WHERE w.plan_end > 0 OR w.credits_usd > 0 OR EXISTS (SELECT 1 FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid')
+    WHERE w.plan_end > 0 OR w.credits_usd > 0 OR w.images > 0 OR EXISTS (SELECT 1 FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid')
     ORDER BY (w.plan_end > strftime('%s', 'now') * 1000 OR w.credits_usd > 0) DESC, lastAt DESC
     LIMIT 300
   `).all() as any[];
