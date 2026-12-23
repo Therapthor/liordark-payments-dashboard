@@ -2475,6 +2475,12 @@ button.mp-kpi:active { transform: scale(0.98); }
 .mgp-more summary { cursor: pointer; font-weight: 700; color: var(--mp-leaf, #1F6B44); }
 .mgp-caps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 8px; }
 .mgp-caps label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; }
+.mgp-caps label[hidden], #mgk-fix[hidden] { display: none; }
+#mgk-fix { margin-top: 10px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#mgk-list li, #mgk-created { overflow-wrap: anywhere; }
+#mgk-created { margin-bottom: 14px; }
+#mgk-list li { align-items: center; }
+.mg2-row .m-mail { display: block; overflow-wrap: anywhere; color: var(--mp-muted, #8a6d4b); font-weight: 400; }
 .mgp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .mgp-actions a { text-decoration: none; display: inline-flex; align-items: center; }
 .mgp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 12px; }

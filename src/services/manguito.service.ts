@@ -2159,6 +2159,7 @@ export function storeAdminView() {
     subscribers: subscribersSummary().map(r => ({
       id: r.customerId, blocked: blocked.has(r.customerId), refundSoles: Math.round(r.refundSoles * 100) / 100,
       phone: r.customerId < 0 ? keyDisplay(-r.customerId) : r.phone,
+      email: r.customerId > 0 && isInternalPhone(r.phone) ? findCustomerById(r.customerId)?.email || "" : "", // sin celular: se le reconoce por su correo
       credits: Math.round(r.credits * 100) / 100, images: r.images, paidSoles: r.paidSoles, giftsUsd: r.giftsUsd,
       costUsd: Math.round(r.costUsd * 10000) / 10000, spentUsd: Math.round(r.spentUsd * 10000) / 10000, monthUsd: Math.round(r.monthUsd * 10000) / 10000,
       lastAt: r.lastAt, wholesaler: r.customerId < 0 || isWholesalerPhone(r.phone),

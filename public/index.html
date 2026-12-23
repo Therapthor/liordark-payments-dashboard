@@ -15,7 +15,7 @@
 <link rel="preload" href="fonts/nunito-sans-700.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="fonts/outfit-700.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="css/style.css" />
-<link rel="stylesheet" href="css/mango.css?v=share1" />
+<link rel="stylesheet" href="css/mango.css?v=correo1" />
 <link rel="stylesheet" href="css/cat.css" />
 <link rel="stylesheet" href="css/rest.css" />
 <link rel="stylesheet" href="css/combo-order.css?v=co11" />
@@ -1370,19 +1370,20 @@
               <p class="text-muted" id="mgs-msg2"></p>
             </form>
             </div></details>
-            <details class="mg2-fold"><summary>🔑 Generar key nueva</summary><div class="mg2-fold-body">
+            <details class="mg2-fold"><summary>➕ Vender con el correo del cliente</summary><div class="mg2-fold-body">
             <div class="mgp-gift" id="mgk-box">
-              <p class="mgp-label">🔑 Keys para tus clientes (sin límite)</p>
-              <p class="text-muted mgp-help">Para quien te compra directo y tú se lo das a su cliente por WhatsApp. El cliente entra en liordark.com/manguito/ y pega la key. Es un saldo de créditos recargable.</p>
+              <p class="mgp-label">➕ Vender Manguito Pro</p>
+              <p class="text-muted mgp-help">Para quien te compra directo. Le llega un correo para iniciar sesión y usarlo.</p>
               <form id="mgk-form" autocomplete="off">
                 <div class="mgp-caps">
-                  <label>Etiqueta (comprador o cliente)<input id="mgk-label" type="text" maxlength="60" placeholder="Ej.: Juan - tienda" /></label>
+                  <label>Correo del cliente<input id="mgk-email" type="email" inputmode="email" maxlength="120" placeholder="cliente@gmail.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>Nombre (opcional)<input id="mgk-label" type="text" maxlength="60" placeholder="Para reconocerlo" /></label>
                   <label>Paquete<select id="mgk-pack"></select></label>
-                  <label>Saldo (S/) si no eliges paquete<input id="mgk-usd" type="number" min="0" step="0.5" placeholder="Ej.: 20" /></label>
+                  <label id="mgk-hand">Saldo (S/)<input id="mgk-usd" type="number" min="0" step="0.5" placeholder="Ej.: 20" /></label>
                   <label>Cobrado en S/ (solo registro)<input id="mgk-soles" type="number" min="0" step="0.1" placeholder="Opcional" /></label>
-                  <label>Celular del cliente (opcional)<input id="mgk-phone" type="tel" placeholder="Para retirar su acceso por celular" /></label>
                 </div>
-                <div class="mgp-actions"><button class="btn-primary" type="submit">🔑 Generar key</button></div>
+                <button type="button" class="btn-secondary" id="mgk-fix" hidden></button>
+                <div class="mgp-actions"><button class="btn-primary" type="submit">Cargar saldo</button></div>
                 <p class="text-muted" id="mgk-msg"></p>
               </form>
               <div id="mgk-created" hidden></div>
@@ -2881,7 +2882,7 @@
   <script src="js/rest.js"></script>
   <script src="js/marketing.js"></script>
   <script src="js/manguito-mant.js?v=2"></script>
-  <script src="js/manguito-admin.js?v=x10"></script>
+  <script src="js/manguito-admin.js?v=x11"></script>
   <script src="js/manguito-media-admin.js?v=x9"></script>
   <script src="js/manguito-saldo.js?v=x9"></script>
   <script src="js/soporte-ia-admin.js"></script>

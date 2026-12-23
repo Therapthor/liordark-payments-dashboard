@@ -6,7 +6,7 @@ import {
 } from "../services/manguito.service";
 import { usageSummary, monthSpendByCredential } from "../db/manguito.repository";
 import {
-  adminKeys, adminCreateKey, adminRechargeKey, adminRotateKey, setAccess, revokedList, refundPreview, refundCustomer,
+  adminKeys, adminSellByEmail, fixSaleEmail, adminRechargeKey, adminRotateKey, setAccess, revokedList, refundPreview, refundCustomer,
 } from "../services/manguito-keys.service";
 import { balanceView, noteRecharge } from "../services/manguito-balance.service";
 import { listKeyBlocks, clearKeyBlock } from "../services/manguito-key-guard.service";
@@ -35,7 +35,7 @@ function view() {
     monthlyCap: c.monthlyCap,
     usage: usageSummary(),
     keyBlocks: listKeyBlocks(),
-    ownerKeys: adminKeys().map(k => ({ ...k, key: "…" + k.key.slice(-4) })), // la key completa solo se ve al generarla
+    ownerKeys: adminKeys().map(k => ({ ...k, key: k.key && "…" + k.key.slice(-4) })), // la key completa solo se ve al generarla
     revoked: revokedList(),
     ...storeAdminView(),
   };
@@ -79,12 +79,16 @@ router.post("/gift", (req, res) => {
   res.json(view());
 });
 
-// Keys de Manguito Pro del dueño (para quien le compra directo): ilimitadas.
-// Solo aquí se ve la key completa (el panel es de admin).
-router.post("/owner-keys", (req, res) => {
-  const r = adminCreateKey(req.body);
-  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+// Vender Manguito Pro con el correo del cliente (para quien le compra directo al dueño).
+router.post("/owner-keys", async (req, res) => {
+  const r = await adminSellByEmail(req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, ...("suggest" in r ? { suggest: r.suggest } : {}) }); return; }
   res.status(201).json({ ...view(), created: r.key });
+});
+router.post("/owner-keys/:id/email", async (req, res) => {
+  const r = await fixSaleEmail(0, Number(req.params.id), req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, ...("suggest" in r ? { suggest: r.suggest } : {}) }); return; }
+  res.json({ ...view(), created: r.key });
 });
 router.post("/owner-keys/:id/recharge", (req, res) => {
   const r = adminRechargeKey(Number(req.params.id), req.body);

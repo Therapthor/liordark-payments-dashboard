@@ -4,7 +4,7 @@ import { env } from "../config/env";
 import { db } from "../db/db";
 import {
   createKey, findKey, findKeyByCustomer, getKey, keyIdentity, keyUser, setKeyCustomer, listKeys, normalizeKey, rotateKey, setKeyLabel, setKeyStatus, touchKeyLogin, setKeyMode,
-  ADMIN_OWNER, listAdminKeys, isBlocked, setBlocked, blockedIdentities, keysByPhone, setKeyMeta,
+  ADMIN_OWNER, listAdminKeys, isBlocked, setBlocked, blockedIdentities, keysByPhone,
   type AiKey,
 } from "../db/manguito-keys.repository";
 import { createAiPurchase, markAiPurchasePaid, wallet, countConversations, salesByKey, moveKeySales, zeroWallet, refundQuote, recordRefund, type RefundQuote } from "../db/manguito.repository";
@@ -179,10 +179,10 @@ function checkClientEmail(body: any): { email: string } | { ok: false; status: n
 }
 
 /** El cliente de ese correo (nuevo o existente). Va dentro de la transacción: si no se cobra, no se crea. */
-function customerForSale(email: string, hash: string): { customer: Customer; created: boolean } {
+function customerForSale(email: string, hash: string, wholesalerId: number): { customer: Customer; created: boolean } {
   const existing = findCustomerByEmail(email);
   if (existing) {
-    if (isCustomerSuspended(existing) || isPhoneBlocked(existing.phone) || isBlocked(existing.id)) throw new KeyError(403, "Ese correo no puede usar Manguito Pro. Escríbenos por Soporte.");
+    if (isCustomerSuspended(existing) || isPhoneBlocked(existing.phone) || isBlocked(existing.id)) throw new KeyError(403, wholesalerId === ADMIN_OWNER ? "Ese correo tiene el acceso retirado o está bloqueado. Restáuralo primero." : "Ese correo no puede usar Manguito Pro. Escríbenos por Soporte.");
     return { customer: existing, created: false };
   }
   const c = createCustomer(newPlaceholderPhone(), hash, "", true);
@@ -192,9 +192,11 @@ function customerForSale(email: string, hash: string): { customer: Customer; cre
 const randomHash = () => hashPassword(crypto.randomBytes(18).toString("base64url"));
 
 /** Campanita + correo para que entre. El texto nunca lleva el precio del mayorista. */
-function notifySale(customerId: number, usd: number): void {
+function notifySale(customerId: number, usd: number, paidToStore = false): void {
   const c = findCustomerById(customerId);
-  if (c) createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Tu saldo está listo! Ya tienes S/ ${usd} de saldo en Manguito Pro. Entra y empieza a conversar 🥭`);
+  if (c) createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", paidToStore // cliente directo: también su bienvenida, como en la tienda
+    ? `✅ ¡Pago recibido! Ya están cargados tus créditos de Manguito Pro (S/ ${usd}). Entra a Manguito Pro y empieza a conversar 🥭`
+    : `✅ ¡Tu saldo está listo! Ya tienes S/ ${usd} de saldo en Manguito Pro. Entra y empieza a conversar 🥭`);
 }
 
 export async function sellByEmail(wholesalerId: number, body: any): Promise<SellResult> {
@@ -203,7 +205,7 @@ export async function sellByEmail(wholesalerId: number, body: any): Promise<Sell
   const hash = await randomHash(), choice = parseChoice(body);
   let created = "";
   const r = run(() => db.transaction(() => {
-    const c = customerForSale(e.email, hash);
+    const c = customerForSale(e.email, hash, wholesalerId);
     let k = findKeyByCustomer(wholesalerId, c.customer.id); // ya era su cliente: se le suma el saldo
     if (k && hasRecentLedgerEntry(wholesalerId, "manguito_key", `mgkey:new:${wholesalerId}:${k.id}:`, 6)) throw new KeyError(429, "Ya le vendiste hace un momento. Revisa tu lista.");
     const label = cleanLabel(body?.label);
@@ -226,7 +228,7 @@ function canFixEmail(k: AiKey): boolean {
   return s.solo && s.usd > 0 && wallet(c.id).credits >= s.usd - 0.005 && countConversations(c.id) === 0;
 }
 
-/** El mayorista escribió mal el correo: el saldo pasa al correcto (sin cobrar de nuevo). */
+/** Se escribió mal el correo: el saldo pasa al correcto (sin cobrar de nuevo). */
 export async function fixSaleEmail(wholesalerId: number, id: number, body: any): Promise<SellResult> {
   const e = checkClientEmail(body);
   if (!("email" in e)) return e as SellResult;
@@ -235,7 +237,7 @@ export async function fixSaleEmail(wholesalerId: number, id: number, body: any):
     const k = ownKey(wholesalerId, id);
     if (k.email === e.email) return { ok: true as const, key: keyView(k) };
     if (!canFixEmail(k)) throw new KeyError(409, "Ese cliente ya entró a su cuenta: el correo ya no se puede cambiar. Escríbenos por Soporte.");
-    const { customer } = customerForSale(e.email, hash);
+    const { customer } = customerForSale(e.email, hash, wholesalerId);
     if (findKeyByCustomer(wholesalerId, customer.id)) throw new KeyError(409, "Ese correo ya está en tu lista.");
     const usd = moveKeySales(k.id, k.customerId, customer.id);
     setKeyCustomer(k.id, customer.id, e.email);
@@ -309,7 +311,7 @@ export function wholesalerKeys(wholesalerId: number) {
 
 
 // ── Para el dueño (panel › Configuración › Manguito Pro) ──
-// Mismas keys y mismo login que las de mayoristas, con dueño = 0 (sin mayorista).
+// Igual que los mayoristas: se vende con el correo del cliente, con dueño = 0 (sin mayorista). Las keys antiguas siguen.
 // No cobran saldo de nadie: la venta queda en el historial como compra de créditos.
 
 function adminKey(id: number): AiKey {
@@ -335,34 +337,55 @@ function adminAmounts(body: any): { usd: number; soles: string } {
 
 function grantAdmin(k: AiKey, a: { usd: number; soles: string }): void {
   const orderName = `key-${k.id}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-  createAiPurchase({ customerId: keyIdentity(k.id), orderName, kind: "credits", amountSoles: a.soles, usd: a.usd });
+  createAiPurchase({ customerId: keyUser(k), orderName, kind: "credits", amountSoles: a.soles, usd: a.usd });
   markAiPurchasePaid(orderName);
+  if (k.customerId > 0) notifySale(k.customerId, a.usd, a.soles !== "0");
   setKeyMode(k.id, "credits");
 }
 
-export function adminKeys() { return listAdminKeys().map(keyView); }
+/** El dueño sí ve el saldo real de sus clientes por correo. */
+export function adminKeys() {
+  return listAdminKeys().map(k => ({ ...keyView(k), customerId: k.customerId, credits: Math.round(Math.max(0, wallet(keyUser(k)).credits) * 100) / 100 }));
+}
 
-export function adminCreateKey(body: any): KeyResult {
-  return run(() => db.transaction(() => {
+export async function adminSellByEmail(body: any): Promise<SellResult> {
+  const e = checkClientEmail(body);
+  if (!("email" in e)) return e as SellResult;
+  const hash = await randomHash();
+  let created = "";
+  const r = run(() => db.transaction(() => {
     const a = adminAmounts(body);
-    const phone = body?.phone ? normalizePeruPhone(String(body.phone)) : "";
-    const k = createKey(ADMIN_OWNER, cleanLabel(body?.label));
-    setKeyMeta(k.id, a.soles === "0" ? "" : a.soles, phone);
+    const c = customerForSale(e.email, hash, ADMIN_OWNER);
+    let k = findKeyByCustomer(ADMIN_OWNER, c.customer.id); // ya era cliente: se le suma el saldo
+    if (k && soldJustNow(k.id, c.customer.id)) throw new KeyError(429, "Ya le cargaste saldo hace un momento. Revisa la lista.");
+    const label = cleanLabel(body?.label);
+    if (!k) { k = createKey(ADMIN_OWNER, label); setKeyCustomer(k.id, c.customer.id, e.email); }
+    else if (label) setKeyLabel(k.id, label);
+    k = getKey(k.id)!;
     grantAdmin(k, a);
+    if (c.created) created = c.customer.phone;
     return { ok: true as const, key: keyView(getKey(k.id)!) };
   })());
+  if (r.ok && created) emitDashboardEvent({ type: "customer_registered", phone: created, isGuest: true });
+  return r;
+}
+/** Doble clic: la última venta de esta fila fue hace segundos. */
+function soldJustNow(keyId: number, customerId: number): boolean {
+  const at = salesByKey(keyId, customerId).lastAt;
+  return !!at && Date.now() - Date.parse(at.replace(" ", "T") + "Z") < 6000;
 }
 
 export function adminRechargeKey(id: number, body: any): KeyResult {
   return run(() => db.transaction(() => {
     const k = adminKey(id);
+    if (k.customerId > 0 && !findCustomerById(k.customerId)) throw new KeyError(404, "Esa cuenta ya no existe. Véndele de nuevo con su correo.");
     grantAdmin(k, adminAmounts(body));
     return { ok: true as const, key: keyView(getKey(id)!) };
   })());
 }
 
 export function adminRotateKey(id: number): KeyResult {
-  return run(() => { adminKey(id); return { ok: true, key: keyView(rotateKey(id)!) }; });
+  return run(() => { onlyKey(adminKey(id)); return { ok: true, key: keyView(rotateKey(id)!) }; });
 }
 
 /** Retirar/restaurar el acceso de una key (id > 0) o de un cliente por celular. */
@@ -393,7 +416,7 @@ export function revokedList() {
   return blockedIdentities().map(id => {
     if (id < 0) { const k = getKey(-id); return { id, keyId: -id, name: `🔑 ${k?.label || "Key #" + -id}` }; }
     const c = findCustomerById(id);
-    return { id, phone: c?.phone || "", name: c?.phone || `Cliente #${id}` };
+    return { id, phone: c?.phone || "", name: (c && isInternalPhone(c.phone) && c.email) || c?.phone || `Cliente #${id}` };
   });
 }
 

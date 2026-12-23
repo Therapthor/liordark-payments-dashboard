@@ -113,9 +113,6 @@ export function keysByPhone(phone: string): AiKey[] {
   if (!phone) return [];
   return db.prepare(`SELECT ${COLS} FROM ai_keys WHERE phone = ?`).all(phone) as AiKey[];
 }
-export function setKeyMeta(id: number, saleSoles: string, phone: string): void {
-  db.prepare(`UPDATE ai_keys SET sale_soles = ?, phone = ? WHERE id = ?`).run(saleSoles, phone, id);
-}
 
 export function createKey(wholesalerId: number, label: string): AiKey {
   for (let i = 0; i < 5; i++) {

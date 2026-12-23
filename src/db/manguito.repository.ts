@@ -876,7 +876,8 @@ export function walletsForNotices(): WalletNoticeRow[] {
     FROM ai_wallets w LEFT JOIN customers c ON c.id = w.customer_id
     WHERE w.customer_id > 0 -- las keys de mayoristas no reciben avisos de la tienda
       -- …ni quien compró lo último a un mayorista (por correo): esa recarga es de su vendedor
-      AND COALESCE((SELECT p.order_name LIKE 'key-%' FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind != 'gift' ORDER BY p.id DESC LIMIT 1), 0) = 0
+      AND NOT EXISTS (SELECT 1 FROM ai_keys k WHERE k.customer_id = w.customer_id AND k.wholesaler_id > 0
+        AND (SELECT p.order_name FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind != 'gift' ORDER BY p.id DESC LIMIT 1) LIKE 'key-' || k.id || '-%')
   `).all() as WalletNoticeRow[];
 }
 export function setWalletNotice(customerId: number, field: "notice_expiring" | "notice_expired" | "notice_low" | "notice_out", value: number): void {
