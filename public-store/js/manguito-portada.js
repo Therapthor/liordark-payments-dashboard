@@ -11,6 +11,7 @@
       sale: `<ul><li>Alquiler por 12 meses, pago el día 5.</li><li>Garantía de dos meses.</li><li>Ojo: si te vas antes, pierdes la garantía.</li></ul>` },
   ];
   let reloj = null, quieto = null;
+  const esc = t => String(t).replace(/[&<>"']/g, m => `&#${m.charCodeAt(0)};`);
 
   function demo(el) {
     clearInterval(reloj);
@@ -42,6 +43,8 @@
       <div class="pt-luz" aria-hidden="true"><i></i><i></i></div>
       <nav class="pt-nav"><a class="pt-marca" href="/manguito/"><img src="/assets/manguito-pro.svg" alt="" width="40" height="40"><span>Manguito Pro</span></a>
         <div><a href="/">Tienda</a>${c.authed ? "" : `<button type="button" class="pt-entrar" data-login>Entrar</button>`}</div></nav>
+      ${debe ? `<p class="pt-aviso">Se acabó tu saldo. ${c.lapsed.conversations ? `${c.lapsed.conversations === 1 ? "Tu conversación sigue guardada" : `Tus ${c.lapsed.conversations} conversaciones siguen guardadas`}: recarga` : "Recarga"} y continúas donde lo dejaste.</p>` : ""}
+      ${c.sinSaldo ? `<div class="pt-aviso"><p>Aún no tienes saldo de Manguito Pro con <b>${esc(c.sinSaldo)}</b>. Elige un paquete para empezar.</p><button type="button" data-otro>¿Lo compraste con otro correo? <u>Cambiar correo</u></button></div>` : ""}
       <header class="pt-hero"><div>
           <h2>Lo mejor de 3 IA en un solo lugar</h2>
           <p>Escribe lo que necesitas y Manguito elige la IA ideal. Pagas en soles y solo lo que usas.</p>
@@ -49,7 +52,6 @@
         <div class="pt-demo"><div class="pt-ia" role="group" aria-label="Ver un ejemplo de cada IA">${DEMOS.map(d => `<button type="button">${d.ia}</button>`).join("")}</div>
           <div class="pt-hilo"></div><p class="pt-hace"></p></div>
       </header>`) + `
-      ${debe ? `<p class="pt-aviso">Se acabó tu saldo. ${c.lapsed.conversations ? `${c.lapsed.conversations === 1 ? "Tu conversación sigue guardada" : `Tus ${c.lapsed.conversations} conversaciones siguen guardadas`}: recarga` : "Recarga"} y continúas donde lo dejaste.</p>` : ""}
       ${s.discount > 0 ? `<p class="pt-aviso verde">Eres mayorista: tienes ${s.discount} % de descuento en cada paquete.</p>` : ""}
       <div class="pt-compra">
         ${packs.length ? `<section class="pt-saldo" id="pt-saldo"><h3>${c.allowed ? "Recarga tu saldo" : "Elige tu saldo"}</h3>

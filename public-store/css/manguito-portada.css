@@ -63,6 +63,8 @@
 .pt .pt-hace { margin: 0; padding: 0 6px 4px; font-size: 14px; font-weight: 700; color: var(--text-2); }
 
 .pt-aviso { position: relative; margin: 0 0 16px; padding: 14px 18px; border-radius: 18px; background: var(--accent-soft); color: #6B4300; font-weight: 700; }
+.pt-aviso p { margin: 0; overflow-wrap: anywhere; }
+.pt-aviso button { min-height: 44px; margin: 2px 0 -10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
 .pt-aviso.verde { background: var(--ok-soft); color: #1F6B44; }
 .pt-nada { padding: 60px 0; text-align: center; color: var(--text-2); }
 .pt-compra { position: relative; display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(0, .82fr); gap: 18px; scroll-margin-top: 14px; }

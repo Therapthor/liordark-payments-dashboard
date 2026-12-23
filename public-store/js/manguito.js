@@ -1119,7 +1119,7 @@
 
   // ── Planes y compra ──
   function renderPlans() {
-    window.MangoPortada.render($("mg-plan-grid"), { store: state.store, authed: state.authed, allowed: state.allowed, lapsed: state.lapsed, soles, usd });
+    window.MangoPortada.render($("mg-plan-grid"), { store: state.store, authed: state.authed, allowed: state.allowed, lapsed: state.lapsed, sinSaldo: state.sinSaldo, soles, usd });
   }
 
   function showPlans(withBack) {
@@ -1132,6 +1132,11 @@
   $("mg-plans-back").addEventListener("click", () => { showView("chat"); if (location.hash === "#planes") history.replaceState(null, "", location.pathname); });
 
   $("mg-plan-grid").addEventListener("click", e => {
+    if (e.target.closest("[data-otro]")) { // entró con el correo equivocado
+      try { sessionStorage.setItem("mg_otro", "1"); } catch { /* sin storage */ }
+      api("/api/store/auth/logout", jsonBody("POST", {})).catch(() => {}).then(() => location.assign("/manguito/"));
+      return;
+    }
     const b = e.target.closest("[data-buy], [data-login]");
     if (!b) return;
     if (!b.dataset.buy) { location.assign("/manguito/"); return; } // «Entrar» va al chat
@@ -1539,6 +1544,8 @@
     state.allowed = !!access.allowed;
     state.store = access.store || null;
     state.lapsed = access.lapsed || null;
+    // Entró para usarlo (no a mirar paquetes desde la tienda) y su correo no tiene saldo: se le dice.
+    state.sinSaldo = !state.allowed && !state.lapsed && !/^#(tienda|planes)$/.test(location.hash) ? access.email || "" : "";
     state.keyUser = access.keyUser || null;
     if (location.hash === "#tienda") history.replaceState(null, "", location.pathname + (state.allowed ? "" : "#planes"));
     document.body.classList.toggle("mg-key-mode", !!state.keyUser);

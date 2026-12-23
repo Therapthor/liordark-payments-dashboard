@@ -34,7 +34,9 @@
     const k = conKey || location.hash === "#key" || usaKey();
     ver(k ? key : mail);
     pideCelular("");
-    if (!correo.value) correo.value = C.used()[0] || "";
+    let otro = false; // «Cambiar correo»: se deja vacío para escribir el otro
+    try { otro = sessionStorage.getItem("mg_otro") === "1"; sessionStorage.removeItem("mg_otro"); } catch { /* sin storage */ }
+    if (!correo.value && !otro) correo.value = C.used()[0] || "";
     aviso(k ? key : mail, message);
     foco(k ? $("mg-key-input") : correo);
   }

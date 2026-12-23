@@ -1,3 +1,4 @@
+import { findCustomerById } from "../db/customer.repository";
 import fs from "fs";
 import path from "path";
 import { Router } from "express";
@@ -63,6 +64,7 @@ router.get("/access", (req, res) => {
     allowed, configured: isAiConfigured(), models: allowed ? modelChoicesView(c!.id) : null,
     store: k ? null : publicStoreInfo(c?.phone), meter: allowed ? customerMeter(c!.id) : null,
     lapsed: !allowed && c && !k ? lapsedInfo(c.id) : null,
+    email: !allowed && c && !k ? findCustomerById(c.id)?.email || "" : "", // para decirle con qué correo entró
     // Cliente de un mayorista: no compra aquí (se lo renueva su proveedor).
     keyUser: k ? { label: k.label, status: k.status, mode: k.mode, conversations: countConversations(c!.id) } : null,
   });
