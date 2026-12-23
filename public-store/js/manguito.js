@@ -454,21 +454,25 @@
   }
   $("mg-gate-key").addEventListener("click", () => keyLogout());
 
-  // ── Portada: entrar con la key que te dio tu proveedor ──
+  // ── Portada: entrar con el correo (js/manguito-entrar.js) o con una key de antes ──
   function formatKey(v) {
     let s = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (s.startsWith("MANGO")) s = s.slice(5);
     s = s.slice(0, 12);
     return s ? "MANGO-" + (s.match(/.{1,4}/g) || []).join("-") : "";
   }
-  function showCover(message) {
+  function showCover(message, conKey) {
     document.body.classList.add("mg-cover-on");
     $("mg-cover").hidden = false;
     $("mg-cover").classList.remove("mg-cover-out");
-    const err = $("mg-key-error");
-    err.hidden = !message; err.textContent = message || "";
-    if (!matchMedia("(pointer: coarse)").matches) setTimeout(() => $("mg-key-input").focus(), 350);
+    window.MangoEntrar.show(message, conKey);
   }
+  function leaveCover() {
+    if (location.hash === "#key") history.replaceState(null, "", location.pathname);
+    $("mg-cover").classList.add("mg-cover-out");
+    setTimeout(() => { $("mg-cover").hidden = true; document.body.classList.remove("mg-cover-on"); init(); }, 380);
+  }
+  window.MangoEntrar.done = leaveCover;
   const keyInput = $("mg-key-input");
   keyInput.addEventListener("blur", () => { const f = formatKey(keyInput.value); if (f.replace(/[^A-Z0-9]/g, "").length === 17) keyInput.value = f; });
   keyInput.addEventListener("input", () => {
@@ -477,12 +481,12 @@
     const f = formatKey(up);
     keyInput.value = up.replace(/[^A-Z0-9]/g, "").length >= 12 && f.replace(/[^A-Z0-9]/g, "").length === 17 ? f : up;
     $("mg-key-error").hidden = true;
-    $("mg-cover").querySelector(".mg-cover-card").classList.remove("shake");
+    $("mg-key-form").classList.remove("shake");
   });
   $("mg-key-form").addEventListener("submit", async e => {
     e.preventDefault();
     const key = formatKey(keyInput.value);
-    const err = $("mg-key-error"), btn = $("mg-key-btn"), card = $("mg-cover").querySelector(".mg-cover-card");
+    const err = $("mg-key-error"), btn = $("mg-key-btn"), card = $("mg-key-form");
     if (key.replace(/[^A-Z0-9]/g, "").length !== 17) {
       err.textContent = "La key tiene este formato: MANGO-XXXX-XXXX-XXXX"; err.hidden = false;
       card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
@@ -491,8 +495,8 @@
     btn.disabled = true; btn.classList.add("loading");
     try {
       await api("/api/store/ai-public/key-login", jsonBody("POST", { key }));
-      $("mg-cover").classList.add("mg-cover-out");
-      setTimeout(() => { $("mg-cover").hidden = true; document.body.classList.remove("mg-cover-on"); init(); }, 380);
+      window.MangoEntrar.conKey(); // la próxima vez se abre directo en su key
+      leaveCover();
     } catch (ex) {
       err.textContent = ex.message; err.hidden = false;
       card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
@@ -1130,7 +1134,7 @@
   $("mg-plan-grid").addEventListener("click", e => {
     const b = e.target.closest("[data-buy], [data-login]");
     if (!b) return;
-    if (!b.dataset.buy) { location.assign("/#manguito"); return; } // «Entrar» va al chat
+    if (!b.dataset.buy) { location.assign("/manguito/"); return; } // «Entrar» va al chat
     const pack = Number((document.querySelector('input[name="mg-pack"]:checked') || {}).value || 0);
     startCheckout("credits", pack);
   });
@@ -1238,7 +1242,7 @@
       const b = openModal(`<div class="mg-paid"><div class="big">🥭</div><h2 id="mg-modal-title">¡Pago confirmado!</h2>
         <p class="mg-muted">Para usarlo, inicia sesión con <b>${esc(g.email)}</b>. También te lo enviamos a ese correo.</p>
         <button class="mg-btn-solid" type="button" data-in>Iniciar sesión</button></div>`);
-      b.querySelector("[data-in]").addEventListener("click", () => location.assign("/#manguito"));
+      b.querySelector("[data-in]").addEventListener("click", () => location.assign("/manguito/"));
       return;
     }
     const vuelve = g ? ` Para volver otro día, inicia sesión con <b>${esc(g.email)}</b>.` : "";
@@ -1519,8 +1523,8 @@
     try { access = await api("/access"); }
     catch (err) {
       const code = err.data && err.data.code;
-      if (code === "key_changed" || code === "key_off") { showCover(err.message); return; }
-      // Quien llega directo (sin cuenta ni key) ve la portada para poner su key.
+      if (code === "key_changed" || code === "key_off") { showCover(err.message, code === "key_changed"); return; }
+      // Quien llega directo (sin sesión) ve la portada para entrar con su correo.
       // Desde la tienda (#planes) se ven los planes, como siempre.
       if (err.status === 401 && location.hash !== "#planes" && location.hash !== "#tienda") { showCover(""); return; }
       if (err.status === 401 || err.status === 403) {

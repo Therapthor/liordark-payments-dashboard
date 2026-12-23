@@ -28,7 +28,28 @@
     <p class="mg-cover-kicker">3 inteligencias artificiales en 1</p>
     <h1 class="mg-cover-title">Manguito <em>Pro</em></h1>
     <p class="mg-cover-sub">Un solo motor con <b>Claude</b>, <b>ChatGPT</b> y <b>Gemini</b> integrados.</p>
-    <form class="mg-cover-card" id="mg-key-form" autocomplete="off" novalidate>
+    <form class="mg-cover-card" id="mg-mail-form" novalidate>
+      <label for="mg-mail-input" id="mg-mail-label">Tu correo</label>
+      <div class="mg-key-field es-correo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7.5 8 6 8-6"/></svg>
+        <input id="mg-mail-input" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="tucorreo@gmail.com" maxlength="120" aria-describedby="mg-mail-error">
+      </div>
+      <button type="button" class="mg-mail-fix" id="mg-mail-fix" hidden>¿Quisiste escribir <b></b>? <u>Usar</u></button>
+      <p class="mg-key-error" id="mg-mail-error" role="alert" hidden></p>
+      <button class="mg-key-btn" type="submit"><span>Recibir mi código</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
+      <p class="mg-legal-accept">Al continuar aceptas los <a href="/terminos">Términos y condiciones</a></p>
+    </form>
+    <form class="mg-cover-card" id="mg-code-form" novalidate hidden>
+      <label for="mg-code-input">Escribe tu código</label>
+      <p class="mg-code-txt">Lo enviamos a <b id="mg-code-para"></b>. Revisa también el spam.</p>
+      <div class="mg-key-field es-codigo">
+        <input id="mg-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="0000" aria-describedby="mg-code-error">
+      </div>
+      <p class="mg-key-error" id="mg-code-error" role="alert" hidden></p>
+      <button class="mg-key-btn" type="submit"><span>Entrar</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
+      <div class="mg-code-mas"><button type="button" id="mg-code-back">Cambiar correo</button><button type="button" id="mg-code-resend" disabled>Reenviar código</button></div>
+    </form>
+    <form class="mg-cover-card" id="mg-key-form" autocomplete="off" novalidate hidden>
       <label for="mg-key-input">Ingresa tu key</label>
       <div class="mg-key-field">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2"/><path d="m17 6 2 2"/><path d="m14 9 2 2"/></svg>
@@ -47,7 +68,7 @@
       <li><b>📄</b>Crea archivos</li>
       <li><b>🔒</b>Privado</li>
     </ul>
-    <a class="mg-cover-login" href="/#manguito">¿Ya tienes cuenta? <b>Inicia sesión</b></a>
+    <button type="button" class="mg-cover-login" id="mg-cover-otra">¿Tienes una key? <b>Úsala aquí</b></button>
     <p class="mg-legal-foot"><a href="/terminos">Términos y condiciones</a> · <a href="/privacidad">Privacidad</a><br>Manguitope</p>
   </div>
 </section>
@@ -304,6 +325,7 @@
 <script src="/js/correos.js"></script>
 <script src="/js/manguito-correo.js"></script>
 <script src="/js/pay-expiry.js?v=1"></script>
+<script src="/js/manguito-entrar.js"></script>
 <script src="/js/manguito.js?v=x13"></script>
 </body>
 </html>

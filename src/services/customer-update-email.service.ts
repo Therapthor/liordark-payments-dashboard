@@ -102,7 +102,7 @@ export function updateEmailHtml(type: UpdateEmailType, platform: string, message
       { label: "1. Toca el botón verde y pon este correo", value: to },
       { label: "2. Escribe tu código", value: "Te llega aquí, son 4 dígitos" },
     ]), { title: "Para usarlo, inicia sesión" }) : ""),
-    cta: type === "manguito" ? { label: isAiPaid(message) ? "Entrar a Manguito Pro" : "Abrir Manguito Pro", url: STORE_URL + (isAiPaid(message) ? "#manguito" : "manguito/") } : { label: "Ver mis cuentas", url: STORE_URL },
+    cta: type === "manguito" ? { label: isAiPaid(message) ? "Entrar a Manguito Pro" : "Abrir Manguito Pro", url: STORE_URL + "manguito/" } : { label: "Ver mis cuentas", url: STORE_URL },
   });
 }
 

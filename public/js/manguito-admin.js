@@ -249,7 +249,7 @@
       } else if (act === "rotate") {
         if (!await confirmAsk("🔁 Cambiar key", "La key anterior deja de servir; el historial y el saldo siguen.", "Cambiar key")) return;
         const d = await call("POST", `/owner-keys/${r.ownerKey.id}/rotate`); render(d); showCreated(d.created);
-        const text = `Tu acceso a Manguito Pro: entra a liordark.com/manguito/ y pega esta key: ${d.created.key}`;
+        const text = `Tu acceso a Manguito Pro: entra a liordark.com/manguito/#key y pega esta key: ${d.created.key}`;
         await ask({ title: "Key nueva", cancel: "", ok: "Listo", body: `<p>Cópiala ahora, no se vuelve a mostrar completa.</p><p><code>${esc(d.created.key)}</code></p><div class="mgp-actions"><button type="button" class="btn-secondary" id="mg2-ck">Copiar key</button><button type="button" class="btn-secondary" id="mg2-cw">Copiar texto para WhatsApp</button></div>`,
           onOpen: () => { copyBtn("mg2-ck", d.created.key); copyBtn("mg2-cw", text); } });
       } else if (act === "revoke") {
@@ -332,8 +332,8 @@
   }
 
   function showCreated(k) {
-    const text = k.email ? `🥭 Tu Manguito Pro está listo. Entra a https://liordark.com/#manguito, pon tu correo ${k.email} y escribe el código de 4 dígitos que te llega ahí.`
-      : `Tu acceso a Manguito Pro: entra a liordark.com/manguito/ y pega esta key: ${k.key}`;
+    const text = k.email ? `🥭 Tu Manguito Pro está listo. Entra a https://liordark.com/manguito/, pon tu correo ${k.email} y escribe el código de 4 dígitos que te llega ahí.`
+      : `Tu acceso a Manguito Pro: entra a liordark.com/manguito/#key y pega esta key: ${k.key}`;
     const box = $("mgk-created");
     box.hidden = false;
     if (k.email) {

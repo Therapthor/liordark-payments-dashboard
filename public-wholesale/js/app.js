@@ -906,7 +906,6 @@
   let mgOffer = null;
   let mgModal = { type: "new", key: null };
   const MG_URL = "https://liordark.com/manguito/";
-  const MG_LOGIN = "https://liordark.com/#manguito"; // abre «Entrar» con correo y código
   const mgMoney = n => "S/ " + Number(n || 0).toFixed(2);
   const mgUsd = n => "S/ " + Number(n || 0).toFixed(2).replace(/\.00$/, "");
   const mgDay = ms => new Date(ms).toLocaleDateString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", year: "numeric" }).replace(".", "");
@@ -919,11 +918,11 @@
 
   function mgKeyMessage(k) {
     if (k.email) return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +
-      `1. Entra a ${MG_LOGIN}\n2. Pon tu correo: *${k.email}*\n3. Escribe el código de 4 dígitos que te llega ahí\n\n` +
+      `1. Entra a ${MG_URL}\n2. Pon tu correo: *${k.email}*\n3. Escribe el código de 4 dígitos que te llega ahí\n\n` +
       `Tu saldo ya está cargado y no vence.`;
     const tail = k.credits > 0 ? `Tienes ${mgUsd(k.credits)} de créditos, sin vencimiento.` : "";
     return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +
-      `1. Entra a ${MG_URL}\n2. Pon tu key: *${k.key}*\n\n` + tail;
+      `1. Entra a ${MG_URL}#key\n2. Pon tu key: *${k.key}*\n\n` + tail;
   }
   function mgWaHref(k) {
     const digits = String(k.label || "").replace(/\D/g, "");
