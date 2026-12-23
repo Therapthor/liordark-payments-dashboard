@@ -20,8 +20,41 @@
 <link rel="stylesheet" href="/css/soporte-chat.css">
 <link rel="stylesheet" href="/css/temporadas.css">
 <link rel="stylesheet" href="/css/directo-banner.css">
+<link rel="stylesheet" href="/css/correo.css">
+<link rel="stylesheet" href="/css/carga.css">
+<link rel="preload" href="/assets/logo.webp" as="image">
+<script>
+/* Carga de entrada: una vez por visita. Al recargar o si el cliente pidió menos movimiento, no sale. */
+try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-motion: reduce)").matches) { sessionStorage.setItem("lq_carga", "1"); document.documentElement.classList.add("con-carga"); } } catch (e) {}
+</script>
 </head>
 <body>
+
+<div id="carga" aria-hidden="true"><div class="cg-fondo"></div><div class="cg-foto"><img src="/assets/logo.webp" alt="" width="96" height="96"><svg viewBox="0 0 120 120"><defs><linearGradient id="cg-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC93C"/><stop offset="1" stop-color="#F2711C"/></linearGradient></defs><circle class="cg-riel" cx="60" cy="60" r="56"/><circle class="cg-anillo" cx="60" cy="60" r="56" pathLength="1"/></svg></div></div>
+<script>
+/* El logo se enfoca, el anillo se completa y la foto viaja a su lugar en la cabecera. */
+(function () {
+  var c = document.getElementById("carga"), root = document.documentElement;
+  if (!root.classList.contains("con-carga")) { c.remove(); return; }
+  var foto = c.querySelector(".cg-foto"), listo = false, t0 = performance.now();
+  function fin() { if (c.parentNode) c.remove(); root.classList.remove("con-carga", "cg-vuela"); }
+  function volar() {
+    if (listo) return; listo = true;
+    var d = document.querySelector(".brand-logo-sm"), a = foto.getBoundingClientRect(), b = d && d.getBoundingClientRect();
+    c.classList.add("cg-sale"); root.classList.add("cg-vuela");
+    var aqui = b && b.width && b.top >= 0 && b.top < innerHeight && foto.animate;
+    if (!aqui) { setTimeout(fin, 520); return; }
+    var x = b.left + b.width / 2 - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
+    foto.animate([{ transform: "none" }, { transform: "translate(" + x + "px," + y + "px) scale(" + b.width / a.width + ")" }],
+      { duration: 720, easing: "cubic-bezier(.32,.72,0,1)", fill: "forwards" }).onfinish = fin;
+    setTimeout(fin, 1100);
+  }
+  function cuando() { setTimeout(volar, Math.max(0, 1050 - (performance.now() - t0))); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", cuando); else cuando();
+  setTimeout(volar, 2600);
+  c.addEventListener("pointerdown", volar);
+})();
+</script>
 
 <div id="app">
 
@@ -35,11 +68,11 @@
 
       <!-- Ingresar: correo o celular → código de 4 dígitos. No hay registro ni contraseñas (ver /api/store/auth/enter). -->
       <div class="auth-card" id="start-card">
+        <p class="es-line" id="start-line" hidden></p>
         <h1 id="start-title">Ingresar</h1>
         <p class="muted" id="quick-subtitle">Te enviamos un código a tu correo.</p>
         <form id="enter-form" novalidate>
-          <label for="enter-id">Correo o celular</label>
-          <input type="text" id="enter-id" required placeholder="tu@correo.com o 9XXXXXXXX" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="120">
+          <div class="es-field"><input type="text" id="enter-id" required placeholder="Correo o celular" aria-label="Correo o celular" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="120"><span class="es-ok" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></svg></span><i class="es-raya" aria-hidden="true"></i></div>
           <p class="form-error" id="enter-error" hidden></p>
           <button type="submit" class="btn-primary btn-block" id="enter-submit">Continuar</button>
           <p class="legal-accept">Al continuar aceptas los <a href="/terminos" target="_blank" rel="noopener">Términos y condiciones</a></p>
@@ -207,7 +240,6 @@
         <div>
           <p class="band-kicker">Tu cuenta</p>
           <h1 class="band-title">Códigos</h1>
-          <p class="band-sub">Todo lo que llegó en las últimas 24 horas. Pide el código en tu app y toca Actualizar.</p>
         </div>
         <span class="band-cat" data-cat="idle"></span>
       </div>
@@ -446,19 +478,20 @@
       </div>
 
       <div id="checkout-guest" class="checkout-state checkout-guest" hidden>
-        <h2 id="guest-title">Tu compra</h2>
-        <p class="guest-product" id="guest-product"></p>
+        <p class="es-line" id="guest-product"></p>
+        <h2 id="guest-title"><label for="guest-email">¿Cuál es tu correo?</label></h2>
         <form id="guest-form" class="guest-form" novalidate>
-          <label for="guest-email">Tu correo</label>
-          <input type="email" id="guest-email" required placeholder="tucorreo@gmail.com" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120">
-          <p class="guest-help">Ahí te enviamos tu cuenta.</p>
-          <p class="guest-confirm" id="guest-confirm" hidden></p>
-          <button type="button" class="guest-fix" id="guest-fix" hidden></button>
+          <div class="es-field"><input type="email" id="guest-email" required placeholder="tucorreo@gmail.com" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120"><span class="es-ok" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></svg></span><i class="es-raya" aria-hidden="true"></i></div>
+          <div class="es-zona">
+            <p class="guest-help" id="guest-help">Ahí te llega tu cuenta apenas pagues.</p>
+            <div class="guest-doms" id="guest-doms" hidden><button type="button">@gmail.com</button><button type="button">@hotmail.com</button><button type="button">@outlook.com</button></div>
+            <button type="button" class="guest-fix" id="guest-fix" hidden></button>
+          </div>
           <p class="form-error" id="guest-error" hidden></p>
           <button type="submit" class="btn-primary btn-block guest-pay" id="guest-pay">Pagar</button>
           <p class="legal-accept">Al continuar aceptas los <a href="/terminos" target="_blank" rel="noopener">Términos y condiciones</a></p>
         </form>
-        <button type="button" class="btn-link-small" id="guest-login">Ya tengo cuenta · Iniciar sesión</button>
+        <button type="button" class="btn-link-small" id="guest-login">Ya tengo cuenta</button>
       </div>
 
       <div id="checkout-ready" class="checkout-state" hidden>

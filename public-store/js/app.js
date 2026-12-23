@@ -126,14 +126,29 @@
 
   function openAuthModal(context) {
     // Los links de Códigos/Soporte traen su propio título y botón; la compra usa los de siempre.
-    document.getElementById("start-title").textContent = (context && context.title) || "Ingresar";
+    const buying = !!(context && context.label && !context.subtitle);
+    document.getElementById("start-title").textContent = (context && context.title) || (buying ? "¿Cuál es tu correo?" : "Ingresar");
+    document.getElementById("start-line").hidden = !buying;
+    if (buying) document.getElementById("start-line").innerHTML = buyLineHtml(context);
     authSubmitLabel = (context && context.button) || "Entrar";
     document.getElementById("quick-subtitle").textContent = context && context.subtitle ? context.subtitle
-      : context && context.label ? `${context.label}${context.price ? " · S/ " + context.price : ""}. Ingresa para pagar.`
+      : buying ? "Te enviamos un código para entrar."
       : "Te enviamos un código a tu correo.";
     ["enter-error", "code-error", "email-form-error", "confirm-error"].forEach(id => setFormError(id, ""));
     if (confirmInfo) showConfirmCard(); else showStartCard();
     document.getElementById("auth-modal").hidden = false;
+  }
+
+  /** Línea «foto · producto · precio» sobre el paso del correo. */
+  function buyLineHtml(c) {
+    return (c.image ? `<img src="${escapeHtml(imgSrc(c.image))}" alt="">` : "") + `<span>${escapeHtml(c.label)}</span>` + (c.price ? `<b>S/ ${escapeHtml(String(c.price))}</b>` : "");
+  }
+  /** La línea bajo el correo se pinta al escribir; el visto sale cuando está bien. */
+  function paintEsField(input, ok) {
+    const f = input.closest(".es-field"), v = input.value.trim();
+    f.classList.toggle("ok", ok);
+    f.classList.toggle("largo", v.length > 22);
+    f.style.setProperty("--p", ok ? "1" : String(Math.min(.8, v.length * .05)));
   }
 
   function showStartCard() {
@@ -500,6 +515,8 @@
     const afterCodeSent = (r, shown) => showCodeCard({ ticket: r.ticket, shown: r.maskedEmail || shown }, r.resendInSeconds);
 
     // Paso 1: correo o celular
+    const enterId = document.getElementById("enter-id");
+    enterId.addEventListener("input", () => paintEsField(enterId, isValidEmail(enterId.value.trim()) || /^(\+?51)?9\d{8}$/.test(enterId.value.replace(/[\s-]/g, ""))));
     document.getElementById("enter-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       setFormError("enter-error", "");
@@ -2099,17 +2116,17 @@
       }
       closeProductDetail();
       const months = selectedPlan ? selectedPlan.months : undefined;
-      const label = selectedPlan ? title + " · " + selectedPlan.label : title;
+      const label = selectedPlan ? title.replace(/[\s·-]*\b(1|un) mes$/i, "") + " · " + selectedPlan.label : title; // «NETFLIX 1 mes» + 3 meses → «NETFLIX · 3 meses»
       const promoNow = kind === "platform" && (!selectedPlan || selectedPlan.months === 1) ? promoLive(item) : null;
       const shownPrice = promoNow ? promoNow.price : (selectedPlan ? selectedPlan.price : item.price);
       adTrack("AddToCart", adContent(kind === "combo" ? "combo-" + id : id, label, shownPrice));
       // Sin sesión y producto de catálogo normal: «Compra en 1 paso» (solo correo, en la misma ventana de pago).
       if (!isAuthenticated && !clientEmail && !clientPassword && !months && !needsCanvaEmail && !needsPassword) {
-        startGuestCheckout({ kind, id, platformLabel: label, price: shownPrice });
+        startGuestCheckout({ kind, id, platformLabel: label, price: shownPrice, image: item.imageUrl });
         return;
       }
       requireAuth(() => withEmail(() => startCheckout({ kind, id, clientEmail, clientPassword, months, isReserve: false, platformLabel: label, price: shownPrice })),
-        { label, price: shownPrice });
+        { label, price: shownPrice, image: item.imageUrl });
     };
 
     document.getElementById("product-detail-modal").hidden = false;
@@ -2921,14 +2938,16 @@
   function paintGuestConfirm() {
     const input = document.getElementById("guest-email");
     const v = input.value.trim().replace(/\s+/g, "");
-    const conf = document.getElementById("guest-confirm");
     const fixBtn = document.getElementById("guest-fix");
     const ok = isValidEmail(v);
-    conf.hidden = !ok;
-    if (ok) conf.innerHTML = "¿Es correcto? <b>" + escapeHtml(v) + "</b>";
     const fix = ok ? guestTypoFix(v) : "";
+    // Debajo: corregir el error, completar «@gmail.com» o la frase de siempre.
+    const doms = !fix && !ok && !!v && (!v.includes("@") || v.endsWith("@"));
     fixBtn.hidden = !fix;
-    if (fix) { fixBtn.dataset.fix = fix; fixBtn.textContent = "¿Quisiste decir " + fix + "? Toca para corregir"; }
+    document.getElementById("guest-doms").hidden = !doms;
+    document.getElementById("guest-help").hidden = !!fix || doms;
+    if (fix) { fixBtn.dataset.fix = fix; fixBtn.innerHTML = "<span>¿Es <b>" + escapeHtml(fix) + "</b>?</span><i>Corregir</i>"; }
+    paintEsField(input, ok && !fix);
     guestTypoAsked = false;
   }
 
@@ -2937,7 +2956,7 @@
     stopPolling();
     paidWithCreditFlow = false;
     document.getElementById("checkout-modal").hidden = false;
-    document.getElementById("guest-product").textContent = ctx.platformLabel + (ctx.price ? " · S/ " + ctx.price : "");
+    document.getElementById("guest-product").innerHTML = buyLineHtml({ label: ctx.platformLabel, price: ctx.price, image: ctx.image });
     document.getElementById("guest-pay").textContent = ctx.price ? "Pagar S/ " + ctx.price : "Pagar";
     setFormError("guest-error", "");
     const input = document.getElementById("guest-email");
@@ -2957,7 +2976,7 @@
     const fix = guestTypoFix(email);
     if (fix && !guestTypoAsked) {
       guestTypoAsked = true;
-      setFormError("guest-error", "Revisa tu correo: ¿quisiste decir " + fix + "? Si está bien, toca «Pagar» otra vez.");
+      setFormError("guest-error", "Toca «Corregir». Si está bien escrito, toca «Pagar» otra vez.");
       return;
     }
     setFormError("guest-error", "");
@@ -3015,7 +3034,7 @@
   // «Ya tengo cuenta»: el camino de siempre (inicia sesión y retoma esta misma compra).
   function guestLoginAndBuy(ctx) {
     requireAuth(() => withEmail(() => startCheckout({ kind: ctx.kind, id: ctx.id, isReserve: false, platformLabel: ctx.platformLabel, price: ctx.price })),
-      { label: ctx.platformLabel, price: ctx.price });
+      { label: ctx.platformLabel, price: ctx.price, image: ctx.image });
   }
 
   function startGuestPolling(info) {
@@ -3404,6 +3423,12 @@
     document.getElementById("checkout-close").addEventListener("click", closeCheckout);
     document.getElementById("guest-form").addEventListener("submit", (e) => { e.preventDefault(); submitGuestCheckout(); });
     document.getElementById("guest-email").addEventListener("input", paintGuestConfirm);
+    document.getElementById("guest-doms").addEventListener("click", e => {
+      const b = e.target.closest("button"), i = document.getElementById("guest-email");
+      if (!b) return;
+      i.value = i.value.trim().replace(/@$/, "") + b.textContent;
+      paintGuestConfirm(); i.focus();
+    });
     document.getElementById("guest-fix").addEventListener("click", () => {
       const f = document.getElementById("guest-fix").dataset.fix;
       if (f) { document.getElementById("guest-email").value = f; paintGuestConfirm(); setFormError("guest-error", ""); }
