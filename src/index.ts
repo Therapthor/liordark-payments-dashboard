@@ -255,7 +255,6 @@ app.get("/api/health", (_req, res) => {
 // HTML/JS/CSS: "no-cache" (el navegador confirma con el servidor si cambió,
 // así cada deploy se ve al toque). Imágenes y fuentes casi nunca cambian:
 // se guardan 7 días en el navegador y no se vuelven a pedir en cada visita.
-const LONG_CACHE_EXT = /\.(png|jpe?g|webp|gif|svg|ico|woff2?|ttf)$/i;
 const STORE_DIR       = path.resolve(process.cwd(), "public-store");
 const WHOLESALE_DIR   = path.resolve(process.cwd(), "public-wholesale");
 const storeStatic     = express.static(STORE_DIR, siteStaticOptions);
@@ -304,12 +303,13 @@ const MANGUITO_CSP = [
 // PANEL MÁS RÁPIDO: cada JS/CSS del panel se pide con «?v=<huella del
 // archivo>» (se calcula al arrancar). Con esa huella el navegador lo guarda
 // un año sin volver a preguntar; cuando un deploy cambia el archivo, cambia
-// la huella y se baja el nuevo. El HTML sigue «no-cache».
+// la huella y se baja el nuevo. El HTML sigue «no-cache». La huella reemplaza
+// cualquier «?v=» escrito a mano: si no, el navegador se queda con el viejo.
 const PANEL_DIR = path.resolve(process.cwd(), "public");
 function buildPanelIndex(): string | null {
   try {
     const html = fs.readFileSync(path.join(PANEL_DIR, "index.html"), "utf8");
-    return html.replace(/(src|href)="((?:js|css|vendor)\/[^"?#]+\.(?:js|css))"/g, (m, attr: string, rel: string) => {
+    return html.replace(/(src|href)="((?:js|css|vendor)\/[^"?#]+\.(?:js|css))(?:\?[^"]*)?"/g, (m, attr: string, rel: string) => {
       try {
         const h = crypto.createHash("sha1").update(fs.readFileSync(path.join(PANEL_DIR, rel))).digest("hex").slice(0, 10);
         return `${attr}="${rel}?v=${h}"`;
@@ -329,13 +329,7 @@ const STORE_BUILD = (() => {
   return h.digest("hex").slice(0, 12);
 })();
 const PANEL_INDEX = PANEL_INDEX_RAW ? PANEL_INDEX_RAW.replace("<head>", `<head>\n  <meta name="panel-build" content="${PANEL_BUILD}">`) : null;
-const panelStatic      = express.static(PANEL_DIR, {
-  setHeaders: (res: any, filePath: string) => {
-    const versioned = !!res.req?.query?.v && /\.(js|css)$/i.test(filePath);
-    res.setHeader("Cache-Control", versioned ? "public, max-age=31536000, immutable"
-      : LONG_CACHE_EXT.test(filePath) ? "public, max-age=604800" : "no-cache");
-  },
-});
+const panelStatic      = express.static(PANEL_DIR, siteStaticOptions);
 const TP_PANEL_FILES: Record<string, string> = {
   "/tp/temporadas.js": path.resolve(process.cwd(), "public-store/js/temporadas.js"),
   "/tp/temporadas.css": path.resolve(process.cwd(), "public-store/css/temporadas.css"),
