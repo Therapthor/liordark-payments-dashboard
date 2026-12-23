@@ -746,7 +746,7 @@ body.mg-cover-on .mg-app { display: none; }
   color: var(--text); animation: mg-rise .6s .1s var(--ease-ios) both;
 }
 .mg-cover-title em { font-style: normal; background: linear-gradient(120deg, #F5A30A, #E2790B); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.mg-cover-sub { margin: 12px auto 22px; max-width: 380px; font-size: 15.5px; line-height: 1.5; color: var(--text-2); animation: mg-rise .6s .15s var(--ease-ios) both; }
+.mg-cover-sub { text-wrap: balance; margin: 12px auto 22px; max-width: 380px; font-size: 15.5px; line-height: 1.5; color: var(--text-2); animation: mg-rise .6s .15s var(--ease-ios) both; }
 @keyframes mg-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 
 .mg-cover-card {
@@ -782,7 +782,6 @@ body.mg-cover-on .mg-app { display: none; }
 .mg-key-btn:active { transform: scale(.98); }
 .mg-key-btn.loading { opacity: .75; pointer-events: none; }
 .mg-key-btn.loading span::after { content: "…"; }
-.mg-key-help { margin: 12px 2px 0; font-size: 12.5px; color: var(--muted); text-align: center; }
 .mg-cover-feats { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; animation: mg-rise .7s .28s var(--ease-ios) both; }
 .mg-cover-feats li { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 99px; background: rgba(255, 255, 255, .75); border: 1px solid var(--line); font-size: 12.5px; font-weight: 600; color: var(--text-2); }
 .mg-cover-feats b { font-weight: 400; }
