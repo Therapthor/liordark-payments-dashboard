@@ -145,7 +145,7 @@ const accountsByEmail = db.prepare(`
   SELECT id, platform FROM access_accounts WHERE lower(email) = lower(?) ORDER BY codes_enabled DESC, id DESC
 `);
 
-function platformFor(sourceId: string, email: string, subject = ""): { accountId: number | null; platform: string } {
+function platformFor(sourceId: string, email: string, subject = "", askedBy: number | null = null): { accountId: number | null; platform: string } {
   // Un mismo correo en varias plataformas (ej. ADOBE y CLAUDE): la que calza
   // con el correo que llegó (remitente/asunto).
   if (subject) {
@@ -155,7 +155,8 @@ function platformFor(sourceId: string, email: string, subject = ""): { accountId
       if (hit) return { accountId: hit.id, platform: hit.platform };
     }
   }
-  const row = accountByEmail.get(email) as { id: number; platform: string } | undefined;
+  const own = askedBy ? (accountsByEmail.all(email) as { id: number; platform: string }[]).find(r => r.id === askedBy) : undefined;
+  const row = own ?? accountByEmail.get(email) as { id: number; platform: string } | undefined;
   if (row) return { accountId: row.id, platform: row.platform };
   const label = codeSourceLabel(sourceId);
   const p = label.match(/(Netflix|Disney\+?|Prime Video|Crunchyroll|ChatGPT)/i)?.[1] ?? "";
@@ -226,7 +227,7 @@ const ITEM_COLUMNS = `id, source_id, email, account_id, platform, subject, kind,
   received_iso, expired, account_change, origin, first_seen_at, (email_html IS NOT NULL AND email_html <> '') AS has_html, approval_json`;
 
 /** Guarda un correo en la bandeja. Devuelve el id si es NUEVO (null si ya estaba). */
-function saveToInbox(sourceId: string, email: string, origin: string, r: CodeLookupResult | null, listed?: ListedEmail): number | null {
+function saveToInbox(sourceId: string, email: string, origin: string, r: CodeLookupResult | null, listed?: ListedEmail, askedBy: number | null = null): number | null {
   const mail = email.trim().toLowerCase();
   const ref = r?.providerRef ?? listed?.ref ?? "";
   const receivedAt = r?.providerReceivedAt ?? listed?.receivedAt ?? "";
@@ -253,7 +254,7 @@ function saveToInbox(sourceId: string, email: string, origin: string, r: CodeLoo
     if (prev) { touchInbox.run(expired, prev.id); return null; }
   }
 
-  const { accountId, platform } = platformFor(sourceId, mail, r?.subject ?? listed?.subject ?? "");
+  const { accountId, platform } = platformFor(sourceId, mail, r?.subject ?? listed?.subject ?? "", askedBy);
   const when = parseProviderDate(receivedAt);
   const info = insertInbox.run({
     sourceId, email: mail, accountId, platform,
@@ -293,7 +294,7 @@ function recordInbox(e: LookupEvent): void {
   const r = e.result;
   if (!r) return;
   if (r.found || r.emailHtml) {
-    const id = saveToInbox(e.sourceId, e.email, e.ctx.origin, r);
+    const id = saveToInbox(e.sourceId, e.email, e.ctx.origin, r, undefined, e.ctx.accountId ?? null);
     if (id) announce(id);
     // «Aprobar solo»: apenas aparece un aviso de aprobar/confirmar (Netflix,
     // Crunchyroll) el servidor lo confirma — también desde el vigilante.
@@ -303,7 +304,7 @@ function recordInbox(e: LookupEvent): void {
   const others = (r.items ?? []).filter(i => i.ref !== r.providerRef);
   const pending: ListedEmail[] = [];
   for (const item of others) {
-    const id = saveToInbox(e.sourceId, e.email, e.ctx.origin, null, item);
+    const id = saveToInbox(e.sourceId, e.email, e.ctx.origin, null, item, e.ctx.accountId ?? null);
     if (id) { announce(id); pending.push(item); }
   }
   if (pending.length) fetchBodiesLater(e.sourceId, e.email, e.ctx.origin, pending);

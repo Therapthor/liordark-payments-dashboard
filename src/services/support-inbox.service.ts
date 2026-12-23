@@ -455,13 +455,13 @@ export function inboxReplace(key: string, body: { ref?: unknown; mode?: unknown;
   return { ok: true, message: r.message, codesWarning: r.codesWarning, chatId: chat.id };
 }
 
-export function inboxSendCode(key: string, accountId: number): { ok: true; remaining: number; chatId: number } | Fail {
+export function inboxSendCode(key: string, accountId: number): { ok: true; chatId: number } | Fail {
   const c = conv(key);
   if (!c || !c.customer) return { ok: false, status: 409, message: "Esta persona no tiene cuenta en la tienda." };
   const chat = ensureChat(c);
   if (isFail(chat)) return chat;
   const r = sendCodeToChat(chat, accountId);
-  return r.ok ? { ok: true, remaining: r.remaining, chatId: chat.id } : r;
+  return r.ok ? { ok: true, chatId: chat.id } : r;
 }
 
 export function inboxCard(key: string, body: { card?: unknown; platform?: unknown; email?: unknown }): { ok: true; chatId: number } | Fail {

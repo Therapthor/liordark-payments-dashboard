@@ -403,14 +403,14 @@ supportAiAdminRoutes.get("/chats/:id/accounts", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json(data);
 });
-// «Enviar código al chat»: mismo límite de 3 consultas al día por cuenta.
+// «Enviar código al chat».
 supportAiAdminRoutes.post("/chats/:id/send-code", (req, res) => {
   const chat = repo.getChat(Number(req.params.id));
   if (!chat) { res.status(404).json({ message: "Ese chat no existe." }); return; }
   const r = sendCodeToChat(chat, Number(req.body?.accountId));
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   emitDashboardEvent({ type: "support_chat", id: chat.id, kind: "message" });
-  res.json({ ...adminChatViewFull(repo.getChat(chat.id)!), remaining: r.remaining });
+  res.json(adminChatViewFull(repo.getChat(chat.id)!));
 });
 // Respuestas rápidas editables.
 supportAiAdminRoutes.get("/quick-replies", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.json({ replies: getQuickReplies() }); });
@@ -495,7 +495,7 @@ supportAiAdminRoutes.post("/inbox/:key/send-code", (req, res) => {
   const r = inboxSendCode(key, Number(req.body?.accountId));
   if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
   live(r.chatId);
-  res.json({ ...inboxDetail(key), remaining: r.remaining });
+  res.json(inboxDetail(key));
 });
 supportAiAdminRoutes.post("/inbox/:key/card", (req, res) => {
   const key = keyOf(req);

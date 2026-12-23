@@ -5,9 +5,9 @@ import { saveIncomingCode, isAccountCodesUnfiltered } from "../db/codes.reposito
 import { findCodeLink, codeLinkState, sqliteDate, type CodeLink } from "../db/code-links.repository";
 import {
   lookupCodeAction, withLookupContext, describeLookupError, parseProviderDate,
-  isLoginCodeOnlySource, isLoginCode, loginLinkOf, isAdminOnlyResult, isAccountChangeResult, deliversEverything,
+  loginLinkOf, clientBlockReason,
   sanitizeEmailHtml, LIST_SOURCES, TOTP_SOURCE_ID, codeSourceLabel, loginApprovalOf,
-  type CodeLookupResult, type LoginApproval, deliversHousehold, deliversSixDigit, householdLinkOf, sameCodeValue,
+  type CodeLookupResult, type LoginApproval, sameCodeValue,
 } from "./codes-lookup.service";
 import { laneIdOf, laneIsSlow } from "./codes-lanes";
 import { OZARK_ID, OZARK_EVERY_MS, OZARK_MARGIN_MS } from "./ozark.service";
@@ -248,15 +248,8 @@ function evaluate(req: CodeRequestRow, result: CodeLookupResult, problem: { mess
   if (req.createdBy === "wholesaler" && isAccountCodesUnfiltered(req.accountId)) {
     return { state: "found", result, value };
   }
-  if (!deliversEverything(req.sourceId) && isAccountChangeResult(result)) {
-    return { state: "not_login", note: NOT_LOGIN_NOTE, message: "Llegó un correo de cambio de datos de la cuenta (no se entrega)." };
-  }
-  if (isLoginCodeOnlySource(req.sourceId) && !isLoginCode(result) && !loginLinkOf(result) && !(deliversHousehold(req.sourceId) && householdLinkOf(result)) && !deliversSixDigit(req.sourceId, result)) {
-    return { state: "not_login", note: NOT_LOGIN_NOTE, message: "Llegó un correo que no es de inicio de sesión (no se entrega)." };
-  }
-  if (isAdminOnlyResult(req.sourceId, result)) {
-    return { state: "not_login", note: NOT_LOGIN_NOTE, message: "Llegó un código que solo ve el admin (6 dígitos / Hogar)." };
-  }
+  const blocked = clientBlockReason(req.sourceId, result);
+  if (blocked) return { state: "not_login", note: NOT_LOGIN_NOTE, message: blocked };
   return { state: "found", result, value };
 }
 

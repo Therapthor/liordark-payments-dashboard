@@ -239,7 +239,7 @@ function showMenu(chat: Chat, text = pick(["¿En qué más te puedo ayudar? 😊
 }
 
 // Los códigos ya no se entregan por el chat: el cliente los ve él mismo en
-// la sección «Códigos» de liordark.com (3 consultas por cuenta al día).
+// la sección «Códigos» de liordark.com.
 const OPEN_CODES_OPTION: BotOption = { id: "opencodes", label: "🔑 Ir a Códigos" };
 
 function showCodeAccounts(chat: Chat, phone: string): void {

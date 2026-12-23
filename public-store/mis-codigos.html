@@ -12,7 +12,8 @@
 <link rel="stylesheet" href="/css/mango-base.css">
 <link rel="stylesheet" href="/css/cat.css">
 <link rel="stylesheet" href="/css/mango-link.css">
-<link rel="stylesheet" href="/css/mis-codigos.css?v=1">
+<link rel="stylesheet" href="/css/codigos-lista.css">
+<link rel="stylesheet" href="/css/mis-codigos.css">
 </head>
 <body data-no-support-launcher>
 <main class="phone">
@@ -21,18 +22,8 @@
   <section class="center" id="s-loading"><span class="page-cat" data-cat="idle"></span><p class="muted">Abriendo tus códigos…</p></section>
 
   <section id="s-panel" hidden>
-    <h1 id="p-title">🔢 Tus códigos</h1>
-    <p class="muted" id="p-sub"></p>
-    <div class="opts" id="p-opts" hidden>
-      <p class="muted">Elige qué quieres solicitar:</p>
-      <div id="p-opts-list"></div>
-    </div>
-    <button class="btn orange" id="p-ask">Pedir código</button>
-    <p class="muted center-text" id="p-left"></p>
-    <button class="btn light" id="p-more" hidden>Pedir más intentos hoy</button>
-    <h2>Historial de hoy</h2>
-    <ul class="hist" id="p-hist"></ul>
-    <p class="muted small">El historial se limpia cada 24 h. Este link funciona hasta que venza tu cuenta.</p>
+    <div id="p-list"></div>
+    <p class="muted small">Ves todo lo que llegó en las últimas 24 horas. Este enlace funciona hasta que venza tu cuenta.</p>
   </section>
 
   <section class="center" id="s-expired" hidden>
@@ -43,6 +34,7 @@
   </section>
 </main>
 <script src="/js/cat.js"></script>
-<script src="/js/mis-codigos.js?v=1"></script>
+<script src="/js/codigos-lista.js"></script>
+<script src="/js/mis-codigos.js"></script>
 </body>
 </html>

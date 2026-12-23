@@ -83,16 +83,6 @@ function limaMidnightUtcSql(): string {
   return start.toISOString().slice(0, 19).replace("T", " ");
 }
 
-/** Consultas que el cliente abrió hoy (día de Lima) desde «Códigos» para esta cuenta. */
-export function countClientLinksToday(accountId: number, clientPhone: string): number {
-  const digits = clientPhone.replace(/\D/g, "").slice(-9);
-  const r = db.prepare(`
-    SELECT COUNT(*) AS n FROM code_links
-    WHERE created_by = 'client' AND account_id = ? AND substr(client_phone, -9) = ? AND created_at >= ? AND quota_reset = 0
-  `).get(accountId, digits, limaMidnightUtcSql()) as { n: number };
-  return r.n;
-}
-
 /** Restablece los intentos de hoy de un cliente (liordark.com): sus consultas
  *  de «Códigos» de hoy dejan de contar — de una cuenta, o de todas si no se
  *  indica. Las que sigan abiertas siguen sirviendo. Devuelve cuántas había. */

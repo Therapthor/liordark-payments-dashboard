@@ -152,30 +152,6 @@ export function listClientTicketViews(phone: string): ClientTicketView[] {
   }));
 }
 
-/** El cliente pide (Soporte o «Códigos») que le restablezcan los intentos de
- *  códigos de hoy de una cuenta suya. La ruta ya validó que la cuenta es suya,
- *  tiene códigos y que gastó todos sus intentos de hoy. */
-export function requestClientCodesReset(phone: string, accountId: number): ReportResult {
-  const account = getAccountById(accountId);
-  if (!account) return { ok: false, status: 404, message: "Esa cuenta no está en tu perfil." };
-  if (findOpenTicketForAccount(phone, account.platform, account.email, "codes")) {
-    return { ok: false, status: 409, message: "Ya pediste restablecer los intentos de esta cuenta ✋. Te avisamos en la campanita 🔔 apenas esté listo." };
-  }
-  if (countTicketsTodayForClient(phone) >= MAX_REPORTS_PER_DAY) {
-    return { ok: false, status: 429, message: "Ya enviaste varios pedidos hoy ✋. Los estamos revisando: síguelos en «Mis reportes»." };
-  }
-  const profile = db.prepare(`
-    SELECT id, profile_name AS profileName FROM access_profiles
-    WHERE account_id = ? AND substr(client_phone, -9) = ? ORDER BY slot_number LIMIT 1
-  `).get(account.id, last9(phone)) as { id: number; profileName: string } | undefined;
-  const ticket = createSupportTicket({
-    clientPhone: phone, wholesalerId: null, platform: account.platform, accountEmail: account.email,
-    accountPassword: account.password, profileName: profile?.profileName || "",
-    provider: account.provider || "", problem: CODES_RESET_PROBLEM, kind: "codes", profileId: profile?.id ?? null,
-  });
-  return { ok: true, ticket };
-}
-
 // ── Mensajes listos para WhatsApp ──
 
 export function reviewMessage(platform: string): string {

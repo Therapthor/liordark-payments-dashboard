@@ -3342,54 +3342,12 @@
   }
 
   // ─────────────────────────────────────────────────────────────
-  // CÓDIGOS — el cliente elige una de sus cuentas con código y se abre la
-  // consulta (liordark.com/codigo/…), que revisa cada 30 s. Máximo 3
-  // consultas por cuenta al día; si ya hay una abierta, se retoma.
+  // CÓDIGOS — una tarjeta por cuenta con todo lo que llegó en las últimas
+  // 24 h y el botón «Actualizar» (sin límite). La tarjeta la arma
+  // js/codigos-lista.js, la misma del enlace liordark.com/mis-codigos.
   // ─────────────────────────────────────────────────────────────
 
   let hasCodesAccounts = false;
-
-  function codesTheme(platform) {
-    return /netflix/i.test(platform) ? "netflix"
-      : /disney/i.test(platform) ? "disney"
-      : /prime|amazon/i.test(platform) ? "prime"
-      : /crunchy/i.test(platform) ? "crunchy"
-      : /chatgpt|gpt|openai/i.test(platform) ? "chatgpt" : "other";
-  }
-
-  function fmtDayMonth(iso) {
-    const [y, m, d] = String(iso || "").split("-");
-    return d && m && y ? `${d}/${m}/${y}` : "";
-  }
-
-  function codesCardHtml(a) {
-    const canOpen = !!a.openUrl || a.remaining > 0;
-    const label = a.openUrl ? "Continuar consulta" : a.remaining > 0 ? (a.is2fa ? "Ver código 2FA" : a.needsOption ? "Pedir código" : "Ver código") : "Sin consultas hoy";
-    const dots = Array.from({ length: a.limit }, (_, i) => `<i class="${i < a.used ? "used" : ""}"></i>`).join("");
-    return `
-      <div class="codes-acc codes-acc-${codesTheme(a.platform)}" data-account-id="${a.accountId}"${a.needsOption && !a.openUrl ? ' data-needs-option="1"' : ""}>
-        <div class="codes-acc-main">
-          ${platformChip(a.platform, "sm")}
-          <div class="codes-acc-info">
-            <b>${escapeHtml(a.platform)}</b>
-            <span>${escapeHtml(a.email)}${a.profileName ? " · " + escapeHtml(a.profileName) : ""}</span>
-            ${a.expiresAt ? `<span class="codes-acc-exp">Vence: ${escapeHtml(fmtDayMonth(a.expiresAt))}</span>` : ""}
-          </div>
-        </div>
-        <div class="codes-acc-foot">
-          <span class="codes-acc-count" title="Consultas usadas hoy"><span class="codes-acc-dots">${dots}</span> ${a.used} de ${a.limit} hoy</span>
-          <button class="btn-primary codes-open-btn" type="button" ${canOpen ? "" : "disabled"}>${label}</button>
-        </div>
-        <div class="codes-options" hidden></div>
-        ${canOpen ? "" : a.resetRequested
-          ? `<p class="codes-reset-note">⏳ Pediste restablecer tus intentos. Te avisamos en la campanita 🔔.</p>`
-          : `<button class="btn-secondary codes-reset-btn" type="button">🔁 Pedir más intentos hoy</button>`}
-      </div>`;
-  }
-
-  function requestCodesReset(accountId) {
-    return api("/codes/" + encodeURIComponent(accountId) + "/reset-request", { method: "POST" });
-  }
 
   async function refreshCodesAvailability() {
     try {
@@ -3401,22 +3359,34 @@
     return hasCodesAccounts;
   }
 
+  let codesKey = "";   // qué cuentas están pintadas (volver a la sección no parpadea)
+
   async function loadCodesAccounts() {
     const list  = document.getElementById("codes-list");
     const empty = document.getElementById("codes-empty");
-    list.innerHTML = `<p class="muted small">Cargando…</p>`;
+    if (!list.children.length) list.innerHTML = `<div class="cl-skel" aria-hidden="true"></div><div class="cl-skel" aria-hidden="true"></div>`;
     try {
       const { accounts } = await api("/codes");
-      if (!accounts || accounts.length === 0) {
-        list.innerHTML = "";
+      const key = JSON.stringify(accounts || []);
+      empty.hidden = !!(accounts && accounts.length);
+      if (!accounts || !accounts.length) {
+        list.textContent = ""; codesKey = "";
         empty.textContent = "Ninguna de tus cuentas activas tiene códigos disponibles.";
-        empty.hidden = false;
         return;
       }
-      empty.hidden = true;
-      list.innerHTML = accounts.map(codesCardHtml).join("");
+      if (key === codesKey) { list.querySelectorAll(".cl").forEach(el => el.reload && el.reload()); return; }
+      codesKey = key;
+      list.textContent = "";
+      for (const a of accounts) {
+        const el = document.createElement("article");
+        list.appendChild(el);
+        window.CodigosLista.mount(el, a, {
+          chip: platformChip(a.platform, "sm"),
+          call: (path, method, body) => api("/codes/" + a.accountId + path, { method: method || "GET", body }),
+        });
+      }
     } catch (err) {
-      list.innerHTML = "";
+      list.textContent = ""; codesKey = "";
       empty.textContent = err.message;
       empty.hidden = false;
     }
@@ -3429,79 +3399,6 @@
     history.replaceState(null, "", location.pathname + location.search);
     switchPage(linkPage);
   });
-
-  // Cuentas donde el cliente elige qué solicita (Ozark): botones con cada opción.
-  async function openCodeWithAction(card, btn, action) {
-    const original = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Abriendo…";
-    try {
-      const { url } = await api("/codes/" + card.dataset.accountId + "/open", { method: "POST", body: { action } });
-      location.href = url;
-    } catch (err) {
-      alert(err.message || "No se pudo abrir la consulta.");
-      btn.textContent = original;
-      loadCodesAccounts();
-    }
-  }
-
-  async function showCodeOptions(card, btn) {
-    const box = card.querySelector(".codes-options");
-    if (!box.hidden) { box.hidden = true; return; }
-    btn.disabled = true;
-    box.hidden = false;
-    box.innerHTML = `<p class="muted small">Cargando opciones…</p>`;
-    try {
-      const { options } = await api("/codes/" + card.dataset.accountId + "/options");
-      if (!options || !options.length) { box.innerHTML = `<p class="muted small">No hay opciones disponibles ahora.</p>`; return; }
-      box.innerHTML = `<p class="small"><b>¿Qué necesitas?</b> Elige y luego pídelo en tu dispositivo.</p>` + options.map(o => `
-        <button class="btn-secondary codes-option-btn" type="button" data-action="${escapeHtml(o.id)}">
-          <b>${escapeHtml(o.label)}</b>${o.description ? `<span>${escapeHtml(o.description)}</span>` : ""}
-        </button>`).join("");
-    } catch (err) {
-      box.innerHTML = `<p class="muted small">${escapeHtml(err.message || "No se pudieron cargar las opciones.")}</p>`;
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  function initCodesView() {
-    document.getElementById("codes-list").addEventListener("click", async (e) => {
-      const optBtn = e.target.closest(".codes-option-btn");
-      if (optBtn && !optBtn.disabled) {
-        const card = optBtn.closest("[data-account-id]");
-        return openCodeWithAction(card, optBtn, optBtn.dataset.action);
-      }
-      const resetBtn = e.target.closest(".codes-reset-btn");
-      if (resetBtn && !resetBtn.disabled) {
-        const card = resetBtn.closest("[data-account-id]");
-        resetBtn.disabled = true;
-        try {
-          await requestCodesReset(card.dataset.accountId);
-          alert("✅ Pedido enviado. Te avisamos en la campanita 🔔 apenas puedas volver a pedir tu código.");
-        } catch (err) {
-          alert(err.message || "No se pudo enviar el pedido.");
-        }
-        loadCodesAccounts();
-        return;
-      }
-      const btn = e.target.closest(".codes-open-btn");
-      if (!btn || btn.disabled) return;
-      const card = btn.closest("[data-account-id]");
-      if (card.dataset.needsOption) return showCodeOptions(card, btn);
-      btn.disabled = true;
-      const original = btn.textContent;
-      btn.textContent = "Abriendo…";
-      try {
-        const { url } = await api("/codes/" + card.dataset.accountId + "/open", { method: "POST" });
-        location.href = url;
-      } catch (err) {
-        alert(err.message || "No se pudo abrir la consulta.");
-        btn.textContent = original;
-        loadCodesAccounts();
-      }
-    });
-  }
 
   function initCheckoutModal() {
     document.getElementById("checkout-close").addEventListener("click", closeCheckout);
@@ -3882,7 +3779,6 @@
     initDashboardRenewals();
     initDashboardExpiredToggle();
     initComboBuilder();
-    initCodesView();
     initEmailReminderModal();
     initEmailBanner();
     initLinkPhone();

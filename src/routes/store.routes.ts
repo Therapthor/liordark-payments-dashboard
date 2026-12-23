@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import crypto from "crypto";
 import { createCustomer, isCustomerSuspended, type Customer } from "../db/customer.repository";
 import { hashPassword, issueCustomerSession } from "../services/customer-auth.service";
@@ -41,8 +41,9 @@ import {
   getAccountCodeSource,
 } from "../db/codes.repository";
 import { TOTP_SOURCE_ID } from "../services/codes-lookup.service";
-import { countClientLinksToday, findOpenClientLink } from "../db/code-links.repository";
-import { clientCodesAccounts, openClientCodeLink, CODES_PER_ACCOUNT_PER_DAY } from "../services/client-codes.service";
+import { clientCodesAccounts } from "../services/client-codes.service";
+import { clientInboxState, type InboxAccount } from "../services/client-inbox.service";
+import { refreshAndSend, sendCodeOptions, sendInboxMail } from "./code-panel.routes";
 import { OZARK_ID, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
 import { describeLookupError } from "../services/codes-lookup.service";
 import { codeWaitMinutes } from "./code-viewer.routes";
@@ -57,7 +58,7 @@ import { verifyRenewalToken } from "../utils/renewal-token.util";
 import { findSmsRenewalLink } from "../db/sms-renewal-links.repository";
 import { findPayLink, isPayLinkExpired, itemStates, setPayLinkOrder, isPayLinkOrderPaid, priceSelection, MULTI_DISCOUNT_MIN, MULTI_DISCOUNT_PCT, listPayLinkCandidates, findOrCreateSelfPayLink, cleanOldPayLinks } from "../db/renewal-pay-links.repository";
 import { loginRateLimit } from "../utils/rate-limit.util";
-import { listReportableAccounts, reportClientProblem, requestClientCodesReset, listClientTicketViews, CLIENT_REPORT_REASONS } from "../services/support-reports.service";
+import { listReportableAccounts, reportClientProblem, listClientTicketViews, CLIENT_REPORT_REASONS } from "../services/support-reports.service";
 import { findOpenTicketForAccount } from "../db/support-tickets.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { plansFor, planFor, savePlanOrder, money } from "../services/plans.service";
@@ -946,98 +947,50 @@ router.get("/sale-link/:code", (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-// CÓDIGOS — el cliente ve sus cuentas activas con código y toca la que
-// necesita: se abre una consulta (el mismo visor de liordark.com/codigo/…,
-// que revisa al proveedor cada 30 s). Máximo CODES_PER_ACCOUNT_PER_DAY
-// consultas por cuenta al día; si ya hay una abierta se reutiliza (no
-// gasta otra). El cliente nunca elige qué se consulta ni a quién: solo
-// el id de una cuenta que sea suya; el resto lo decide el servidor.
+// CÓDIGOS — el cliente ve, por cada cuenta suya, todos los códigos que
+// llegaron en las últimas 24 h y toca «Actualizar» cuando quiera (sin límite
+// por día). El cliente nunca elige qué se consulta ni a quién: solo el id de
+// una cuenta que sea suya; el resto lo decide client-inbox.service.ts.
 // ─────────────────────────────────────────────────────────────
 
-const codesAccountsFor = clientCodesAccounts;
-
 router.get("/codes", (req, res) => {
-  const customerId = (req as RequestWithCustomer).customerId;
-  const customer   = findCustomerById(customerId);
+  const customer = findCustomerById((req as RequestWithCustomer).customerId);
   if (!customer) return res.status(401).json({ message: "Sesión inválida." });
-
-  const accounts = codesAccountsFor(customer.phone).map(a => {
-    const used = countClientLinksToday(a.accountId, customer.phone);
-    const open = findOpenClientLink(a.accountId, customer.phone);
-    return {
-      accountId:   a.accountId,
-      platform:    a.platform,
-      email:       a.email,
-      profileName: a.profileName || "",
-      expiresAt:   a.expiresAt,
-      is2fa:       getAccountCodeSource(a.accountId) === TOTP_SOURCE_ID,
+  res.json({
+    accounts: clientCodesAccounts(customer.phone).map(a => ({
+      accountId: a.accountId, platform: a.platform, email: a.email, profileName: a.profileName || "", expiresAt: a.expiresAt,
+      is2fa: getAccountCodeSource(a.accountId) === TOTP_SOURCE_ID,
       // Ozark: el cliente elige qué solicita (ver GET /codes/:accountId/options).
       needsOption: getAccountCodeSource(a.accountId) === OZARK_ID,
-      used,
-      limit:       CODES_PER_ACCOUNT_PER_DAY,
-      remaining:   Math.max(0, CODES_PER_ACCOUNT_PER_DAY - used),
-      openUrl:     open ? "/codigo/" + open.token + "?from=tienda" : null,
-      resetRequested: !!findOpenTicketForAccount(customer.phone, a.platform, a.email, "codes"),
-    };
+    })),
   });
-  res.json({ accounts, limit: CODES_PER_ACCOUNT_PER_DAY });
 });
 
-// Pedir que restablezcan los intentos de hoy de una cuenta (solo si ya los
-// gastó todos). Llega a panel › Soportes con «Restablecer límite de hoy».
-router.post("/codes/:accountId/reset-request", (req, res) => {
-  const customerId = (req as unknown as RequestWithCustomer).customerId;
-  const customer   = findCustomerById(customerId);
-  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
-
-  const accountId = Number(req.params.accountId);
-  const account = codesAccountsFor(customer.phone).find(a => a.accountId === accountId);
-  if (!account) return res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." });
-  const remaining = CODES_PER_ACCOUNT_PER_DAY - countClientLinksToday(accountId, customer.phone);
-  if (remaining > 0) {
-    return res.status(409).json({ message: `Todavía te quedan ${remaining} ${remaining === 1 ? "intento" : "intentos"} hoy para esta cuenta 👍.` });
-  }
-  const result = requestClientCodesReset(customer.phone, accountId);
-  if (!result.ok) return res.status(result.status).json({ message: result.message });
-  emitDashboardEvent({ type: "support_report", id: result.ticket.id, platform: result.ticket.platform });
-  res.status(201).json({ ok: true, platformTag: result.ticket.platformTag, email: result.ticket.accountEmail });
-});
-
-// Ozark: opciones que el cliente puede pedir en esa cuenta (nunca «Restablecer contraseña»).
-router.get("/codes/:accountId/options", async (req, res) => {
-  const customerId = (req as unknown as RequestWithCustomer).customerId;
-  const customer   = findCustomerById(customerId);
-  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
-  const accountId = Number(req.params.accountId);
-  const account = codesAccountsFor(customer.phone).find(a => a.accountId === accountId);
-  if (!account) return res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." });
-  if (getAccountCodeSource(accountId) !== OZARK_ID) return res.json({ options: [] });
+/** La cuenta con códigos, solo si es de quien inició sesión. */
+function ownCodesAccount(req: Request, res: Response): InboxAccount | null {
   res.setHeader("Cache-Control", "no-store");
-  try {
-    res.json({ options: await ozarkOptionsFor(account.platform) });
-  } catch (err) {
-    const p = describeLookupError(err);
-    console.error("⚠️ opciones Ozark:", p.message);
-    res.status(502).json({ message: "No pudimos cargar las opciones ahora. Intenta de nuevo en un momento o escríbenos por Soporte." });
-  }
+  const customer = findCustomerById((req as unknown as RequestWithCustomer).customerId);
+  if (!customer) { res.status(401).json({ message: "Sesión inválida." }); return null; }
+  const account = clientCodesAccounts(customer.phone).find(a => a.accountId === Number(req.params.accountId));
+  if (!account) { res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." }); return null; }
+  return account;
+}
+
+router.get("/codes/:accountId/options", async (req, res) => {
+  const account = ownCodesAccount(req, res);
+  if (account) await sendCodeOptions(account, res);
 });
-
-router.post("/codes/:accountId/open", async (req, res) => {
-  const customerId = (req as unknown as RequestWithCustomer).customerId;
-  const customer   = findCustomerById(customerId);
-  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
-
-  const accountId = Number(req.params.accountId);
-  const account = codesAccountsFor(customer.phone).find(a => a.accountId === accountId);
-  if (!account) return res.status(404).json({ message: "Esa cuenta no tiene códigos disponibles en tu perfil." });
-
-  const action = String(req.body?.action ?? "").slice(0, 80);
-  if (getAccountCodeSource(accountId) === OZARK_ID && action && !(await ozarkOptionValid(account.platform, action))) {
-    return res.status(400).json({ message: "Esa opción no está disponible. Elige otra de la lista." });
-  }
-  const r = openClientCodeLink(customer.phone, accountId, action);
-  if (!r.ok) return res.status(r.status).json({ message: r.message });
-  res.json({ url: "/codigo/" + r.token + "?from=tienda", reused: r.reused, ...(r.reused ? {} : { remaining: r.remaining }) });
+router.get("/codes/:accountId/inbox", (req, res) => {
+  const account = ownCodesAccount(req, res);
+  if (account) res.json(clientInboxState(account));
+});
+router.post("/codes/:accountId/refresh", async (req, res) => {
+  const account = ownCodesAccount(req, res);
+  if (account) await refreshAndSend(account, req, res);
+});
+router.get("/codes/:accountId/mail/:mailId", (req, res) => {
+  const account = ownCodesAccount(req, res);
+  if (account) sendInboxMail(account, req, res);
 });
 
 // GET /api/store/dashboard — cuentas activas del cliente logueado, con

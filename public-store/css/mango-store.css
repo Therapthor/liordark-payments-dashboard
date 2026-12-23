@@ -42,7 +42,7 @@ a { color: var(--leaf); }
 /* Al tocar: se encoge apenas, como en iOS */
 :where(.btn-primary, .btn-ghost, .btn-secondary, .btn-guest, .product-card, .nav-btn, .nav-support-btn,
        .btn-login-top, .btn-gold-top, .nav-btn-bell, .nav-btn-logout,
-       .build-combo-add-btn, .build-combo-cta, .chat-bot-option, .codes-open-btn, .dashboard-notify-btn,
+       .build-combo-add-btn, .build-combo-cta, .chat-bot-option, .dashboard-notify-btn,
        .yape-copy-btn, .detail-plan, .modal-close, .email-banner-add, .renew-picker-btn,
        .checkout-wa-btn):active:not(:disabled) {
   transform: scale(0.97);
@@ -655,22 +655,10 @@ body.theme-codes-dark { background: var(--bg); }
 #page-codes {
   --bg: var(--cream); --card: #fff; --text: var(--ink); --muted: #8A6E4B;
   --border: #F3E2C4; --chip-bg: #FFF1D0; --danger: #C2381F; --ok: var(--leaf);
-  max-width: 760px; margin: 0 auto; padding: 0;
+  max-width: 820px; margin: 0 auto; padding: 0;
 }
-#codes-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; }
-.codes-acc {
-  background: #fff; border: none; border-radius: 22px; padding: 14px;
-  box-shadow: var(--shadow-pop); gap: 12px;
-}
-.codes-acc-main { align-items: center; }
-.codes-acc-info b { font-family: var(--font-display); font-weight: 700; font-size: 16px; }
-.codes-acc-info span { font-size: 13px; color: var(--muted-2); }
-.codes-acc-exp { color: var(--muted) !important; font-weight: 700; }
-.codes-acc-foot { padding-top: 12px; border-top: 1px dashed var(--border); }
-.codes-acc-count { font-size: 12.5px; font-weight: 700; color: var(--muted-2); }
-.codes-acc-dots i { width: 9px; height: 9px; background: var(--leaf); }
-.codes-acc-dots i.used { background: var(--border); }
-.codes-open-btn { min-height: 44px; padding: 0 18px; border-radius: 14px; font-size: 14px; }
+#codes-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; }
+#codes-list > .cl { padding: 16px; border-radius: 26px; background: #fff; box-shadow: var(--shadow-pop); }
 .info-line {
   display: flex; align-items: flex-start; gap: 8px; margin: 16px 4px 0;
   font-size: 12.5px; font-weight: 700; color: var(--muted-2); line-height: 1.45;
@@ -943,7 +931,7 @@ body.theme-codes-dark { background: var(--bg); }
 
 @media (prefers-reduced-motion: reduce) {
   :where(.btn-primary, .btn-ghost, .btn-secondary, .product-card, .nav-btn, .build-combo-add-btn,
-         .build-combo-cta, .chat-bot-option, .codes-open-btn, .yape-copy-btn, .detail-plan):active { transform: none; }
+         .build-combo-cta, .chat-bot-option, .yape-copy-btn, .detail-plan):active { transform: none; }
   .product-card:hover { transform: none; }
 }
 
@@ -1077,10 +1065,10 @@ body[data-nav-dir] .topnav .nav-btn.active { animation: mpTabPop 420ms var(--eas
 
 /* PC: las tarjetas se elevan un poco al pasar el mouse */
 @media (hover: hover) and (pointer: fine) {
-  #dashboard-active-list .success-account-card, .codes-acc, .renewal-account-card {
+  #dashboard-active-list .success-account-card, .renewal-account-card {
     transition: transform var(--dur) var(--ease);
   }
-  #dashboard-active-list .success-account-card:hover, .codes-acc:hover, .renewal-account-card:hover {
+  #dashboard-active-list .success-account-card:hover, .renewal-account-card:hover {
     transform: translateY(-3px); box-shadow: var(--shadow-pop);
   }
   .build-combo-item { transition: transform var(--dur) var(--ease); }
@@ -1123,14 +1111,7 @@ body[data-nav-dir] .topnav .nav-btn.active { animation: mpTabPop 420ms var(--eas
 }
 
 /* «Pedir más intentos hoy» (Códigos sin consultas) */
-.codes-reset-btn { margin-top: 10px; width: 100%; min-height: 42px; border-radius: 14px; font-size: 13.5px; }
 /* Ozark: el cliente elige qué solicita */
-.codes-options { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.codes-options[hidden] { display: none; }
-.codes-option-btn { width: 100%; min-height: 44px; border-radius: 14px; padding: 10px 14px; text-align: left; display: flex; flex-direction: column; gap: 2px; }
-.codes-option-btn b { font-size: 14px; }
-.codes-option-btn span { font-size: 12px; font-weight: 600; color: var(--muted-2); }
-.codes-reset-note { margin: 10px 0 0; font-size: 12.5px; font-weight: 700; color: var(--muted-2); }
 
 
 /* ═══ SOPORTE — reportar una cuenta y seguir el estado (sin chat) ═══ */

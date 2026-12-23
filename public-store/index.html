@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/css/mango-base.css">
 <link rel="stylesheet" href="/css/cat.css">
 <link rel="stylesheet" href="/css/mango-store.css?v=20261222c">
+<link rel="stylesheet" href="/css/codigos-lista.css">
 <link rel="stylesheet" href="/css/promos.css">
 <link rel="stylesheet" href="/css/combo-banner-variants.css">
 <link rel="stylesheet" href="/css/avisos.css">
@@ -206,7 +207,7 @@
         <div>
           <p class="band-kicker">Tu cuenta</p>
           <h1 class="band-title">Códigos</h1>
-          <p class="band-sub">Elige tu cuenta y te mostramos su código para entrar.</p>
+          <p class="band-sub">Todo lo que llegó en las últimas 24 horas. Pide el código en tu app y toca Actualizar.</p>
         </div>
         <span class="band-cat" data-cat="idle"></span>
       </div>
@@ -355,9 +356,8 @@
 
       <section id="page-codes" class="page" hidden>
         <h2>Códigos</h2>
-        <div id="codes-list" class="renewal-accounts-list"></div>
-        <p class="muted" id="codes-empty" hidden>Ninguna de tus cuentas activas tiene "Código" habilitado todavía.</p>
-        <p class="info-line"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>Revisamos cada 30 segundos hasta que llegue. Tienes 3 consultas por cuenta al día.</p>
+        <div id="codes-list"></div>
+        <p class="muted" id="codes-empty" hidden></p>
       </section>
       <footer class="store-legal">
         <nav class="store-legal-links" aria-label="Información legal"><a href="/terminos">Términos y condiciones</a><span aria-hidden="true">·</span><a href="/privacidad">Privacidad</a></nav>
@@ -658,6 +658,7 @@
 <script src="/js/directo-banner.js"></script>
 <script src="/js/cat.js"></script>
 <script src="/js/pay-expiry.js?v=1"></script>
+<script src="/js/codigos-lista.js"></script>
 <script src="/js/app.js?v=20261222c"></script>
 <script src="/js/temporadas.js"></script>
 <script src="/js/animaciones.js"></script>

@@ -1,4 +1,3 @@
-import { db } from "../db/db";
 import { findCodePanel, updateCodePanelAccount, type CodePanel } from "../db/code-panels.repository";
 import { clientCodesAccounts } from "./client-codes.service";
 import { limaTodayISO } from "./access.service";
@@ -58,22 +57,4 @@ export function resolveCodePanel(token: string): PanelResolution {
     panel.accountId = account.accountId;
   }
   return { state: "active", panel, account };
-}
-
-export type PanelHistoryItem = { kind: "code" | "link"; value: string | null; at: string };
-
-/** Hallazgos de las últimas 24 h de este celular y esta cuenta (solo lee la BD). */
-export function panelHistory(phone: string, accountId: number): PanelHistoryItem[] {
-  const rows = db.prepare(`
-    SELECT found_kind AS kind, found_value AS value, found_at AS at
-    FROM code_searches
-    WHERE account_id = ? AND substr(client_phone, -9) = ? AND status IN ('found', 'delivered')
-      AND found_at IS NOT NULL AND found_at >= datetime('now', '-24 hours')
-    ORDER BY found_at DESC LIMIT 50
-  `).all(accountId, phone.replace(/\D/g, "").slice(-9)) as { kind: string; value: string; at: string }[];
-  return rows.map(r => {
-    const isLink = r.kind === "link";
-    // Los enlaces de aprobación (Netflix) no se exponen en el historial.
-    return { kind: isLink ? "link" : "code", value: isLink ? null : r.value, at: new Date(r.at.replace(" ", "T") + "Z").toISOString() };
-  });
 }

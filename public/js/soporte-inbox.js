@@ -538,7 +538,7 @@
       const d = await call("POST", `/inbox/${enc(openKey)}/send-code`, { accountId });
       applyDetail(d, true);
       if (quick.code && !$("chat-text").value.trim()) { $("chat-text").value = quick.code; autosize(); }
-      if (msgEl) msgEl.textContent = `✅ Código enviado al chat. Le quedan ${d.remaining} consulta${d.remaining === 1 ? "" : "s"} hoy en esa cuenta.`;
+      if (msgEl) msgEl.textContent = "✅ Código enviado al chat.";
       loadList();
     } catch (err) { if (msgEl) msgEl.textContent = "⚠️ " + err.message; }
     btn.disabled = false;

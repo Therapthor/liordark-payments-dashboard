@@ -660,6 +660,19 @@ export function crunchyrollConfirmLinkOf(result: CodeLookupResult): { url: strin
   return { url: result.value };
 }
 
+/** Por qué este correo NO se le entrega al cliente (null = sí se entrega).
+ *  Una sola regla para el pedido con link y para la lista de 24 h. */
+export function clientBlockReason(sourceId: string, result: CodeLookupResult): string | null {
+  if (!deliversEverything(sourceId) && isAccountChangeResult(result)) {
+    return "Llegó un correo de cambio de datos de la cuenta (no se entrega).";
+  }
+  if (isLoginCodeOnlySource(sourceId) && !isLoginCode(result) && !loginLinkOf(result) && !(deliversHousehold(sourceId) && householdLinkOf(result)) && !deliversSixDigit(sourceId, result)) {
+    return "Llegó un correo que no es de inicio de sesión (no se entrega).";
+  }
+  if (isAdminOnlyResult(sourceId, result)) return "Llegó un código que solo ve el admin (6 dígitos / Hogar).";
+  return null;
+}
+
 /** Búsqueda para el CLIENTE (asistente del chat): en Netflix por Pally
  *  "con opciones" consulta solo «Código Inicio Sesión» (4 dígitos) — no
  *  prueba las demás opciones, así se generan muchas menos consultas al

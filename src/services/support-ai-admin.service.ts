@@ -83,7 +83,7 @@ export function accountsForCustomer(customerId: number | null) {
 // ── Enviar un código al chat ──
 
 export function sendCodeToChat(chat: repo.SupportChat, accountId: number):
-  { ok: true; remaining: number } | { ok: false; status: number; message: string } {
+  { ok: true } | { ok: false; status: number; message: string } {
   if (chat.status === "closed") return { ok: false, status: 409, message: "Este chat ya está cerrado." };
   const customer = chat.customerId ? findCustomerById(chat.customerId) : null;
   if (!customer) return { ok: false, status: 400, message: "El cliente no inició sesión en este chat." };
@@ -96,7 +96,7 @@ export function sendCodeToChat(chat: repo.SupportChat, accountId: number):
     meta: { tool: "admin_code", card: "code", token: r.token, platform: account.platform, email: account.email },
   });
   repo.updateChat(chat.id, { status: "human", adminUnread: 0 });
-  return { ok: true, remaining: r.remaining };
+  return { ok: true };
 }
 
 // ── Respuestas rápidas (editables, guardadas en admin_settings) ──

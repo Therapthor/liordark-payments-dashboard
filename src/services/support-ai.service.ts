@@ -19,7 +19,7 @@ import { findWholesalerById } from "../db/wholesaler.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { sniffImage } from "./product-media.service";
 import { suspiciousReason } from "./security.service";
-import { listReportableAccounts, reportClientProblem, requestClientCodesReset, type ReportableAccount } from "./support-reports.service";
+import { listReportableAccounts, reportClientProblem, type ReportableAccount } from "./support-reports.service";
 import { sendAccessCode } from "./access-recovery.service";
 import {
   costUsd, clientFor, credentialFailure, isCoolingDown, cleanBaseUrl, usageOf, newCredential, safeErr, sdk,
@@ -83,7 +83,7 @@ export const DEFAULT_KNOWLEDGE = `CÓMO FUNCIONA LIORDARK (liordark.com)
 - Cuenta completa: todos los perfiles para el cliente. Se pide por Soporte; una persona confirma disponibilidad y precio.
 - Renovar: en «Mis cuentas» aparece «Renovar» desde 10 días antes de vencer (los 30 días se suman a su fecha, no pierde días). Si ya venció o vence hoy, se compra una nueva. YouTube Premium no se renueva: cada ciclo es una compra nueva.
 - Avisos de vencimiento: por correo 3 días y 1 día antes (a las 6 am) y en la campanita 🔔. Sin correo registrado no llegan avisos: pedir que lo registre en «Mis cuentas».
-- Códigos de inicio de sesión: en el menú «Códigos» o aquí en el chat; 3 consultas por cuenta al día. Si se acaban, se pueden pedir más intentos (lo aprueba el equipo).
+- Códigos de inicio de sesión: en el menú «Códigos» ve todos los que llegaron en las últimas 24 horas y toca «Actualizar» para buscar nuevos, las veces que quiera (sin límite). También se pueden pedir aquí en el chat.
 - Garantía: todas las cuentas tienen garantía mientras estén vigentes; si fallan se reportan en Soporte y se reparan o se reemplazan.
 - Combos: el cliente puede armar su combo con descuento según cuántos servicios lleve.
 - Mayoristas: mayorista.liordark.com (membresía) para revender a precio mayorista.
@@ -108,7 +108,8 @@ export function supportConfig(): SupportConfig {
     enabled: getAdminSetting(K.enabled) !== "0",
     model: SUPPORT_MODELS.some(m => m.id === model) ? model : DEFAULT_MODEL,
     extra: getAdminSetting(K.extra) || "",
-    knowledge: getAdminSetting(K.knowledge) ?? DEFAULT_KNOWLEDGE,
+    // Texto guardado por el dueño antes de quitar el límite de códigos: se corrige esa línea.
+    knowledge: (getAdminSetting(K.knowledge) ?? DEFAULT_KNOWLEDGE).replace(/; 3 consultas por cuenta al día\.( Si se acaban, se pueden pedir más intentos \(lo aprueba el equipo\)\.)?/, ", sin límite: en «Códigos» ve los de las últimas 24 horas y toca «Actualizar»."),
     dailyCap: getAdminSetting(K.dailyCap) !== null && Number.isFinite(cap) && cap >= 0 ? cap : DEFAULT_DAILY_CAP,
   };
 }
@@ -393,14 +394,8 @@ const TOOLS: Anthropic.Tool[] = [
   } as Anthropic.Tool,
   {
     name: "get_login_code",
-    description: "Busca el código de inicio de sesión de UNA cuenta vigente de este cliente (ref A…) y le muestra en el chat un cuadro donde el código aparece solo cuando llega (mismo límite que «Códigos»: 3 consultas por cuenta al día). Tú nunca ves ni escribes el código. Si la cuenta no tiene códigos automáticos o ya usó sus consultas, te lo dice.",
+    description: "Busca el código de inicio de sesión de UNA cuenta vigente de este cliente (ref A…) y le muestra en el chat un cuadro donde el código aparece solo cuando llega (sin límite por día). Tú nunca ves ni escribes el código. Si la cuenta no tiene códigos automáticos, te lo dice.",
     input_schema: { type: "object", properties: { account_ref: { type: "string", description: "Referencia A… de list_my_accounts" } }, required: ["account_ref"], additionalProperties: false },
-    strict: true,
-  } as Anthropic.Tool,
-  {
-    name: "request_more_codes",
-    description: "Cuando get_login_code dice que ya usó sus 3 consultas de hoy de esa cuenta (A…): pide al equipo que le restablezca los intentos. Le avisamos por la campanita cuando esté listo.",
-    input_schema: { type: "object", properties: { account_ref: { type: "string" } }, required: ["account_ref"], additionalProperties: false },
     strict: true,
   } as Anthropic.Tool,
   {
@@ -569,23 +564,11 @@ async function runTool(name: string, input: any, ctx: Ctx): Promise<{ result: un
       }
       const r = openClientCodeLink(mine.phone, ca.accountId);
       if (!r.ok) {
-        note(`Pidió código: ${a.platformTag} — ${r.status === 429 ? "sin consultas hoy" : "no disponible"}`);
-        return { result: { ok: false, error: r.status === 429 ? "Ya usó sus 3 consultas de hoy para esta cuenta (mañana se renuevan). Díselo; si es urgente, llama a handoff_to_human." : r.message } };
+        note(`Pidió código: ${a.platformTag} — no disponible`);
+        return { result: { ok: false, error: r.message } };
       }
       note(`Buscó el código: ${a.platformTag} (${a.email})`, { card: "code", token: r.token, platform: a.platformTag, email: a.email });
-      return { result: { ok: true, entregado: true, consultas_restantes_hoy: r.remaining, mensaje: "El cuadro del código ya está en el chat: se busca solo y aparece ahí (suele tardar 1 a 2 minutos). Dile que lo espere en el cuadro y que use ese código en la plataforma. No escribas ningún código tú." } };
-    }
-    if (name === "request_more_codes") {
-      const mine = myAccounts(chat);
-      if (!mine) return { result: NEED_LOGIN, isError: true };
-      const a = pickAccount(mine, input?.account_ref);
-      const ca = a ? codesAccountOf(mine, a) : null;
-      if (!a || !ca) return { result: { ok: false, error: "Esa cuenta no tiene códigos automáticos o la referencia no existe. Llama a list_my_accounts." }, isError: true };
-      const r = requestClientCodesReset(mine.phone, ca.accountId);
-      if (!r.ok) return { result: { ok: false, error: r.message } };
-      emitDashboardEvent({ type: "support_report", id: r.ticket.id, platform: r.ticket.platform });
-      note(`Pidió más intentos de códigos: ${a.platformTag} (${a.email})`, { ticketId: r.ticket.id });
-      return { result: { ok: true, mensaje: "Pedido enviado. Dile que le avisaremos por la campanita 🔔 cuando tenga sus intentos de nuevo." } };
+      return { result: { ok: true, entregado: true, mensaje: "El cuadro del código ya está en el chat: se busca solo y aparece ahí (suele tardar 1 a 2 minutos). Dile que lo espere en el cuadro y que use ese código en la plataforma. No escribas ningún código tú." } };
     }
     if (name === "report_account_problem") {
       const mine = myAccounts(chat);
@@ -760,7 +743,7 @@ function systemPrompt(chat: SupportChat, extra: string): string {
     ``,
     `CRITERIO (piensa antes de responder): 1) entiende qué necesita; 2) verifica con tus herramientas (no supongas); 3) resuelve con la herramienta correcta; 4) confirma en una frase qué hiciste y qué sigue. Si algo no cuadra (datos que no coinciden con sus cuentas, una captura que no entiendes, pide algo que tus herramientas no hacen, insiste en una excepción, reembolsos, cambios de plan o cuentas completas) o después de 2 intentos no lo resuelves: NO improvises, llama a handoff_to_human con tu «resumen para Manguito»: 1 a 3 frases (máx. 400 letras) que digan quién es, qué necesita, qué servicio o correo de cuenta, qué ya intentaste y qué falta. El dueño lo lee antes de contestar, así que no hace falta que repita todo el chat.`,
     ``,
-    `SESIÓN DEL CLIENTE: ${logged ? "SÍ inició sesión: puedes ver sus cuentas con list_my_accounts y usar report_no_subscription, report_account_problem, get_login_code, request_more_codes y offer_renewal_or_purchase." : "NO inició sesión: no puedes ver sus cuentas. Si su tema es sobre una cuenta suya (códigos, no entra, le falta algo, renovar, vencimientos), NO le pidas correo ni celular: llama a show_login_button y dile que entre; al entrar, este mismo chat sigue. Solo si dice que NO puede entrar a la tienda usa send_access_recovery."}`,
+    `SESIÓN DEL CLIENTE: ${logged ? "SÍ inició sesión: puedes ver sus cuentas con list_my_accounts y usar report_no_subscription, report_account_problem, get_login_code y offer_renewal_or_purchase." : "NO inició sesión: no puedes ver sus cuentas. Si su tema es sobre una cuenta suya (códigos, no entra, le falta algo, renovar, vencimientos), NO le pidas correo ni celular: llama a show_login_button y dile que entre; al entrar, este mismo chat sigue. Solo si dice que NO puede entrar a la tienda usa send_access_recovery."}`,
     TOPIC_HINTS[chat.topic] ? `CONTEXTO: ${TOPIC_HINTS[chat.topic]}` : "",
     ``,
     `CONOCIMIENTO: vendemos perfiles y cuentas de streaming y apps (planes por meses), combos y un programa de mayoristas. Para precios, planes, stock, qué incluye cada servicio (ej. si un Disney trae ESPN), perfiles vs cuentas completas o mayoristas: llama a get_store_catalog y responde SOLO con esos datos. Si el dato no está, dilo con honestidad y ofrece pasar con una persona. Los precios de mayorista solo se dan a quien pregunta por revender o ser mayorista.`,
@@ -768,7 +751,7 @@ function systemPrompt(chat: SupportChat, extra: string): string {
     `FLUJOS:`,
     `0) Siempre sigue el hilo: recuerda de qué venía hablando el cliente. Si una acción dice «El cliente inició sesión», retoma ese mismo tema llamando a list_my_accounts (no vuelvas a saludar).`,
     `1) «Mi cuenta no tiene suscripción» (dice que no hay suscripción, pide pagar o muestra esa pantalla): llama a list_my_accounts, pregunta cuál de SUS cuentas es mostrando servicio y correo («¿Es la de Netflix con el correo …?»). Cuando confirme, llama a report_no_subscription. Luego dile que un administrador la revisará y que le avisaremos en la campanita 🔔 y por correo, despídete y llama a close_chat («resuelto»). Si la herramienta dice que ya hay un reporte abierto, díselo con amabilidad: ya está en revisión.`,
-    `2) No puede entrar a una plataforma de streaming (ej. Netflix): pídele una captura del paso donde se queda y guíalo brevemente según lo que veas. Si necesita un código: ubica su cuenta con list_my_accounts, pregunta «¿Es este el correo …?» mostrando el correo de su lista y, cuando confirme, llama a get_login_code: el código le aparece solo en un cuadro del chat (3 consultas por cuenta al día). Si la cuenta no tiene códigos automáticos, díselo con amabilidad y ofrece pasar con una persona; si ya no le quedan consultas hoy, ofrece pedir más intentos (request_more_codes). Si la contraseña no funciona, lo sacaron o su perfil está ocupado/borrado: pide una captura, confirma la cuenta y crea el reporte con report_account_problem. Si es «código de acceso temporal», la TV dice «algo salió mal», errores de hogar/«Hogar de Netflix», o no tienes claro qué pasa: llama a handoff_to_human con un resumen corto.`,
+    `2) No puede entrar a una plataforma de streaming (ej. Netflix): pídele una captura del paso donde se queda y guíalo brevemente según lo que veas. Si necesita un código: ubica su cuenta con list_my_accounts, pregunta «¿Es este el correo …?» mostrando el correo de su lista y, cuando confirme, llama a get_login_code: el código le aparece solo en un cuadro del chat (sin límite; en el menú «Códigos» también ve los de las últimas 24 horas). Si la cuenta no tiene códigos automáticos, díselo con amabilidad y ofrece pasar con una persona. Si la contraseña no funciona, lo sacaron o su perfil está ocupado/borrado: pide una captura, confirma la cuenta y crea el reporte con report_account_problem. Si es «código de acceso temporal», la TV dice «algo salió mal», errores de hogar/«Hogar de Netflix», o no tienes claro qué pasa: llama a handoff_to_human con un resumen corto.`,
     `3) Cuentas, vencimientos y compras (con sesión, usa list_my_accounts):`,
     `   - No tiene ninguna cuenta (ni vigente ni vencida) o la que menciona no está en su lista: díselo con amabilidad e invítalo a comprar; si sabes qué servicio quiere, llama a show_product.`,
     `   - Menciona una cuenta VENCIDA (aparece en «vencidas» V…): avísale que esa cuenta venció el día que indica y que ya no se puede renovar; llama a offer_renewal_or_purchase con su V… para mostrarle el cuadro de compra.`,
