@@ -22,6 +22,8 @@ import {
 } from "../db/pending-assignments.repository";
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { isBrainPlatform, isRotatePlatform, isSingleBrainPlatform, alignRank, recordGift } from "../db/brain-platforms";
+import { fitInfo } from "../db/best-fit";
+import { SHARE_MAX_DAYS, SHORT_MAX_EXTRA_DAYS, findShareHost, addSharedClient } from "../db/share-host";
 import { markProviderRenewed } from "./brain.service";
 import { db } from "../db/db";
 import { logRenewalHistory } from "../db/renewal-history.repository";
@@ -415,13 +417,20 @@ function ddmm(dateISO: string): string {
  *  su plataforma con cupo libre. Cada uno va a la cuenta con cupo que vence
  *  antes pero igual le dura lo suficiente (ver minTargetExpiry): así las
  *  cuentas más largas quedan para quien las necesita. Los que no entran
- *  siguen pendientes, con el motivo. */
+ *  siguen pendientes, con el motivo.
+ *  Clientes de pocos días (≤ 5, plataformas del cerebro): van al final y no
+ *  gastan lugar de una cuenta larga — comparten el perfil de otro cliente. */
 export const assignPendingClients = db.transaction((): AssignPendingResult => {
   const today = limaTodayISO();
   const result: AssignPendingResult = { assigned: 0, stillPending: 0, assignedList: [], notPlaced: [] };
   const slotsByPlatform = new Map<string, { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean; dropping: boolean }[]>();
   const tomorrow = addDaysISO(today, 1);
-  const pending = [...listPendingAssignments()].sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.id - y.id);
+  const isAligned = (platform: string) => isBrainPlatform(platform) && !isRotatePlatform(platform) && !isSingleBrainPlatform(platform);
+  const isShort = (p: { platform: string; expiresAt: string }) => isAligned(p.platform) && p.expiresAt <= addDaysISO(today, SHARE_MAX_DAYS);
+  // Primero los de más días (los más antiguos antes); al final los de pocos días, del que más le queda al que menos
+  // (si uno tiene que tomar un lugar, el siguiente lo comparte con él).
+  const pending = [...listPendingAssignments()].sort((x, y) => Number(isShort(x)) - Number(isShort(y))
+    || (isShort(x) ? y.expiresAt.localeCompare(x.expiresAt) : 0) || x.createdAt.localeCompare(y.createdAt) || x.id - y.id);
 
   for (const pend of pending) {
     let slots = slotsByPlatform.get(pend.platform);
@@ -437,7 +446,26 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
     // Cerebro (cuentas de perfiles que se renuevan): la cuenta destino tiene que durar
     // hasta la fecha del cliente (o estar marcada para renovar), y se prefiere
     // la que mejor le cae a su ciclo (regalo de hasta 3 días, nunca se quitan días).
-    const aligned = isBrainPlatform(pend.platform) && !isRotatePlatform(pend.platform) && !isSingleBrainPlatform(pend.platform);
+    const aligned = isAligned(pend.platform);
+    const short = isShort(pend);
+    if (short && pend.expiresAt < today) {
+      // Ya terminó: darle un lugar sería regalar una cuenta. Si venía de otra cuenta (cerebro), se cierra solo.
+      if (pend.fromEmail) markPendingAssigned(pend.id, null);
+      else result.notPlaced.push({ ...base, reason: `Su fecha ya pasó (${ddmm(pend.expiresAt)})` });
+      continue;
+    }
+    if (short) {
+      const extra = (t: (typeof slots)[number]) => fitInfo(pend.platform, { accountId: t.id, providerDate: t.expiresAt, inUse: true, renewing: t.renewing }, pend.expiresAt, today);
+      const good = slots.some(t => { if (t.free <= 0 || t.dropping) return false; const f = extra(t); return f.covers && !f.isNew && (f.excessDays ?? Infinity) <= SHORT_MAX_EXTRA_DAYS; });
+      const host = good ? null : findShareHost(pend.platform, pend.expiresAt, pend.clientPhone);
+      if (host) {
+        addSharedClient(host, { clientPhone: pend.clientPhone, wholesalerId: pend.wholesalerId, expiresAt: pend.expiresAt, fromEmail: pend.fromEmail });
+        markPendingAssigned(pend.id, host.accountId);
+        notifyNewAccount(pend.clientPhone, pend.wholesalerId, pend.platform, host.accountId, pend.expiresAt);
+        result.assignedList.push({ ...base, accountId: host.accountId, accountEmail: host.email, accountExpiresAt: host.expiresAt });
+        continue;
+      }
+    }
 
     let placed: { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean; dropping: boolean } | null = null;
     let placedDate = pend.expiresAt;
@@ -452,13 +480,14 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
         if (fits.length === 0) fits = slots.filter(t => t.free > 0 && !t.dropping && (!t.expiresAt || t.expiresAt > tomorrow));
         // sort estable: el orden de antes (la que vence antes) queda como desempate
         target = fits.map((t, i) => ({ t, i, fit: alignRank(pend.expiresAt, t.expiresAt) }))
-          .sort((x, y) => x.fit.rank - y.fit.rank || x.i - y.i)[0]?.t;
+          // Pocos días: la que vence antes (nunca la nueva si hay otra).
+          .sort((x, y) => (short ? 0 : x.fit.rank - y.fit.rank) || x.i - y.i)[0]?.t;
       } else {
         target = slots.find(t => t.free > 0 && (!t.expiresAt || t.expiresAt >= need));
       }
       if (!target) break;
       const fit = aligned ? alignRank(pend.expiresAt, target.expiresAt) : null;
-      const date = fit && fit.gift > 0 && fit.date ? fit.date : pend.expiresAt;
+      const date = !short && fit && fit.gift > 0 && fit.date ? fit.date : pend.expiresAt;
       const profileId = assignClientToFreeProfile({
         accountId: target.id, clientPhone: pend.clientPhone, wholesalerId: pend.wholesalerId, expiresAt: date,
       });

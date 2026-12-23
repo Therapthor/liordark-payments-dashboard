@@ -51,7 +51,7 @@ export function countPendingAssignments(): number {
   return (db.prepare(`SELECT COUNT(*) AS n FROM pending_account_assignments WHERE assigned_at IS NULL`).get() as { n: number }).n;
 }
 
-export function markPendingAssigned(id: number, accountId: number): void {
+export function markPendingAssigned(id: number, accountId: number | null): void {
   db.prepare(`
     UPDATE pending_account_assignments SET assigned_at = datetime('now'), assigned_account_id = ? WHERE id = ?
   `).run(accountId, id);

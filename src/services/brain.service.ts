@@ -6,6 +6,7 @@ import {
   alignRank, recordGift, daysBetweenISO,
 } from "../db/brain-platforms";
 import { pickBestFit, fitInfo } from "../db/best-fit";
+import { SHARE_MAX_DAYS, SHORT_MAX_EXTRA_DAYS } from "../db/share-host";
 import { refreshAutoFloors, planFloorDays, listFloorInfos, usesSellFloor, type FloorInfo } from "../db/sell-floor";
 import { listPlatforms } from "../db/access.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
@@ -44,8 +45,7 @@ const LAST_CALL_HOUR_LIMA = 21;
 const RESERVE_MIN = 2;           // perfiles libres mínimos por plataforma para ventas nuevas
 const PROVIDER_PERIOD_DAYS = 30;
 // Regla del dueño: a un cliente al que le quedan pocos días (≤ 5) no se le gasta un perfil de cuenta nueva:
-// comparte el perfil de otro cliente en una cuenta usada hasta que termine su suscripción.
-const SHARE_MAX_DAYS = 5;
+// comparte el perfil de otro cliente hasta que termine su suscripción (límites en db/share-host.ts).
 const REARRANGE_DAYS = 3; // «reacomodo»: mudanzas de los últimos 3 días
 
 type Policy = "normal" | "renewOnly" | "rotate";
@@ -266,9 +266,10 @@ function freeExpired(p: Prof, u: Unit): void {
 
 // ── Perfiles compartidos (pocos días) ──
 
-/** Anfitrión: perfil OCUPADO de una cuenta USADA (no nueva) que cubre la fecha del cliente. */
+/** Anfitrión: perfil OCUPADO que cubre la fecha del cliente. De una cuenta USADA; con
+ *  `anyAccount`, también de una nueva (compartir no gasta lugares). */
 function findHost(platform: string, p: Prof, from: Unit, units: Unit[], dropList: Set<Unit>, renewList: Set<Unit>,
-  today: string, tomorrow: string, dayAfter: string): { host: Prof; unit: Unit } | null {
+  today: string, tomorrow: string, dayAfter: string, anyAccount = false): { host: Prof; unit: Unit } | null {
   if (!p.date) return null;
   let best: { host: Prof; unit: Unit; k1: number; k2: number } | null = null;
   for (const t of units) {
@@ -276,7 +277,7 @@ function findHost(platform: string, p: Prof, from: Unit, units: Unit[], dropList
     // Misma regla que el resto de mudanzas: nunca a una que vence pronto sin renovar.
     if (!(t.providerDate > dayAfter || (renewList.has(t) && t.providerDate > tomorrow))) continue;
     const fit = fitInfo(platform, { accountId: t.id, providerDate: t.providerDate, inUse: true, renewing: renewList.has(t) }, p.date, today);
-    if (fit.isNew || !fit.covers) continue;
+    if ((fit.isNew && !anyAccount) || !fit.covers) continue;
     for (const h of t.profiles) {
       if (h.sharedOf !== null || h.clientPhone === "" || !h.date || h.date < p.date) continue;
       if (t.shared.some(x => x.sharedOf === h.id)) continue; // máximo 1 compartido por anfitrión
@@ -453,11 +454,14 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
       const bestUnit = pickBestFit(platform, cands, p.date, today)?.unit;
       const bestQ = bestUnit ? bestUnit.profiles.filter(isFree).sort((x, y) => (Number(x.pinPending) - Number(y.pinPending)) || x.slot - y.slot)[0] : undefined;
       const pick = bestUnit && bestQ ? { q: bestQ, t: bestUnit } : undefined;
-      // Pocos días (≤ 5) y el mejor destino es una cuenta NUEVA (o no hay): comparte el perfil de otro cliente en una cuenta usada.
+      // Pocos días (≤ 5) y al mejor destino le sobran muchos (o no hay): comparte el perfil de otro cliente.
+      // Primero en una cuenta usada; si el lugar era de una cuenta nueva (vendible), en cualquiera.
       const left = daysLeftOf(p, today);
-      const destNew = !!bestUnit && fitInfo(platform, cands.find(c => c.unit === bestUnit)!, p.date, today).isNew;
-      if ((!pick || destNew) && left !== null && left <= SHARE_MAX_DAYS) {
-        const h = findHost(platform, p, u, units, dropList, renewList, today, tomorrow, dayAfter);
+      const destFit = bestUnit ? fitInfo(platform, cands.find(c => c.unit === bestUnit)!, p.date, today) : null;
+      const tooLong = !!destFit && (destFit.isNew || (destFit.excessDays ?? Infinity) > SHORT_MAX_EXTRA_DAYS);
+      if ((!pick || tooLong) && left !== null && left <= SHARE_MAX_DAYS && u.policy === "normal") {
+        const h = findHost(platform, p, u, units, dropList, renewList, today, tomorrow, dayAfter)
+          ?? (!pick || destFit?.isNew ? findHost(platform, p, u, units, dropList, renewList, today, tomorrow, dayAfter, true) : null);
         if (h) {
           const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
           shareClient(p, u, h.host, h.unit);
@@ -495,7 +499,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     }
 
     // 3b) «Reacomodo»: clientes que el cerebro mudó en los últimos 3 días a una cuenta NUEVA y les
-    // quedan ≤ 5 días → pasan a compartir perfil en una cuenta usada (si hay anfitrión; si no, se quedan).
+    // quedan ≤ 5 días → pasan a compartir perfil en otra cuenta (si hay anfitrión; si no, se quedan).
     const sinceMs = Date.now() - REARRANGE_DAYS * 86400e3;
     for (const t of units) {
       if (t.policy !== "normal" || !t.hasProfiles || !t.providerDate) continue;
@@ -507,7 +511,8 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
         const left = daysLeftOf(p, today);
         if (left === null || left > SHARE_MAX_DAYS) continue;
         if (!fitInfo(platform, { accountId: t.id, providerDate: t.providerDate, inUse: true, renewing: renewList.has(t) }, p.date, today).isNew) continue;
-        const h = findHost(platform, p, t, units, dropList, renewList, today, tomorrow, dayAfter);
+        const h = findHost(platform, p, t, units, dropList, renewList, today, tomorrow, dayAfter)
+          ?? findHost(platform, p, t, units, dropList, renewList, today, tomorrow, dayAfter, true);
         if (!h) continue;
         const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
         shareClient(p, t, h.host, h.unit);
