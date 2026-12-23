@@ -26,6 +26,8 @@ export function codesUrlForProfile(profileId: number | null | undefined): string
     if (!profile || profile.wholesalerId !== null) return "";
     const account = getAccountById(profile.accountId);
     if (!account) return "";
+    // Con «🔑 Código» apagado en esa cuenta el enlace abriría en «venció»: mejor no mandarlo.
+    if (!clientCodesAccounts(profile.clientPhone).some(a => a.accountId === account.id)) return "";
     return makeCodePanelUrl(profile.clientPhone, account.id, account.platform).url ?? "";
   } catch { return ""; }
 }

@@ -2949,7 +2949,7 @@
     if (isValidEmail(e)) saveUsedEmails([e, ...usedEmails().filter(x => x !== e)]);
   }
   function paintUsedEmails() {
-    document.getElementById("guest-usados").innerHTML = usedEmails().map(e => `<div><button type="button" data-usar="${escapeHtml(e)}"><span><small>Usado antes</small>${escapeHtml(e)}</span><i>Pagar</i></button><button type="button" class="es-olvida" data-olvida="${escapeHtml(e)}" aria-label="Quitar ${escapeHtml(e)}">✕</button></div>`).join("");
+    document.getElementById("guest-usados").innerHTML = usedEmails().map(e => `<div><button type="button" data-usar="${escapeHtml(e)}"><span><small>Usado antes</small>${escapeHtml(e)}</span><i>Usar</i></button><button type="button" class="es-olvida" data-olvida="${escapeHtml(e)}" aria-label="Quitar ${escapeHtml(e)}">✕</button></div>`).join("");
   }
   let guestCtx = null;       // { kind: platform|combo|armado, id, platforms, months, clientEmail, clientPassword, expected, platformLabel, price, image }
   let guestTypoAsked = false;

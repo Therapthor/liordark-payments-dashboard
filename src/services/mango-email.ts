@@ -69,6 +69,14 @@ export function infoBox(rowsHtml: string, head?: { title: string; tag?: string; 
   </table>`;
 }
 
+/** Botón dentro del correo (el principal, verde, va aparte en `cta`). */
+export function actionButton(label: string, url: string): string {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 16px;"><tr>
+    <td align="center" bgcolor="${MANGO.band}" style="background: ${MANGO.band}; border-radius: 14px;">
+      <a href="${esc(url)}" style="display: block; padding: 15px 16px; font-family: ${FONT}; font-size: 16px; font-weight: bold; color: ${MANGO.ink}; text-decoration: none;">${esc(label)}</a>
+    </td></tr></table>`;
+}
+
 /** Código de 4 dígitos en cajas grandes separadas. */
 export function codeBoxes(code: string): string {
   const cells = String(code).split("").map(d => `<td width="64" align="center" style="width: 64px; background: ${MANGO.soft}; border: 2px solid ${MANGO.band}; border-radius: 14px; padding: 14px 0; font-family: ${MONO}; font-size: 34px; line-height: 38px; font-weight: bold; color: ${MANGO.ink};">${esc(d)}</td>`)

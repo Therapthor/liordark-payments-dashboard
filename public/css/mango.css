@@ -934,6 +934,36 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
 .connector-dot { background: #8C7556; }
 .connector-dot--ok { background: #5FD394; box-shadow: none; }
 .connector-dot--warn { background: var(--mp-mango); box-shadow: none; }
+/* Saldo de Claude, ChatGPT y Gemini: una barrita por IA; al tocarla se anota el saldo. */
+.ai-bal { display: grid; gap: 4px; }
+.ai-bal[hidden], .ai-bal form[hidden] { display: none; }
+.mp-status .ai-bal { margin-top: 2px; padding-top: 9px; border-top: 1px solid rgba(255, 248, 236, 0.12); }
+.ai-bal-t { margin: 0; font-size: 11.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #BFA888; }
+.ai-bal-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 8px; width: 100%; padding: 6px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ai-bal-row b { font-size: 13px; font-weight: 700; }
+.ai-bal-row span { font-size: 12.5px; font-weight: 700; color: #CDB89A; font-variant-numeric: tabular-nums; }
+.ai-bal-bar { grid-column: 1 / -1; height: 6px; border-radius: 99px; background: rgba(255, 248, 236, 0.14); overflow: hidden; }
+.ai-bal-bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #3FBF7F, #7FE3AE); transition: width .8s cubic-bezier(.22, 1, .36, 1); }
+.ai-bal .is-mid .ai-bal-bar i { background: linear-gradient(90deg, #F2A71B, #FFD465); }
+.ai-bal .is-low .ai-bal-bar i { background: linear-gradient(90deg, #E8552D, #FF9A76); }
+.ai-bal .is-low .ai-bal-row span { color: #FFB59C; }
+.ai-bal .is-none .ai-bal-row span { color: var(--mp-mango); }
+.ai-bal form { display: grid; gap: 8px; padding: 4px 0 10px; }
+.ai-bal label { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; }
+.ai-bal input { width: 100%; min-width: 0; padding: 9px 12px; border: 0; border-radius: 12px; background: #FFF8EC; color: #2B1B10; font: inherit; font-size: 16px; font-weight: 700; }
+.ai-bal form div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ai-bal form button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--mp-mango); color: #2B1B10; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.ai-bal form a { padding: 9px 0; font-size: 13px; font-weight: 700; color: inherit; }
+.ai-bal form p { margin: 0; font-size: 12.5px; } .ai-bal form p:empty { display: none; }
+.ai-bal.is-claro { padding: 12px 16px; }
+.ai-bal.is-claro .ai-bal-t { color: #7A6346; }
+.ai-bal.is-claro .ai-bal-row { min-height: 44px; } .ai-bal.is-claro .ai-bal-row b { font-size: 14.5px; font-weight: 800; }
+.ai-bal.is-claro .ai-bal-row span { font-size: 13px; color: #6B5437; }
+.ai-bal.is-claro .is-low .ai-bal-row span { color: var(--mp-danger-ink); }
+.ai-bal.is-claro .is-none .ai-bal-row span { color: #8A5A00; }
+.ai-bal.is-claro .ai-bal-bar { background: #F1E6D3; }
+.ai-bal.is-claro input { background: #F6EFE4; }
+@media (prefers-reduced-motion: reduce) { .ai-bal-bar i { transition: none; } }
 .mp-status-stock { margin-top: 2px; padding-top: 9px; border-top: 1px solid rgba(255, 248, 236, 0.12); }
 .mp-status .dock-stock-list { gap: 5px; }
 .mp-status .dock-stock-list:not(:empty)::before {

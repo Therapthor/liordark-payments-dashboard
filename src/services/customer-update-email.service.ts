@@ -3,7 +3,8 @@ import { findCustomerByPhone, welcomePending, markWelcomeSent, type Customer } f
 import { getCatalogProductByPlatform } from "../db/catalog.repository";
 import { sendEmail, type EmailKind } from "./email.service";
 import { htmlToText } from "./email-text";
-import { mangoEmail, infoBox, infoRows, para, note, codeBoxes, esc, STORE_URL, type MangoTone } from "./mango-email";
+import { codesUrlForProfile } from "./code-panel.service";
+import { mangoEmail, infoBox, infoRows, para, note, actionButton, codeBoxes, esc, STORE_URL, type MangoTone } from "./mango-email";
 
 // ─────────────────────────────────────────────────────────────
 // CORREOS AL CLIENTE (diseño Mango Pro, ver mango-email.ts) — solo a quien
@@ -83,7 +84,7 @@ function messageBody(message: string): string {
   return texts.map(t => para(esc(t))).join("") + (rows.length ? infoBox(infoRows(rows)) : "");
 }
 
-export function updateEmailHtml(type: UpdateEmailType, platform: string, message: string): string {
+export function updateEmailHtml(type: UpdateEmailType, platform: string, message: string, codesUrl = ""): string {
   const h = heading(type, message);
   return mangoEmail({
     preheader: `${h.title} · ${platformTitle(platform)}`,
@@ -92,7 +93,7 @@ export function updateEmailHtml(type: UpdateEmailType, platform: string, message
     intro: h.intro,
     tone: h.tone,
     icon: h.icon,
-    body: messageBody(message),
+    body: messageBody(message) + codesButton(platform, codesUrl),
     cta: type === "manguito" ? { label: "Abrir Manguito Pro", url: STORE_URL + "manguito/" } : { label: "Ver mis cuentas", url: STORE_URL },
   });
 }
@@ -104,12 +105,15 @@ function updateEmailKind(type: UpdateEmailType, message: string): EmailKind {
 }
 
 /** Manda el correo si el cliente tiene uno guardado. Nunca lanza error. */
-export async function emailCustomerUpdate(clientPhone: string, type: UpdateEmailType, platform: string, message: string): Promise<void> {
+export async function emailCustomerUpdate(clientPhone: string, type: UpdateEmailType, platform: string, message: string, accountEmail = ""): Promise<void> {
   try {
     const customer = findCustomerByPhone(clientPhone);
     const to = customer?.email?.trim();
     if (!to || !message.trim()) return;
-    await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message), { kind: updateEmailKind(type, message) });
+    // Renovada o cambiada: el botón de sus códigos, igual que al comprar.
+    const codesUrl = accountEmail && (type === "renewed" || type === "account_replaced") ? deliveredAccount(clientPhone, platform, accountEmail)?.codesUrl ?? "" : "";
+    await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message, codesUrl), { kind: updateEmailKind(type, message) });
+    if (type === "activation" && customer) await sendWelcomeEmail(customer); // compró Canva, Gemini o YouTube como cliente nuevo
   } catch (err: any) {
     console.error("⚠️ correo de novedades al cliente:", err?.message);
   }
@@ -142,12 +146,13 @@ export async function emailSupportChatReply(clientPhone: string, text: string): 
 
 export type DeliveredAccount = {
   platform: string; email: string; password: string; profileName: string; pin: string; expiresAt: string | null;
+  /** Bandeja de códigos de esa cuenta, sin iniciar sesión ("" si no usa códigos). */ codesUrl: string;
 };
 
 function deliveredAccount(phone: string, platform: string, accountEmail: string): DeliveredAccount | null {
   const d9 = String(phone || "").replace(/\D/g, "").slice(-9);
   const r = db.prepare(`
-    SELECT a.platform AS platform, a.email AS email, a.password AS password, a.has_profiles AS hp, a.pin_mode AS pinMode,
+    SELECT p.id AS profileId, a.platform AS platform, a.email AS email, a.password AS password, a.has_profiles AS hp, a.pin_mode AS pinMode,
            p.profile_name AS profileName, p.pin AS pin, COALESCE(p.expires_override, a.expires_at) AS expiresAt
     FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
     WHERE substr(p.client_phone, -9) = ? AND upper(a.platform) = upper(?) AND lower(a.email) = lower(?)
@@ -159,43 +164,38 @@ function deliveredAccount(phone: string, platform: string, accountEmail: string)
     profileName: r.hp ? (r.profileName || "") : "",
     pin: r.pinMode && r.pin ? String(r.pin) : "",
     expiresAt: r.expiresAt ?? null,
+    codesUrl: codesUrlForProfile(r.profileId),
   };
 }
 
-/** welcome: primera compra de alguien que todavía no recibió la bienvenida
- *  (ej. entró por un link de venta): el mismo correo la incluye. */
-export function purchaseEmail(accounts: DeliveredAccount[], welcome?: { phone: string }): { subject: string; html: string } {
+const codesButton = (platform: string, url: string): string => url ? actionButton(`🔑 Ver códigos de ${platformTitle(platform)}`, url) : "";
+
+export function purchaseEmail(accounts: DeliveredAccount[]): { subject: string; html: string } {
   const many = accounts.length > 1;
   const names = accounts.map(a => platformTitle(a.platform));
-  const subject = welcome
-    ? `🥭 ¡Bienvenido a Manguitope! ${many ? "Tus cuentas están listas" : `Tu cuenta de ${names[0]} está lista`}`
-    : many ? `🎉 ¡Tus cuentas están listas! (${names.join(", ")})` : `🎉 ¡Tu cuenta de ${names[0]} está lista!`;
   const boxes = accounts.map(a => infoBox(infoRows([
     { label: "Correo", value: a.email },
     { label: "Contraseña", value: a.password },
     { label: "Perfil", value: a.profileName },
     { label: "PIN del perfil", value: a.pin, mono: true },
-  ]), { title: platformTitle(a.platform), tag: a.expiresAt ? `Vence ${ddmmyyyy(a.expiresAt)}` : "" })).join("");
+  ]), { title: platformTitle(a.platform), tag: a.expiresAt ? `Vence ${ddmmyyyy(a.expiresAt)}` : "" }) + codesButton(a.platform, a.codesUrl)).join("");
   const html = mangoEmail({
     tone: "leaf",
-    icon: welcome ? "🥭" : "🎉",
-    preheader: welcome ? "Gracias por tu primera compra: aquí están tus datos de acceso." : `Tus datos de acceso de ${names.join(", ")}`,
-    kicker: welcome ? "Bienvenido · Compra confirmada" : "Compra confirmada",
-    title: welcome ? "¡Bienvenido a Manguitope! 🎉" : many ? "¡Tus cuentas están listas! 🎉" : "¡Tu cuenta está lista! 🎉",
-    intro: welcome
-      ? "Gracias por tu primera compra. Estos son tus datos de acceso; también los tienes siempre en «Mis cuentas»."
-      : "Gracias por tu compra. Estos son tus datos de acceso; también los tienes siempre en «Mis cuentas».",
+    icon: "🎉",
+    preheader: `Tus datos de acceso de ${names.join(", ")}`,
+    kicker: "Compra confirmada",
+    title: many ? "¡Tus cuentas están listas! 🎉" : "¡Tu cuenta está lista! 🎉",
+    intro: "Gracias por tu compra. Estos son tus datos de acceso; también los tienes siempre en «Mis cuentas».",
     body: boxes +
+      (accounts.some(a => a.codesUrl) ? note("🔑 ¿Te pide un código al entrar? Toca <b>Ver códigos</b>: ahí aparece apenas llega, sin iniciar sesión. No compartas ese botón.") : "") +
       (accounts.some(a => a.pin) ? note("🔐 El <b>PIN del perfil</b> es para entrar a tu perfil. No lo compartas con nadie.") : "") +
-      note("💡 Usa solo tu perfil y no cambies la contraseña de la cuenta. Si algo no funciona, repórtalo en <b>Soporte</b> dentro de la tienda y lo resolvemos.") +
-      (welcome ? infoBox(infoRows([
-        { label: "Entras con", value: "Tu correo y un código de 4 dígitos" },
-        { label: "Tus cuentas", value: isInternalPhone(welcome.phone) ? "Unidas a tu correo" : `Unidas a tu celular ${maskPhone(welcome.phone)}` },
-      ]), { title: "Tu acceso a la tienda" }) +
-        note("Cada vez que entres te mandamos un código a este correo. Si cambias de correo, avísanos desde la tienda.") : ""),
+      note("💡 Usa solo tu perfil y no cambies la contraseña de la cuenta. Si algo no funciona, repórtalo en <b>Soporte</b> dentro de la tienda y lo resolvemos."),
     cta: { label: "Ver mis cuentas", url: STORE_URL },
   });
-  return { subject, html };
+  return {
+    subject: many ? `🎉 ¡Tus cuentas están listas! (${names.join(", ")})` : `🎉 ¡Tu cuenta de ${names[0]} está lista!`,
+    html,
+  };
 }
 
 // Una compra con varias cuentas (combo) avisa varias veces seguidas: se
@@ -229,11 +229,9 @@ async function flushPurchase(key: string): Promise<void> {
       .map(i => deliveredAccount(entry.phone, i.platform, i.email))
       .filter((a): a is DeliveredAccount => !!a);
     if (!accounts.length) return;
-    // Primera compra sin bienvenida todavía: va dentro de este correo.
-    const welcome = customer && welcomePending(customer.id) ? { phone: customer.phone } : undefined;
-    const { subject, html } = purchaseEmail(accounts, welcome);
-    const sent = await sendEmail(to, subject, html, { kind: "purchase" });
-    if (sent && welcome && customer) markWelcomeSent(customer.id);
+    const { subject, html } = purchaseEmail(accounts);
+    await sendEmail(to, subject, html, { kind: "purchase" });
+    if (customer) await sendWelcomeEmail(customer); // cliente nuevo: su bienvenida, aparte y una sola vez
   } catch (err: any) {
     console.error("⚠️ correo de compra:", err?.message);
   }
@@ -243,19 +241,19 @@ async function flushPurchase(key: string): Promise<void> {
 
 export function welcomeEmail(customer: Pick<Customer, "phone" | "email">): { subject: string; html: string } {
   return {
-    subject: "🥭 ¡Bienvenido a Manguitope! Tu cuenta está lista",
+    subject: "🥭 ¡Bienvenido a Manguitope! Tu registro está listo",
     html: mangoEmail({
       tone: "mango",
       icon: "🥭",
       preheader: "Ya puedes comprar, renovar y ver tus cuentas cuando quieras.",
       kicker: "Bienvenido",
-      title: "¡Tu cuenta en Manguitope está lista!",
-      intro: "Desde la tienda compras, renuevas y ves tus cuentas cuando quieras, y a este correo te llegan tus datos de acceso y los avisos.",
+      title: "¡Tu cuenta fue creada con éxito!",
+      intro: "Ya eres parte de Manguitope. Vuelve cuando quieras: desde la tienda compras, renuevas y ves tus cuentas, y todo te llega a este correo.",
       body: infoBox(infoRows([
         { label: "Entras con", value: "Tu correo y un código de 4 dígitos" },
         { label: "Tus cuentas", value: isInternalPhone(customer.phone) ? "Unidas a tu correo" : `Unidas a tu celular ${maskPhone(customer.phone)}` },
       ])) +
-        note("Cada vez que entres a la tienda te mandamos un código a este correo. No lo compartas con nadie."),
+        note("Para comprar solo necesitas tu correo. Para ver tus cuentas, toca <b>Entrar</b> y te mandamos un código aquí. No lo compartas con nadie."),
       cta: { label: "Ir a la tienda", url: STORE_URL },
     }),
   };

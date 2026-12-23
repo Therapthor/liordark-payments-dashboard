@@ -87,7 +87,7 @@ export function createCustomerNotification(
     setImmediate(() => {
       if (!db.prepare(`SELECT 1 FROM customer_notifications WHERE id = ?`).get(id)) return;
       if (type === "new_account") queuePurchaseEmail(digits, platform, accountEmail); // compra: datos de acceso + PIN
-      else emailCustomerUpdate(digits, type as UpdateEmailType, platform, message);
+      else emailCustomerUpdate(digits, type as UpdateEmailType, platform, message, accountEmail);
     });
   }
 }

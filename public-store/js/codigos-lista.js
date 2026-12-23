@@ -54,7 +54,7 @@
   const daysLeft = ymd => { const m = /^\d{4}-\d{2}-\d{2}/.exec(ymd || ""); return m ? Math.round((Date.parse(m[0]) - Date.parse(new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10))) / 864e5) : null; }; // hora de Lima
   function headHtml(acc) {
     const d = daysLeft(acc.expiresAt);
-    return `<header class="cl-head"><div class="cl-who"><h3>${esc(acc.platform)}</h3><p>${esc(acc.email)}</p>${acc.profileName ? `<p>Perfil ${esc(acc.profileName)}</p>` : ""}</div>
+    return `<header class="cl-head"><div class="cl-who"><h3>${esc(acc.platform)}</h3><p>${esc(acc.email)}</p>${acc.profileName ? `<p>${/^perfil/i.test(acc.profileName) ? "" : "Perfil "}${esc(acc.profileName)}</p>` : ""}</div>
       ${d === null ? "" : `<div class="cl-days" title="Vence ${esc(day(acc.expiresAt))}">${d < 1 ? `<small>Vence</small><b class="is-word">hoy</b>` : `<b>${d}</b><small>${d === 1 ? "día" : "días"}</small>`}</div>`}</header>`;
   }
 

@@ -19,13 +19,16 @@ export function findCodePanel(token: string): CodePanel | null {
   return r ? toPanel(r) : null;
 }
 
-/** Devuelve el panel de ese celular + plataforma (lo crea si no existe o estaba revocado). */
+/** Devuelve el panel de esa cuenta del cliente. Si su cuenta anterior de la plataforma ya no es suya
+ *  (se la reemplazaron), el mismo enlace pasa a la nueva; si tiene dos a la vez, cada una lleva el suyo. */
 export function getOrCreateCodePanel(clientPhone: string, platform: string, accountId: number): CodePanel {
   const phone = clientPhone.replace(/\D/g, "").slice(-9);
   const plat = platform.trim().toUpperCase();
   const existing = db.prepare(
-    `SELECT * FROM code_panels WHERE client_phone = ? AND platform = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`
-  ).get(phone, plat);
+    `SELECT * FROM code_panels c WHERE client_phone = @phone AND platform = @plat AND revoked_at IS NULL
+       AND (account_id = @accountId OR NOT EXISTS (SELECT 1 FROM access_profiles p WHERE p.account_id = c.account_id AND substr(p.client_phone, -9) = @phone))
+     ORDER BY account_id = @accountId DESC, created_at DESC LIMIT 1`
+  ).get({ phone, plat, accountId });
   if (existing) {
     const p = toPanel(existing);
     if (p.accountId !== accountId) updateCodePanelAccount(p.token, accountId);
