@@ -775,7 +775,7 @@
     // 🔄 De qué cuenta viene (reemplazo o movido por el cerebro) y si el cliente lo ve.
     if (occupied && p.replacedAt) clientCell += replacedTag(p.replacedBy, p.replacedFrom, p.replacedAt, p.replacedSeen);
     cells.push(`<td>${clientCell}${!account.hasProfiles ? pinTxt : ""}</td>`);
-    cells.push(`<td>${occupied ? (account.brain ? `<button class="row-action" data-act="extend" data-ctx="${ctx}" title="Renovación cobrada a mano: sumar días a este cliente">➕30</button>` : renderRenewalButton(p)) : ""}</td>`);
+    cells.push(`<td>${occupied ? (account.brain ? `<button class="row-action" data-act="extend" data-ctx="${ctx}" title="Renovación cobrada a mano: sumar días a este cliente">➕30</button>` : renderRenewalButton(p)) + `<button class="row-action" data-act="fix-time" data-ctx="${ctx}" title="Corregir sus meses o su fecha (si le pusiste de más o de menos)">📅</button>` : ""}</td>`);
     cells.push(`<td class="access-row-actions">${actions}</td>`);
 
     const rowClass = p.sharedOf ? ` class="access-shared-row"` : wholesaleOwned ? ` class="profile-row-wholesale"` : "";
@@ -1047,6 +1047,7 @@
     if (act === "pin")          return setProfilePin(ctx);
     if (act === "pin-keep")     return keepProfilePin(ctx);
     if (act === "extend")       return extendClient(ctx);
+    if (act === "fix-time")     return window.LiordarkClientTime.open(ctx.id, () => refreshAccountInPlace(ctx.accountId));
   }
 
   async function setProfilePin(ctx) {
@@ -2061,6 +2062,7 @@
           <div class="access-client-item-actions">
             <button class="btn-secondary btn-sm client-view-account" data-idx="${idx}">👁 Ver cuenta</button>
             <button class="btn-secondary btn-sm client-send-account" data-idx="${idx}">📧 Enviar cuenta</button>
+            <button class="btn-secondary btn-sm client-fix-time" data-idx="${idx}" title="Corregir sus meses o su fecha (si le pusiste de más o de menos)">📅 Corregir tiempo</button>
             <button class="btn-secondary btn-sm client-replace-account" data-idx="${idx}">🔄 Cambiar cuenta</button>
             ${p.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="p" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
             <button class="btn-secondary btn-sm client-renew-manual" data-idx="${idx}">💬 Reno-manual</button>
@@ -2215,6 +2217,12 @@
         if (ovBtn.classList.contains("client-ov-view")) viewOverrideAccount(o);
         else if (ovBtn.classList.contains("client-ov-send")) sendEntrega(o.clientPhone, { ...o, pin: "" }, { platform: o.platform, email: o.email, clientPhone: o.clientPhone });
         else openReplaceFromOverride(o);
+        return;
+      }
+      const timeBtn = e.target.closest(".client-fix-time");
+      if (timeBtn) {
+        const p = lastClientProfiles[Number(timeBtn.dataset.idx)];
+        if (p) window.LiordarkClientTime.open(p.id, () => runSearch(activeQuery));
         return;
       }
       if (replaceBtn) {

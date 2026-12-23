@@ -11,6 +11,7 @@ import { completeProviderRenewalPending, replaceOptionsFor, replaceClientTo, und
 import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.repository";
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
+import { clientTimeView, correctClientTime, logClientTime, undoClientTime } from "../services/client-time.service";
 import { runBrain, brainOverview, markProviderRenewed } from "../services/brain.service";
 import { setFloorOverride, listFloorInfos } from "../db/sell-floor";
 import { planFor } from "../services/plans.service";
@@ -1126,7 +1127,10 @@ router.post("/profiles/:id/client-date", (req, res) => {
   const date = String(req.body?.date ?? "").trim();
   let newDate: string | null = null;
   if (Number.isFinite(days) && days > 0 && days <= 400) {
+    const before = db.prepare(`SELECT COALESCE(p.expires_override, a.expires_at) AS date, p.plan_months AS months FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?`)
+      .get(profile.id) as { date: string | null; months: number | null };
     newDate = extendClientDate(profile.id, Math.round(days));
+    if (newDate) logClientTime(profile.id, before);
     if (newDate) {
       if (profile.wholesalerId !== null) createWholesalerNotification(profile.wholesalerId, "renewal_active", account.platform, account.email);
       else createCustomerNotification(profile.clientPhone, "renewed", account.platform, account.email);
@@ -1139,6 +1143,19 @@ router.post("/profiles/:id/client-date", (req, res) => {
     return;
   }
   res.json({ ok: true, expiresAt: newDate, profile: getProfileById(profile.id) });
+});
+
+// 📅 Corregir tiempo: meses o fecha puestos de más o de menos (con «Deshacer»).
+router.get("/profiles/:id/client-time", (req, res) => {
+  const r = clientTimeView(Number(req.params.id));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(r.view);
+});
+router.post("/profiles/:id/client-time", (req, res) => {
+  const r = req.body?.undo === true ? undoClientTime(Number(req.params.id)) : correctClientTime(Number(req.params.id), req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json(r);
 });
 
 // «👤 Cuenta completa» — la cuenta entera (todos sus perfiles libres) pasa a
