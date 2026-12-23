@@ -16,6 +16,7 @@ import {
   rememberCustomerPlain,
   resetCustomerPin,
   setCustomerEmail,
+  newPlaceholderPhone,
   type Customer,
   hasUsableEmail,
 } from "../db/customer.repository";
@@ -184,13 +185,6 @@ const MAX_ATTACH_PER_PHONE_HOUR = 3;
 
 /** Los que entran solo con correo no tienen celular: guardan uno interno que nunca coincide con uno real (empieza con 000). */
 const isPlaceholderPhone = isInternalPhone;
-export function newPlaceholderPhone(): string {
-  for (let i = 0; i < 20; i++) {
-    const p = "000" + String(crypto.randomInt(0, 100_000_000)).padStart(8, "0");
-    if (!findCustomerByPhone(p)) return p;
-  }
-  throw new Error("sin celular interno libre");
-}
 
 type CodeStart = { ok: true; ticket: string; maskedEmail?: string } | { ok: false; status: number; body: Record<string, unknown> };
 

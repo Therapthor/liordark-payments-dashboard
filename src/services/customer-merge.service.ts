@@ -51,6 +51,7 @@ export const PHONE_COLUMNS: { table: string; column: string; unique?: boolean }[
 export const ID_COLUMNS: { table: string; column: string; mode: "move" | "move-or-drop" | "wallet" | "keep-first" | "review" | "delete" }[] = [
   { table: "ai_conversations", column: "customer_id", mode: "move" },
   { table: "ai_purchases", column: "customer_id", mode: "move" },
+  { table: "ai_keys", column: "customer_id", mode: "move" },          // ventas de mayoristas por correo
   { table: "live_pass_orders", column: "customer_id", mode: "move" },  // ingreso prioritario a directos (pase de por vida)
   { table: "ai_shares", column: "customer_id", mode: "move" },
   { table: "ai_uploads", column: "customer_id", mode: "move" },

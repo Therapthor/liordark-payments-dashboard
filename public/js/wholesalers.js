@@ -66,7 +66,7 @@
     purchase_full_account: "Cuenta completa",
     renewal:               "Renovación",
     wipe_inactive:         "Saldo borrado (inactividad)",
-    manguito_key:          "Key Manguito Pro",
+    manguito_key:          "Manguito Pro",
     refund_admin:          "Reembolso (cuenta eliminada)",
   };
 

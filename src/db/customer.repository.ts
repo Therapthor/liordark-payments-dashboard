@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { isInternalPhone, normalizePeruPhone } from "../utils/phone.util";
@@ -102,6 +103,15 @@ export function normalizeCustomerPhone(phone: string): string {
 
 export function isCustomerSuspended(customer: Customer): boolean {
   return !!customer.suspendedUntil && new Date(customer.suspendedUntil).getTime() > Date.now();
+}
+
+/** Los que entran solo con correo guardan un celular interno (000…) que nunca coincide con uno real. */
+export function newPlaceholderPhone(): string {
+  for (let i = 0; i < 20; i++) {
+    const p = "000" + String(crypto.randomInt(0, 100_000_000)).padStart(8, "0");
+    if (!findCustomerByPhone(p)) return p;
+  }
+  throw new Error("sin celular interno libre");
 }
 
 export function createCustomer(

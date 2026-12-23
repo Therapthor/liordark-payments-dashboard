@@ -34,6 +34,10 @@ db.exec(`
 // (para que «retirar acceso» por celular también bloquee su key).
 ensureColumn("ai_keys", "sale_soles", "sale_soles TEXT NOT NULL DEFAULT ''");
 ensureColumn("ai_keys", "phone", "phone TEXT NOT NULL DEFAULT ''");
+// Desde dic-2026 el mayorista vende con el CORREO de su cliente: customer_id > 0 = cliente de la
+// tienda que recibe el saldo (entra con su correo). Esas filas no usan su key ni sirven para entrar con ella.
+ensureColumn("ai_keys", "customer_id", "customer_id INTEGER NOT NULL DEFAULT 0");
+ensureColumn("ai_keys", "email", "email TEXT NOT NULL DEFAULT ''");
 // Acceso retirado a Manguito Pro. identity = id de cliente (>0) o de key (<0).
 // Las conversaciones y el saldo se conservan; restaurar lo deja como estaba.
 db.exec(`
@@ -48,8 +52,12 @@ export const ADMIN_OWNER = 0;
 export type AiKey = {
   id: number; wholesalerId: number; key: string; label: string; status: "active" | "off"; mode: "plan" | "credits";
   createdAt: string; updatedAt: string; lastLoginAt: string | null; saleSoles: string; phone: string;
+  customerId: number; email: string;
 };
-const COLS = `id, wholesaler_id AS wholesalerId, key, label, status, mode, created_at AS createdAt, updated_at AS updatedAt, last_login_at AS lastLoginAt, sale_soles AS saleSoles, phone`;
+const COLS = `id, wholesaler_id AS wholesalerId, key, label, status, mode, created_at AS createdAt, updated_at AS updatedAt, last_login_at AS lastLoginAt, sale_soles AS saleSoles, phone, customer_id AS customerId, email`;
+
+/** El cliente que usa esta fila: el de la tienda (venta por correo) o el propio de la key. */
+export const keyUser = (k: AiKey): number => (k.customerId > 0 ? k.customerId : keyIdentity(k.id));
 
 /** Id que usa el chat para esta key (negativo: nunca choca con un cliente). */
 export const keyIdentity = (keyId: number): number => -keyId;
@@ -80,6 +88,13 @@ export function findKey(key: string): AiKey | null {
 
 export function listKeys(wholesalerId: number): AiKey[] {
   return db.prepare(`SELECT ${COLS} FROM ai_keys WHERE wholesaler_id = ? ORDER BY id DESC`).all(wholesalerId) as AiKey[];
+}
+
+export function findKeyByCustomer(wholesalerId: number, customerId: number): AiKey | null {
+  return (db.prepare(`SELECT ${COLS} FROM ai_keys WHERE wholesaler_id = ? AND customer_id = ? ORDER BY id LIMIT 1`).get(wholesalerId, customerId) as AiKey | undefined) ?? null;
+}
+export function setKeyCustomer(id: number, customerId: number, email: string): void {
+  db.prepare(`UPDATE ai_keys SET customer_id = ?, email = ?, updated_at = datetime('now') WHERE id = ?`).run(customerId, email, id);
 }
 
 export function listAdminKeys(): AiKey[] { return listKeys(ADMIN_OWNER); }
@@ -146,7 +161,7 @@ export function touchKeyLogin(id: number): void {
 /** Para el panel: «🔑 Nombre · mayorista». */
 export function keyDisplay(id: number): string {
   const r = db.prepare(`
-    SELECT k.label, COALESCE(NULLIF(w.display_name, ''), w.phone, '') AS seller
+    SELECT COALESCE(NULLIF(k.label, ''), k.email) AS label, COALESCE(NULLIF(w.display_name, ''), w.phone, '') AS seller
     FROM ai_keys k LEFT JOIN wholesalers w ON w.id = k.wholesaler_id WHERE k.id = ?
   `).get(id) as { label: string; seller: string } | undefined;
   if (!r) return `🔑 Key #${id}`;

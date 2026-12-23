@@ -2303,6 +2303,6 @@ export function manguitoCatalogForAi(wholesale: boolean) {
     nombre: s.name,
     que_es: "Chat de inteligencia artificial en liordark.com/manguito: 3 IA en 1 (Claude escribe, analiza y programa; ChatGPT crea imágenes; Gemini hace videos y lee documentos). Se paga SOLO con créditos: no hay plan mensual. Los créditos no vencen y no tienen límite por horas ni por semana; se gastan según cuánto se use y se recargan con Yape cuando se acaban.",
     paquetes_de_creditos: s.packs.map(p => ({ precio: "S/ " + discounted(p.priceSoles, d), creditos: "S/ " + p.usd })),
-    ...(wholesale ? { para_mayorista: "El mayorista compra keys con su saldo (15 % menos que en la tienda; las revende a precio de tienda) y se las da a su cliente; cada key es un paquete de créditos y se recarga cuando se acaba." } : {}),
+    ...(wholesale ? { para_mayorista: "En «Manguito Pro» del portal toca «Vender», escribe el correo de su cliente y elige el saldo: se paga con el saldo del mayorista (15 % menos que en la tienda; lo revende a precio de tienda). Al cliente le llega un correo, inicia sesión con un código y lo usa. Se recarga desde ahí cuando se acabe. Si escribió mal el correo, puede corregirlo (tres puntos › Corregir correo) mientras el cliente no haya entrado. Las keys antiguas siguen funcionando y se recargan igual, pero ya no se crean nuevas." } : {}),
   };
 }

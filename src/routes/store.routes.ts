@@ -4,7 +4,6 @@ import { createCustomer, isCustomerSuspended, type Customer } from "../db/custom
 import { hashPassword, issueCustomerSession } from "../services/customer-auth.service";
 import { isPhoneBlocked, isIpBlocked, countRegistrationsFromIp, logRegistration } from "../db/security.repository";
 import { isPublicIp } from "../services/security.service";
-import { newPlaceholderPhone } from "./customer-auth.routes";
 import { db } from "../db/db";
 import { createGuestCheckout, findGuestCheckout, countUnpaidGuestOrders } from "../db/guest-checkout.repository";
 import { paidRenewalRecently, renewalOrderPaid } from "../db/renewal-log.repository";
@@ -24,7 +23,7 @@ import { env } from "../config/env";
 import { isInternalPhone } from "../utils/phone.util";
 import { requireCustomerSession, customerIdFromRequest, type RequestWithCustomer } from "../services/customer-auth.service";
 import { sendWelcomeEmail } from "../services/customer-update-email.service";
-import { findCustomerById, hasUsableEmail, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
+import { findCustomerById, hasUsableEmail, newPlaceholderPhone, setCustomerEmail, findCustomerByEmail } from "../db/customer.repository";
 import { listCatalogProducts } from "../db/catalog.repository";
 import { listActiveStockAlerts, addStockAlert, removeStockAlert, MAX_ACTIVE_STOCK_ALERTS } from "../db/stock-alerts.repository";
 import { listCombos } from "../db/combo.repository";

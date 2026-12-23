@@ -34,7 +34,7 @@ import {
 } from "../db/wholesaler-notifications.repository";
 import { getCatalogProductByPlatform, listCatalogProducts, type CatalogProduct } from "../db/catalog.repository";
 import { publicStoreInfo } from "../services/manguito.service";
-import { keyOffer, buyKey, renewKey, changeKey, setKeyActive, renameKey, wholesalerKeys, parseChoice } from "../services/manguito-keys.service";
+import { keyOffer, sellByEmail, fixSaleEmail, renewKey, changeKey, setKeyActive, renameKey, wholesalerKeys } from "../services/manguito-keys.service";
 import { listPaymentMethods } from "../db/payment-method.repository";
 import { renewAccount, limaTodayISO, addDaysISO } from "../services/access.service";
 import { insertApprovedOrder } from "../db/orders.repository";
@@ -213,9 +213,8 @@ router.post("/topup", async (req, res) => {
   }
 });
 
-// ── MANGUITO PRO (chat con IA) — el mayorista compra KEYS con su saldo y
-// se las da a sus clientes: entran en liordark.com/manguito/ con la key.
-// Cada key es un paquete de créditos (precio mayorista). Puede recargarla,
+// ── MANGUITO PRO (chat con IA) — el mayorista vende saldo con el CORREO de su
+// cliente, que entra con su código. Las keys antiguas siguen valiendo: cada una es un paquete de créditos (precio mayorista). Puede recargarla,
 // cambiarla (la anterior deja de servir; el historial sigue) o darla de baja.
 router.get("/manguito", (req, res) => {
   const wholesaler = findWholesalerById(wid(req));
@@ -232,10 +231,23 @@ router.get("/manguito", (req, res) => {
   });
 });
 
-router.post("/manguito/keys", (req, res) => {
-  const r = buyKey(wid(req), req.body?.label, parseChoice(req.body));
-  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+// Ya no se crean keys: una página vieja abierta recibe este aviso (no cobra nada).
+router.post("/manguito/keys", (_req, res) => {
+  res.status(410).json({ message: "Ahora se vende con el correo de tu cliente. Actualiza la página." });
+});
+
+// Vender (o sumar saldo) con el correo del cliente: { email, pack, label?, sure? }.
+router.post("/manguito/clients", async (req, res) => {
+  const r = await sellByEmail(wid(req), req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, ...("suggest" in r ? { suggest: r.suggest } : {}) }); return; }
   res.status(201).json(r);
+});
+
+// Corregir el correo mal escrito, mientras el cliente no haya entrado.
+router.post("/manguito/clients/:id/email", async (req, res) => {
+  const r = await fixSaleEmail(wid(req), Number(req.params.id), req.body);
+  if (!r.ok) { res.status(r.status).json({ message: r.message, ...("suggest" in r ? { suggest: r.suggest } : {}) }); return; }
+  res.json(r);
 });
 
 router.post("/manguito/keys/:id/renew", (req, res) => {

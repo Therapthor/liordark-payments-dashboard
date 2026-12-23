@@ -3,19 +3,28 @@ import type { Request, Response, NextFunction } from "express";
 import { env } from "../config/env";
 import { db } from "../db/db";
 import {
-  createKey, findKey, getKey, keyIdentity, listKeys, normalizeKey, rotateKey, setKeyLabel, setKeyStatus, touchKeyLogin, setKeyMode,
+  createKey, findKey, findKeyByCustomer, getKey, keyIdentity, keyUser, setKeyCustomer, listKeys, normalizeKey, rotateKey, setKeyLabel, setKeyStatus, touchKeyLogin, setKeyMode,
   ADMIN_OWNER, listAdminKeys, isBlocked, setBlocked, blockedIdentities, keysByPhone, setKeyMeta,
   type AiKey,
 } from "../db/manguito-keys.repository";
-import { createAiPurchase, markAiPurchasePaid, wallet, countConversations, zeroWallet, refundQuote, recordRefund, type RefundQuote } from "../db/manguito.repository";
+import { createAiPurchase, markAiPurchasePaid, wallet, countConversations, salesByKey, moveKeySales, zeroWallet, refundQuote, recordRefund, type RefundQuote } from "../db/manguito.repository";
 import { applyWholesalerCreditChange, hasRecentLedgerEntry } from "../db/wholesaler-credit.repository";
-import { requireCustomerSession, type RequestWithCustomer } from "./customer-auth.service";
-import { findCustomerById, findCustomerByPhone } from "../db/customer.repository";
-import { normalizePeruPhone } from "../utils/phone.util";
+import { requireCustomerSession, hashPassword, type RequestWithCustomer } from "./customer-auth.service";
+import {
+  createCustomer, findCustomerByEmail, findCustomerById, findCustomerByPhone, isCustomerSuspended, newPlaceholderPhone, setCustomerEmail, type Customer,
+} from "../db/customer.repository";
+import { createCustomerNotification } from "../db/customer-notifications.repository";
+import { isPhoneBlocked } from "../db/security.repository";
+import { suggestEmailFix } from "./bad-emails.service";
+import { emailIsDead } from "./customer-merge.service";
+import { cleanEmail } from "../utils/email.util";
+import { emitDashboardEvent } from "../utils/live-events.util";
+import { isInternalPhone, normalizePeruPhone } from "../utils/phone.util";
 import { storeConfig, isAiConfigured, WHOLESALE_DISCOUNT, discounted } from "./manguito.service";
 
 // ─────────────────────────────────────────────────────────────
-// MANGUITO PRO — keys de mayoristas.
+// MANGUITO PRO — ventas de mayoristas. Desde dic-2026 venden con el correo de su cliente
+// (sellByEmail); lo de abajo describe las keys, que siguen valiendo para quien ya tiene una.
 // · El mayorista compra una key con su saldo (precio mayorista del plan
 //   paquete de créditos, 15 % menos que en la tienda) y se la da a su cliente. Cada key es un
 //   saldo de créditos sin vencimiento ni límites por horas; se recarga.
@@ -45,7 +54,7 @@ export function keySessionOf(token: unknown): KeySession {
   const id = Number(idStr);
   if (!Number.isInteger(id) || id <= 0 || !sig) return null;
   const k = getKey(id);
-  if (!k) return null;
+  if (!k || k.customerId > 0) return null;
   const expected = sign(k);
   const a = Buffer.from(sig), b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -68,7 +77,7 @@ export function clearKeyCookie(res: Response): void {
 /** Entrar con una key (liordark.com/manguito/). */
 export function loginWithKey(raw: unknown, res: Response): { ok: true } | { ok: false; status: number; message: string } {
   const k = findKey(normalizeKey(raw));
-  if (!k) return { ok: false, status: 401, message: "Esa key no existe. Revísala (son 12 letras y números) o pídela otra vez." };
+  if (!k || k.customerId > 0) return { ok: false, status: 401, message: "Esa key no existe. Revísala (son 12 letras y números) o pídela otra vez." };
   if (k.status !== "active") return { ok: false, status: 403, message: "Esta key fue dada de baja. Pídele una nueva a quien te dio Manguito Pro." };
   if (isBlocked(keyIdentity(k.id))) return { ok: false, status: 403, message: REVOKED_MSG };
   touchKeyLogin(k.id);
@@ -134,8 +143,9 @@ function chargeAndGrant(wholesalerId: number, k: AiKey, ref: string, choice: Key
   const d = applyWholesalerCreditChange(wholesalerId, -cents, "manguito_key", ref, "system");
   if (!d.ok) throw new KeyError(402, d.error === "Saldo insuficiente." ? `Saldo insuficiente: cuesta S/ ${priceSoles.toFixed(2)}. Recarga tu saldo.` : d.error);
   const orderName = `key-${k.id}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-  createAiPurchase({ customerId: keyIdentity(k.id), orderName, kind: "credits", amountSoles: priceSoles.toFixed(2), usd });
+  createAiPurchase({ customerId: keyUser(k), orderName, kind: "credits", amountSoles: priceSoles.toFixed(2), usd });
   markAiPurchasePaid(orderName);
+  if (k.customerId > 0) notifySale(k.customerId, usd);
   setKeyMode(k.id, "credits");
   return d.newBalanceCents;
 }
@@ -152,14 +162,85 @@ function run(fn: () => KeyResult): KeyResult {
 
 const cleanLabel = (v: unknown) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
 
-export function buyKey(wholesalerId: number, label: unknown, choice: KeyChoice): KeyResult {
-  if (hasRecentLedgerEntry(wholesalerId, "manguito_key", `mgkey:new:${wholesalerId}:`, 4)) {
-    return { ok: false, status: 429, message: "Espera un momento: ya se está creando una key." };
+// ── Venta con el correo del cliente (dic-2026; antes se daba una key) ──
+// El saldo va a la cuenta de ese correo en la tienda (se crea si no existe) y le llega un
+// correo para que inicie sesión con su código. Nunca se dice si el correo ya tenía cuenta.
+
+export type SellResult = KeyResult | { ok: false; status: number; message: string; suggest: string };
+
+/** Correo listo para usar, o el error (con la corrección, si parece mal escrito). */
+function checkClientEmail(body: any): { email: string } | { ok: false; status: number; message: string; suggest?: string } {
+  const email = cleanEmail(body?.email)?.toLowerCase();
+  if (!email) return { ok: false, status: 400, message: "Escribe bien el correo de tu cliente." };
+  const suggest = suggestEmailFix(email);
+  if (suggest && body?.sure !== true) return { ok: false, status: 409, message: `¿Quisiste escribir ${suggest}?`, suggest };
+  if (emailIsDead(email)) return { ok: false, status: 409, message: "Ese correo no recibe mensajes. Pídele otro a tu cliente." };
+  return { email };
+}
+
+/** El cliente de ese correo (nuevo o existente). Va dentro de la transacción: si no se cobra, no se crea. */
+function customerForSale(email: string, hash: string): { customer: Customer; created: boolean } {
+  const existing = findCustomerByEmail(email);
+  if (existing) {
+    if (isCustomerSuspended(existing) || isPhoneBlocked(existing.phone) || isBlocked(existing.id)) throw new KeyError(403, "Ese correo no puede usar Manguito Pro. Escríbenos por Soporte.");
+    return { customer: existing, created: false };
   }
-  return run(() => db.transaction(() => {
-    const k = createKey(wholesalerId, cleanLabel(label));
-    const balanceCents = chargeAndGrant(wholesalerId, k, `mgkey:new:${wholesalerId}:${k.id}`, choice);
+  const c = createCustomer(newPlaceholderPhone(), hash, "", true);
+  db.prepare(`UPDATE customers SET pin_recovery = 'not_found' WHERE id = ?`).run(c.id); // no hay PIN que buscar
+  return { customer: setCustomerEmail(c.id, email) ?? c, created: true }; // sin verificar hasta que entre con su código
+}
+const randomHash = () => hashPassword(crypto.randomBytes(18).toString("base64url"));
+
+/** Campanita + correo para que entre. El texto nunca lleva el precio del mayorista. */
+function notifySale(customerId: number, usd: number): void {
+  const c = findCustomerById(customerId);
+  if (c) createCustomerNotification(c.phone, "manguito", "MANGUITO PRO", "", `✅ ¡Tu saldo está listo! Ya tienes S/ ${usd} de saldo en Manguito Pro. Entra y empieza a conversar 🥭`);
+}
+
+export async function sellByEmail(wholesalerId: number, body: any): Promise<SellResult> {
+  const e = checkClientEmail(body);
+  if (!("email" in e)) return e as SellResult;
+  const hash = await randomHash(), choice = parseChoice(body);
+  let created = "";
+  const r = run(() => db.transaction(() => {
+    const c = customerForSale(e.email, hash);
+    let k = findKeyByCustomer(wholesalerId, c.customer.id); // ya era su cliente: se le suma el saldo
+    if (k && hasRecentLedgerEntry(wholesalerId, "manguito_key", `mgkey:new:${wholesalerId}:${k.id}:`, 6)) throw new KeyError(429, "Ya le vendiste hace un momento. Revisa tu lista.");
+    const label = cleanLabel(body?.label);
+    if (!k) { k = createKey(wholesalerId, label); setKeyCustomer(k.id, c.customer.id, e.email); }
+    else if (label) setKeyLabel(k.id, label);
+    k = getKey(k.id)!;
+    const balanceCents = chargeAndGrant(wholesalerId, k, `mgkey:new:${wholesalerId}:${k.id}:${Date.now()}`, choice);
+    if (c.created) created = c.customer.phone;
     return { ok: true as const, key: keyView(getKey(k.id)!), balanceCents };
+  })());
+  if (r.ok && created) emitDashboardEvent({ type: "customer_registered", phone: created, isGuest: true });
+  return r;
+}
+
+/** Solo si nadie entró ni gastó: la cuenta la creó esta venta y todo el saldo sigue ahí. */
+function canFixEmail(k: AiKey): boolean {
+  const c = k.customerId > 0 ? findCustomerById(k.customerId) : null;
+  if (!c || !isInternalPhone(c.phone) || c.emailVerified || isBlocked(c.id)) return false;
+  const s = salesByKey(k.id, c.id);
+  return s.solo && s.usd > 0 && wallet(c.id).credits >= s.usd - 0.005 && countConversations(c.id) === 0;
+}
+
+/** El mayorista escribió mal el correo: el saldo pasa al correcto (sin cobrar de nuevo). */
+export async function fixSaleEmail(wholesalerId: number, id: number, body: any): Promise<SellResult> {
+  const e = checkClientEmail(body);
+  if (!("email" in e)) return e as SellResult;
+  const hash = await randomHash();
+  return run(() => db.transaction(() => {
+    const k = ownKey(wholesalerId, id);
+    if (k.email === e.email) return { ok: true as const, key: keyView(k) };
+    if (!canFixEmail(k)) throw new KeyError(409, "Ese cliente ya entró a su cuenta: el correo ya no se puede cambiar. Escríbenos por Soporte.");
+    const { customer } = customerForSale(e.email, hash);
+    if (findKeyByCustomer(wholesalerId, customer.id)) throw new KeyError(409, "Ese correo ya está en tu lista.");
+    const usd = moveKeySales(k.id, k.customerId, customer.id);
+    setKeyCustomer(k.id, customer.id, e.email);
+    notifySale(customer.id, usd);
+    return { ok: true as const, key: keyView(getKey(k.id)!) };
   })());
 }
 
@@ -169,10 +250,19 @@ function ownKey(wholesalerId: number, id: number): AiKey {
   return k;
 }
 
+/** Cambiar o dar de baja es solo de las keys antiguas: la cuenta por correo es del cliente. */
+function onlyKey(k: AiKey): void {
+  if (k.customerId > 0) throw new KeyError(400, "Este cliente entra con su correo: no usa key.");
+}
+
 export function renewKey(wholesalerId: number, id: number, body: unknown): KeyResult {
   return run(() => db.transaction(() => {
     const k = ownKey(wholesalerId, id);
     if (hasRecentLedgerEntry(wholesalerId, "manguito_key", `mgkey:renew:${k.id}:`, 4)) throw new KeyError(429, "Ya se renovó hace un momento.");
+    if (k.customerId > 0) {
+      if (!findCustomerById(k.customerId)) throw new KeyError(404, "Esa cuenta ya no existe. Véndele de nuevo con su correo.");
+      if (isBlocked(k.customerId)) throw new KeyError(403, "Ese correo no puede usar Manguito Pro. Escríbenos por Soporte.");
+    }
     const choice = parseChoice(body);
     const balanceCents = chargeAndGrant(wholesalerId, k, `mgkey:renew:${k.id}:${Date.now()}`, choice);
     if (k.status !== "active") setKeyStatus(k.id, "active");
@@ -181,11 +271,11 @@ export function renewKey(wholesalerId: number, id: number, body: unknown): KeyRe
 }
 
 export function changeKey(wholesalerId: number, id: number): KeyResult {
-  return run(() => { ownKey(wholesalerId, id); return { ok: true, key: keyView(rotateKey(id)!) }; });
+  return run(() => { onlyKey(ownKey(wholesalerId, id)); return { ok: true, key: keyView(rotateKey(id)!) }; });
 }
 
 export function setKeyActive(wholesalerId: number, id: number, active: boolean): KeyResult {
-  return run(() => { ownKey(wholesalerId, id); setKeyStatus(id, active ? "active" : "off"); return { ok: true, key: keyView(getKey(id)!) }; });
+  return run(() => { onlyKey(ownKey(wholesalerId, id)); setKeyStatus(id, active ? "active" : "off"); return { ok: true, key: keyView(getKey(id)!) }; });
 }
 
 export function renameKey(wholesalerId: number, id: number, label: unknown): KeyResult {
@@ -194,10 +284,19 @@ export function renameKey(wholesalerId: number, id: number, label: unknown): Key
 
 /** Lo que ve el mayorista de cada key (incluye la key para dársela a su cliente). */
 export function keyView(k: AiKey) {
-  const who = keyIdentity(k.id);
+  const who = keyUser(k);
   const w = wallet(who);
+  if (k.customerId > 0) {
+    // Si además compra por su cuenta en la tienda, su saldo y sus chats son asunto suyo: no se muestran.
+    const s = salesByKey(k.id, who);
+    return {
+      id: k.id, key: "", email: k.email, label: k.label, status: k.status, mode: k.mode, blocked: isBlocked(who), saleSoles: "", phoneTail: "",
+      credits: s.solo ? Math.round(Math.max(0, w.credits) * 100) / 100 : null, conversations: s.solo ? countConversations(who) : null,
+      sold: Math.round(s.usd * 100) / 100, lastSaleAt: s.lastAt, canFix: canFixEmail(k), lastLoginAt: null, createdAt: k.createdAt,
+    };
+  }
   return {
-    id: k.id, key: k.key, label: k.label, status: k.status, mode: k.mode, blocked: isBlocked(who),
+    id: k.id, key: k.key, email: "", label: k.label, status: k.status, mode: k.mode, blocked: isBlocked(who),
     saleSoles: k.saleSoles, phoneTail: k.phone.slice(-3),
     credits: Math.round(Math.max(0, w.credits) * 100) / 100,
     conversations: countConversations(who), lastLoginAt: k.lastLoginAt, createdAt: k.createdAt,
@@ -272,7 +371,7 @@ export function setAccess(target: { keyId?: number | undefined; phone?: string |
   if (target.keyId) {
     const k = getKey(Number(target.keyId));
     if (!k) return { ok: false, status: 404, message: "Esa key no existe." };
-    ids.push(keyIdentity(k.id));
+    ids.push(keyUser(k));
   } else {
     const phone = normalizePeruPhone(String(target.phone || ""));
     const c = phone ? findCustomerByPhone(phone) : null;

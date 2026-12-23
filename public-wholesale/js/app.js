@@ -897,16 +897,16 @@
   }
 
   // ─────────────────────────────────────────────────────────────
-  // MANGUITO PRO — keys de IA para los clientes del mayorista. Cada key es un
-  // paquete de créditos que se paga con su saldo (sin vencimiento ni límites
-  // por horas). Su cliente entra en liordark.com/manguito/ con la key. Puede
-  // recargarla, cambiarla o darla de baja; el historial de su cliente no se pierde.
+  // MANGUITO PRO — el mayorista vende saldo de IA con el CORREO de su cliente
+  // (se paga con su saldo; sin vencimiento ni límites por horas). A su cliente
+  // le llega un correo y entra con su código. Las keys antiguas siguen valiendo.
   // ─────────────────────────────────────────────────────────────
 
   let mgKeys = [];
   let mgOffer = null;
   let mgModal = { type: "new", key: null };
   const MG_URL = "https://liordark.com/manguito/";
+  const MG_LOGIN = "https://liordark.com/#manguito"; // abre «Entrar» con correo y código
   const mgMoney = n => "S/ " + Number(n || 0).toFixed(2);
   const mgUsd = n => "S/ " + Number(n || 0).toFixed(2).replace(/\.00$/, "");
   const mgDay = ms => new Date(ms).toLocaleDateString("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", year: "numeric" }).replace(".", "");
@@ -918,6 +918,9 @@
   }
 
   function mgKeyMessage(k) {
+    if (k.email) return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +
+      `1. Entra a ${MG_LOGIN}\n2. Pon tu correo: *${k.email}*\n3. Escribe el código de 4 dígitos que te llega ahí\n\n` +
+      `Tu saldo ya está cargado y no vence.`;
     const tail = k.credits > 0 ? `Tienes ${mgUsd(k.credits)} de créditos, sin vencimiento.` : "";
     return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +
       `1. Entra a ${MG_URL}\n2. Pon tu key: *${k.key}*\n\n` + tail;
@@ -932,8 +935,7 @@
   // Opciones para vender: paquetes de créditos.
   function mgOptions() {
     if (!mgOffer) return [];
-    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `Saldo ${mgUsd(p.usd)}`, price: p.priceSoles,
-      desc: `${mgUsd(p.usd)} de saldo · sin vencimiento ni límites por horas. Puede usarlo todo de golpe y le recargas.` }));
+    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `Saldo ${mgUsd(p.usd)}`, price: p.priceSoles }));
   }
   function mgSelected() {
     const r = document.querySelector('input[name="mgk-kind"]:checked');
@@ -945,10 +947,42 @@
     const { opt } = mgSelected();
     const price = opt ? opt.price : 0;
     document.getElementById("mgk-modal-price").textContent = `Se descuentan ${mgMoney(price)} de tu saldo (tienes ${money(currentBalanceCents)}).`;
-    document.getElementById("mgk-create").textContent = mgModal.type === "new" ? `Crear key · ${mgMoney(price)}` : `Pagar ${mgMoney(price)}`;
+    document.getElementById("mgk-create").textContent = mgModal.type === "new" ? `Vender · ${mgMoney(price)}` : `Pagar ${mgMoney(price)}`;
+  }
+
+  function mgClientCardHtml(k) {
+    let status, tone = "tone-ok";
+    if (k.blocked) { status = "Acceso retirado"; tone = "tone-over"; }
+    else if (k.credits === null) status = `Le vendiste ${mgUsd(k.sold)} de saldo`; // también compra por su cuenta: su saldo es privado
+    else if (k.credits > 0.003) { status = `Le quedan ${mgUsd(k.credits)}`; if (k.credits < 5) tone = "tone-soon"; }
+    else { status = "Sin saldo"; tone = "tone-over"; }
+    const use = k.conversations === null ? "" : k.conversations ? `${k.conversations} ${k.conversations === 1 ? "conversación" : "conversaciones"}` : "aún no lo usa";
+    return `
+      <article class="client-card mgk-card" data-key-id="${k.id}">
+        <div class="client-card-head">
+          <span class="mgk-card-ic">${icon("mail")}</span>
+          <div class="client-card-id">
+            <div class="client-platform mgk-mail">${escapeHtml(k.label || k.email)}</div>
+            <div class="client-phone mgk-mail">${escapeHtml([k.label ? k.email : "", use].filter(Boolean).join(" · "))}</div>
+          </div>
+          <details class="more-menu">
+            <summary aria-label="Más acciones" title="Más acciones">${icon("more")}</summary>
+            <div class="more-menu-list">
+              <button type="button" data-mgk="rename">${icon("user")}Cambiar nombre</button>
+              ${k.canFix ? `<button type="button" data-mgk="fix">${icon("mail")}Corregir correo</button>` : ""}
+            </div>
+          </details>
+        </div>
+        <div class="client-status ${tone}">${escapeHtml(status)}</div>
+        <div class="client-card-actions">
+          <button class="btn-primary btn-sm" type="button" data-mgk="renew">Recargar</button>
+          <a class="btn-ghost btn-sm" href="${escapeHtml(mgWaHref(k))}" target="_blank" rel="noopener">${icon("send")}Enviar pasos</a>
+        </div>
+      </article>`;
   }
 
   function mgKeyCardHtml(k) {
+    if (k.email) return mgClientCardHtml(k);
     const off = k.status !== "active";
     let status, tone;
     if (off) { status = "Dada de baja"; tone = "tone-none"; }
@@ -993,8 +1027,8 @@
     document.getElementById("mgk-empty").hidden = mgKeys.length > 0;
     if (openId) { const d = list.querySelector(`[data-key-id="${openId}"] details.more-menu`); if (d) d.open = true; }
     if (mgOffer) {
-      document.getElementById("mgk-price").textContent = `Desde ${mgMoney(mgOffer.keyPrice)} por key`;
-      document.getElementById("mgk-price-sub").textContent = "Paquetes de créditos: sin vencimiento ni límites por horas. Los recargas cuando se acaben.";
+      document.getElementById("mgk-price").textContent = `Desde ${mgMoney(mgOffer.keyPrice)} por cliente`;
+      document.getElementById("mgk-price-sub").textContent = "Sin vencimiento";
     }
     document.getElementById("mgk-new-btn").disabled = !mgOffer;
   }
@@ -1016,12 +1050,15 @@
     document.getElementById("mgk-step-form").hidden = true;
     document.getElementById("mgk-step-done").hidden = false;
     document.getElementById("mgk-done-title").textContent = title;
+    document.getElementById("mgk-done-mail").hidden = !k.email;
+    document.getElementById("mgk-done-old").hidden = !!k.email;
+    document.getElementById("mgk-done-email").textContent = k.email || "";
     document.getElementById("mgk-done-key").textContent = k.key;
     document.getElementById("mgk-done-wa").href = mgWaHref(k);
     document.getElementById("mgk-modal").hidden = false;
   }
 
-  // Ventana para crear una key o recargarla (elige el paquete de créditos).
+  // Ventana para vender, recargar (elige el paquete de créditos) o corregir el correo.
   function mgOpenForm(type, key) {
     if (!mgOffer) return;
     mgModal = { type, key: key || null };
@@ -1030,17 +1067,22 @@
     document.getElementById("mgk-options").innerHTML = opts.map(o => `
       <label class="mgk-opt">
         <input type="radio" name="mgk-kind" value="${o.value}"${o.value === pre ? " checked" : ""}>
-        <span class="mgk-opt-body"><span class="mgk-opt-top"><b>${escapeHtml(o.title)}</b><em>${mgMoney(o.price)}</em></span><small>${escapeHtml(o.desc)}</small></span>
+        <span class="mgk-opt-body"><span class="mgk-opt-top"><b>${escapeHtml(o.title)}</b><em>${mgMoney(o.price)}</em></span></span>
       </label>`).join("");
-    document.getElementById("mgk-form-title").textContent = type === "new" ? "Nueva key de Manguito Pro" : `Recargar · ${key.label || "tu cliente"}`;
+    document.getElementById("mgk-form-title").textContent = type === "new" ? "Vender Manguito Pro" : type === "fix" ? "Corregir correo" : `Recargar · ${key.label || key.email || "tu cliente"}`;
+    document.getElementById("mgk-email-wrap").hidden = type === "renew";
     document.getElementById("mgk-label-wrap").hidden = type !== "new";
+    document.getElementById("mgk-pack-wrap").hidden = type === "fix";
+    document.getElementById("mgk-fix").hidden = true;
+    document.getElementById("mgk-email").value = type === "fix" ? key.email : "";
     document.getElementById("mgk-step-form").hidden = false;
     document.getElementById("mgk-step-done").hidden = true;
     document.getElementById("mgk-error").hidden = true;
     document.getElementById("mgk-label").value = "";
     mgPaintPrice();
+    if (type === "fix") document.getElementById("mgk-create").textContent = "Guardar y pasar el saldo";
     document.getElementById("mgk-modal").hidden = false;
-    if (type === "new") setTimeout(() => document.getElementById("mgk-label").focus(), 50);
+    if (type !== "renew") setTimeout(() => document.getElementById("mgk-email").focus(), 50);
   }
 
   function initMgKeys() {
@@ -1052,18 +1094,30 @@
     document.getElementById("mgk-options").addEventListener("change", mgPaintPrice);
     document.getElementById("mgk-new-btn").addEventListener("click", () => mgOpenForm("new"));
     const createBtn = document.getElementById("mgk-create");
+    const mail = document.getElementById("mgk-email"), fixBtn = document.getElementById("mgk-fix");
+    let sure = ""; // correo que el mayorista confirmó aunque parezca mal escrito
+    mail.addEventListener("input", () => { fixBtn.hidden = true; });
+    fixBtn.addEventListener("click", () => { mail.value = fixBtn.dataset.v; fixBtn.hidden = true; document.getElementById("mgk-error").hidden = true; mail.focus(); });
     createBtn.addEventListener("click", async () => {
+      if (createBtn.disabled) return;
       const err = document.getElementById("mgk-error");
       err.hidden = true;
+      const email = mail.value.trim().toLowerCase();
+      if (mgModal.type !== "renew" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = "Escribe el correo de tu cliente."; err.hidden = false; mail.focus(); return; }
       createBtn.disabled = true;
       const { body } = mgSelected();
       try {
         if (mgModal.type === "new") {
-          const r = await api("/manguito/keys", { method: "POST", body: { ...body, label: document.getElementById("mgk-label").value } });
-          mgKeys.unshift(r.key);
+          const r = await api("/manguito/clients", { method: "POST", body: { ...body, email, sure: sure === email, label: document.getElementById("mgk-label").value } });
+          mgKeys = [r.key, ...mgKeys.filter(x => x.id !== r.key.id)];
           renderMgKeys();
           refreshBalance();
-          mgShowDone(r.key, "¡Key lista!");
+          mgShowDone(r.key, "¡Venta lista!");
+        } else if (mgModal.type === "fix") {
+          const r = await api(`/manguito/clients/${mgModal.key.id}/email`, { method: "POST", body: { email, sure: sure === email } });
+          mgKeys = mgKeys.map(x => x.id === r.key.id ? r.key : x);
+          renderMgKeys();
+          mgShowDone(r.key, "Correo corregido");
         } else {
           const r = await api(`/manguito/keys/${mgModal.key.id}/renew`, { method: "POST", body });
           mgKeys = mgKeys.map(x => x.id === r.key.id ? r.key : x);
@@ -1073,10 +1127,14 @@
           toast(`Recargada: le quedan ${mgUsd(r.key.credits)}`);
         }
       } catch (ex) {
-        err.textContent = ex.message; err.hidden = false;
+        const s = ex.data && ex.data.suggest;
+        if (s) { // correo raro: se ofrece la corrección; si está bien así, basta tocar el botón otra vez
+          sure = email; fixBtn.dataset.v = s; fixBtn.innerHTML = `¿Quisiste escribir <b>${escapeHtml(s)}</b>? <u>Usar</u>`; fixBtn.hidden = false;
+          mail.scrollIntoView({ block: "center" });
+        } else { err.textContent = ex.message; err.hidden = false; }
       } finally { createBtn.disabled = false; }
     });
-    document.getElementById("mgk-label").addEventListener("keydown", e => { if (e.key === "Enter") createBtn.click(); });
+    for (const id of ["mgk-email", "mgk-label"]) document.getElementById(id).addEventListener("keydown", e => { if (e.key === "Enter") createBtn.click(); });
     document.getElementById("mgk-done-copy").addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(document.getElementById("mgk-done-key").textContent); toast("Key copiada"); } catch { /* sin permiso */ }
     });
@@ -1093,8 +1151,8 @@
       try {
         if (act === "copy") {
           try { await navigator.clipboard.writeText(k.key); toast("Key copiada"); } catch { toast(k.key); }
-        } else if (act === "renew") {
-          mgOpenForm("renew", k);
+        } else if (act === "renew" || act === "fix") {
+          mgOpenForm(act, k);
         } else if (act === "change") {
           if (!confirm("¿Cambiar la key? La actual deja de funcionar y tu cliente tendrá que poner la nueva. Su historial se mantiene.")) return;
           const r = await api(`/manguito/keys/${k.id}/change`, { method: "POST" });
@@ -1108,7 +1166,7 @@
           update((await api(`/manguito/keys/${k.id}/status`, { method: "POST", body: { active: true } })).key);
           toast("Key reactivada");
         } else if (act === "rename") {
-          const label = prompt("Nombre o celular de tu cliente:", k.label || "");
+          const label = prompt("Nombre de tu cliente:", k.label || "");
           if (label === null) return;
           update((await api(`/manguito/keys/${k.id}`, { method: "PATCH", body: { label } })).key);
         }
@@ -1996,7 +2054,7 @@
     purchase_full_account:  "Compra de cuenta completa",
     renewal:                "Renovación",
     wipe_inactive:          "Saldo retirado por inactividad",
-    manguito_key:           "Key Manguito Pro",
+    manguito_key:           "Manguito Pro",
     refund_admin:           "Reembolso (cuenta eliminada)",
   };
 
@@ -2235,9 +2293,9 @@
         <div class="catalog-card-body">
           <div class="catalog-card-title">${escapeHtml(m.name)} <span class="tag tag-mango">Nuevo · IA</span></div>
           <div class="catalog-card-price">${m.keyPrice ? "Desde S/ " + escapeHtml(Number(m.keyPrice).toFixed(2)) : ""}</div>
-          <div class="catalog-card-stock">Key para tu cliente: solo créditos · con tu saldo</div>
+          <div class="catalog-card-stock">Para tu cliente: solo con su correo · con tu saldo</div>
         </div>
-        <button class="catalog-go-btn" type="button" data-page="manguito" aria-label="Crear una key de ${escapeHtml(m.name)}">Crear key</button>
+        <button class="catalog-go-btn" type="button" data-page="manguito" aria-label="Vender ${escapeHtml(m.name)}">Vender</button>
       </div>`;
   }
 

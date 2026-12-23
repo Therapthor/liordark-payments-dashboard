@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/style.css?v=20261220a">
+<link rel="stylesheet" href="/css/style.css?v=20261223a">
 <link rel="stylesheet" href="/css/cat.css">
 <link rel="stylesheet" href="/css/avisos.css">
 <link rel="stylesheet" href="/css/soporte-chat.css">
@@ -401,25 +401,25 @@
         <div id="reminders-list" class="reminders-list"></div>
       </section>
 
-      <!-- ─── MANGUITO PRO: keys para tus clientes ─── -->
+      <!-- ─── MANGUITO PRO: saldo de IA para tus clientes ─── -->
       <section id="page-manguito" class="page" hidden>
         <div class="page-head"><h2 class="page-title">Manguito Pro</h2></div>
-        <p class="page-subtitle">Dale a tus clientes su propia inteligencia artificial (Claude) con una key.</p>
+        <p class="page-subtitle">Dale a tus clientes su propia inteligencia artificial (Claude). Solo necesitas su correo.</p>
         <div class="mgk-hero">
           <img class="mgk-hero-logo" src="/assets/manguito-pro.svg" alt="">
           <div class="mgk-hero-txt">
-            <b id="mgk-price">Key de créditos</b>
-            <span id="mgk-price-sub">Paquetes de créditos: sin vencimiento ni límites por horas.</span>
+            <b id="mgk-price">Saldo para tu cliente</b>
+            <span id="mgk-price-sub">Sin vencimiento</span>
           </div>
-          <button class="btn-primary btn-sm" id="mgk-new-btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nueva key</button>
+          <button class="btn-primary btn-sm" id="mgk-new-btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Vender</button>
         </div>
         <ol class="mgk-steps">
-          <li>Crea la key (elige el <b>paquete de créditos</b>) y envíasela por WhatsApp.</li>
-          <li>Tu cliente entra en <b>liordark.com/manguito</b> y pone su key.</li>
-          <li>Recarga cuando se acaben los créditos. Si cambias la key o la das de baja, su historial no se pierde.</li>
+          <li>Escribe el <b>correo de tu cliente</b> y elige el saldo.</li>
+          <li>Le llega un correo: inicia sesión con un código y ya puede usarlo.</li>
+          <li>Recárgale aquí cuando se le acabe.</li>
         </ol>
         <div id="mgk-list" class="mgk-list"></div>
-        <p id="mgk-empty" class="empty-state" hidden>Aún no tienes keys. Crea la primera para tu cliente.</p>
+        <p id="mgk-empty" class="empty-state" hidden>Aún no tienes clientes de Manguito Pro.</p>
       </section>
 
       <!-- ─── SOPORTE ─── -->
@@ -469,7 +469,7 @@
           </button>
           <button type="button" class="mas-row" data-page="manguito">
             <span class="mas-row-icon t-mango"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2"/><path d="M16 7l3 3"/></svg></span>
-            <span class="mas-row-label">Manguito Pro<small>Keys de IA para tus clientes</small></span>
+            <span class="mas-row-label">Manguito Pro<small>IA para tus clientes</small></span>
             <svg class="ic mas-row-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
           <button type="button" class="mas-row" data-page="recordatorios">
@@ -502,29 +502,39 @@
   </div>
 
   <!-- ═══════════ MODAL: RECARGA YAPE ═══════════ -->
-  <!-- ═══════════ MODAL: NUEVA KEY DE MANGUITO PRO ═══════════ -->
+  <!-- ═══════════ MODAL: VENDER MANGUITO PRO ═══════════ -->
   <div id="mgk-modal" class="modal-backdrop" hidden>
     <div class="modal-card">
       <button class="modal-close" id="mgk-close" type="button" aria-label="Cerrar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       <div id="mgk-step-form">
         <span class="modal-icon tone-mango"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2"/><path d="M16 7l3 3"/></svg></span>
-        <h2 id="mgk-form-title">Nueva key de Manguito Pro</h2>
-        <div id="mgk-label-wrap">
-          <label class="mgk-label" for="mgk-label">¿Para quién es? <span class="muted">(opcional)</span></label>
-          <input class="input" id="mgk-label" maxlength="60" placeholder="Nombre o celular de tu cliente" autocomplete="off">
+        <h2 id="mgk-form-title">Vender Manguito Pro</h2>
+        <div id="mgk-email-wrap">
+          <label class="mgk-label" for="mgk-email">Correo de tu cliente</label>
+          <input class="input" id="mgk-email" type="email" inputmode="email" maxlength="120" placeholder="cliente@gmail.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="btn-ghost btn-xs mgk-fix" id="mgk-fix" type="button" hidden></button>
         </div>
-        <p class="mgk-label">¿Qué le vendes?</p>
-        <div class="mgk-options" id="mgk-options" role="radiogroup" aria-label="Tipo de key"></div>
+        <div id="mgk-label-wrap">
+          <label class="mgk-label" for="mgk-label">Nombre <span class="muted">(opcional)</span></label>
+          <input class="input" id="mgk-label" maxlength="60" placeholder="Para reconocerlo en tu lista" autocomplete="off">
+        </div>
+        <div id="mgk-pack-wrap">
+        <p class="mgk-label">¿Cuánto saldo?</p>
+        <div class="mgk-options" id="mgk-options" role="radiogroup" aria-label="Saldo"></div>
         <p class="muted small" id="mgk-modal-price"></p>
+        </div>
         <p class="form-error" id="mgk-error" hidden></p>
-        <button class="btn-primary btn-block" id="mgk-create" type="button">Crear key</button>
+        <button class="btn-primary btn-block" id="mgk-create" type="button">Vender</button>
       </div>
       <div id="mgk-step-done" hidden>
         <span class="modal-icon tone-leaf"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span>
-        <h2 id="mgk-done-title">¡Key lista!</h2>
-        <p class="muted">Envíasela a tu cliente: entra en <b>liordark.com/manguito</b> y la pone.</p>
-        <div class="mgk-keybox"><code id="mgk-done-key"></code><button class="btn-ghost btn-xs" id="mgk-done-copy" type="button">Copiar</button></div>
-        <a class="btn-wa btn-block" id="mgk-done-wa" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        <h2 id="mgk-done-title">¡Venta lista!</h2>
+        <p class="muted" id="mgk-done-mail">Le enviamos un correo a <b class="mgk-mail" id="mgk-done-email"></b> para que inicie sesión y lo use.</p>
+        <div id="mgk-done-old" hidden>
+          <p class="muted">Envíasela a tu cliente: entra en <b>liordark.com/manguito</b> y la pone.</p>
+          <div class="mgk-keybox"><code id="mgk-done-key"></code><button class="btn-ghost btn-xs" id="mgk-done-copy" type="button">Copiar</button></div>
+        </div>
+        <a class="btn-wa btn-block" id="mgk-done-wa" href="#" target="_blank" rel="noopener">Enviar los pasos por WhatsApp</a>
         <button class="btn-ghost btn-block" id="mgk-done-ok" type="button">Listo</button>
       </div>
     </div>
@@ -703,7 +713,7 @@
 <script src="/js/cat.js"></script>
 <script src="/js/soporte-chat.js" data-api="/api/wholesaler/support-ai" data-key="ld_support_chat_w" data-title="Mensaje directo a Manguito" data-sub="Asistente con IA" data-launcher="💬 Mensaje a Manguito" data-who-bot="🥭 Asistente" data-who-admin="👤 Equipo Manguito" data-manual="1"></script>
 <script src="/js/pay-expiry.js?v=1"></script>
-<script src="/js/app.js?v=20261220a"></script>
+<script src="/js/app.js?v=20261223a"></script>
 <script src="/js/avisos.js"></script>
 </body>
 </html>

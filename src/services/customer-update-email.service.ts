@@ -54,7 +54,8 @@ export function updateEmailSubject(type: UpdateEmailType, platform: string, mess
 /** El aviso de «ya está activo» (el otro es el de pago recibido) — ver notifyActivation. */
 const isActivationDone = (message: string): boolean => /ya está activo/i.test(message);
 
-const isAiPaid = (message: string): boolean => /^✅ ¡Pago recibido!/.test(message); // ver onAiPurchasePaid
+const isAiPaid = (message: string): boolean => /^✅ ¡(Pago recibido|Tu saldo está listo)!/.test(message); // ver onAiPurchasePaid y sellByEmail
+const isWholesaleAi = (message: string): boolean => message.startsWith("✅ ¡Tu saldo está listo!"); // lo vendió un mayorista
 
 function heading(type: UpdateEmailType, message: string): { kicker: string; title: string; intro: string; tone: MangoTone; icon: string } {
   if (type === "account_replaced") return { kicker: "Cambio de cuenta", title: "Te dimos una cuenta nueva", intro: "Estos son tus nuevos datos de acceso. Tu fecha de vencimiento no cambia.", tone: "sky", icon: "🔁" };
@@ -120,7 +121,7 @@ export async function emailCustomerUpdate(clientPhone: string, type: UpdateEmail
     // Renovada o cambiada: el botón de sus códigos, igual que al comprar.
     const codesUrl = accountEmail && (type === "renewed" || type === "account_replaced") ? deliveredAccount(clientPhone, platform, accountEmail)?.codesUrl ?? "" : "";
     await sendEmail(to, updateEmailSubject(type, platform, message), updateEmailHtml(type, platform, message, codesUrl, to), { kind: updateEmailKind(type, message) });
-    if ((type === "activation" || (type === "manguito" && isAiPaid(message))) && customer) await sendWelcomeEmail(customer); // compró como cliente nuevo
+    if ((type === "activation" || (type === "manguito" && isAiPaid(message) && !isWholesaleAi(message))) && customer) await sendWelcomeEmail(customer); // compró como cliente nuevo
   } catch (err: any) {
     console.error("⚠️ correo de novedades al cliente:", err?.message);
   }

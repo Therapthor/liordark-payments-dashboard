@@ -708,6 +708,24 @@ export function recentRefunds(limit = 30): { customerId: number; soles: number; 
   return db.prepare(`SELECT customer_id AS customerId, soles, created_at AS createdAt FROM ai_refunds ORDER BY id DESC LIMIT ?`).all(limit) as any[];
 }
 
+/** Lo que un mayorista le vendió a un cliente por correo (pedidos «key-<fila>-…»). `solo` = ese cliente no compró nada por otro lado. */
+export function salesByKey(keyId: number, customerId: number): { usd: number; lastAt: string | null; solo: boolean } {
+  const mine = `key-${keyId}-%`;
+  const r = db.prepare(`SELECT COALESCE(SUM(usd), 0) AS usd, MAX(paid_at) AS lastAt FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND order_name LIKE ?`)
+    .get(customerId, mine) as { usd: number; lastAt: string | null };
+  const other = db.prepare(`SELECT 1 FROM ai_purchases WHERE customer_id = ? AND status = 'paid' AND order_name NOT LIKE ? LIMIT 1`).get(customerId, mine);
+  return { ...r, solo: !other };
+}
+
+/** Correo mal escrito: pasa lo vendido en esa fila (sin usar) al cliente correcto. Va dentro de una transacción. */
+export function moveKeySales(keyId: number, from: number, to: number): number {
+  const { usd } = salesByKey(keyId, from);
+  db.prepare(`UPDATE ai_purchases SET customer_id = ? WHERE customer_id = ? AND order_name LIKE ?`).run(to, from, `key-${keyId}-%`);
+  db.prepare(`UPDATE ai_wallets SET credits_usd = MAX(0, credits_usd - ?), credits_ref = MAX(0, credits_ref - ?) WHERE customer_id = ?`).run(usd, usd, from);
+  grant(to, usd);
+  return usd;
+}
+
 export function countConversations(customerId: number): number {
   return (db.prepare(`SELECT COUNT(*) AS n FROM ai_conversations WHERE customer_id = ?`).get(customerId) as { n: number }).n;
 }
@@ -857,6 +875,8 @@ export function walletsForNotices(): WalletNoticeRow[] {
       (SELECT p.usd FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind IN ('credits', 'gift') ORDER BY p.id DESC LIMIT 1) AS lastCreditsUsd
     FROM ai_wallets w LEFT JOIN customers c ON c.id = w.customer_id
     WHERE w.customer_id > 0 -- las keys de mayoristas no reciben avisos de la tienda
+      -- …ni quien compró lo último a un mayorista (por correo): esa recarga es de su vendedor
+      AND COALESCE((SELECT p.order_name LIKE 'key-%' FROM ai_purchases p WHERE p.customer_id = w.customer_id AND p.status = 'paid' AND p.kind != 'gift' ORDER BY p.id DESC LIMIT 1), 0) = 0
   `).all() as WalletNoticeRow[];
 }
 export function setWalletNotice(customerId: number, field: "notice_expiring" | "notice_expired" | "notice_low" | "notice_out", value: number): void {
