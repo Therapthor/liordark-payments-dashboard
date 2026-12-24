@@ -72,7 +72,7 @@ import { codeViewerAdminRoutes, codeLinkRoutes } from "./routes/code-viewer.rout
 import { codePanelRoutes, codePanelAdminRoutes } from "./routes/code-panel.routes";
 import { startCodeBrain } from "./services/codes-brain.service";
 import { startCodeRequests } from "./services/code-requests.service";
-import { startStockWatch } from "./services/stock-watch.service";
+import { startStockWatch, stockWriteWatch } from "./services/stock-watch.service";
 import { cleanOldCodeLinks } from "./db/code-links.repository";
 import { pinLinkAdminRoutes, pinLinkRoutes } from "./routes/pin-link.routes";
 import { saleLinksAdminRoutes, openSaleLinkPage } from "./routes/sale-links.routes";
@@ -141,6 +141,7 @@ app.use((_req, res, next) => {
 app.post("/api/resend/webhook", express.raw({ type: () => true, limit: "256kb" }), resendWebhookHandler);
 app.use(express.json({ limit: "1mb" })); // nginx ya corta en ~1 MB; Manguito Pro manda textos largos
 app.use(cookieParser());
+app.use(stockWriteWatch); // la lista «Sin stock» del panel se actualiza al instante
 
 const apiRouter = express.Router();
 // Ninguna respuesta de la API se cachea en el navegador — sin esto, un GET

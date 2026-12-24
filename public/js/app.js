@@ -808,11 +808,14 @@
     } catch { /* no crítico — se reintenta en el próximo poll */ }
   }
 
+  let stockSeq = 0; // si se piden varias a la vez, solo cuenta la última
   async function loadStockAlert() {
+    const seq = ++stockSeq;
     const list = document.getElementById("stock-alert-list");
     const ok   = document.getElementById("stock-alert-ok");
     try {
       const { platforms } = await api("/access/platforms");
+      if (seq !== stockSeq) return;
       const withoutStock = platforms.filter(p => p.sellableCount === 0 && p.active !== false && !isManualActivationPlatform(p.platform));
 
       if (withoutStock.length === 0) {
@@ -829,10 +832,15 @@
         </li>
       `).join("");
     } catch {
+      if (seq !== stockSeq) return;
       list.innerHTML = "";
       ok.hidden = true;
     }
   }
+
+  // Guardaste algo en Accesos (subir cuentas, borrar…): se actualiza al momento,
+  // aunque la conexión en vivo esté cortada.
+  document.addEventListener("liordark:stock-saved", () => loadStockAlert());
 
   let evtSource = null;
   const ADMIN_CODE_ORIGINS = new Set(["panel", "busqueda"]);

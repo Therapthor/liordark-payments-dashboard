@@ -18,6 +18,8 @@
       err.data = data;
       throw err;
     }
+    // Se guardó algo: la lista «Sin stock» de la barra se revisa ya (app.js).
+    if (options.method && options.method !== "GET") document.dispatchEvent(new CustomEvent("liordark:stock-saved"));
     return data;
   }
 
