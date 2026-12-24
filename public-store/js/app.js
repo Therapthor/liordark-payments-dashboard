@@ -488,8 +488,8 @@
     const input = document.getElementById(inputId);
     const v = input.value.trim().toLowerCase().replace(/\s+/g, "");
     const at = v.lastIndexOf("@");
-    const fixed = at > 0 ? EMAIL_DOMAIN_FIXES[v.slice(at + 1)] : null;
-    if (fixed && confirm(`¿Quisiste decir ${v.slice(0, at)}@${fixed}?`)) input.value = v.slice(0, at + 1) + fixed;
+    const fixed = at > 0 ? window.Correos.fix(v) : "";
+    if (fixed && confirm(`¿Quisiste decir ${fixed}?`)) input.value = fixed;
     else input.value = v;
     return input.value;
   }
@@ -895,8 +895,9 @@
   // solo si algún punto del código se queda con el estado viejo.
   async function refreshEmailStatus() {
     try {
-      const { verified } = await api("/account/email");
+      const { verified, dead, email } = await api("/account/email");
       customerHasEmail = !!verified;
+      if (window.CorreoMalo) window.CorreoMalo.show(dead ? email : "");
       updateDashboardNotifyBtn();
       updateEmailBanner();
     } catch { /* no crítico */ }
@@ -2704,6 +2705,7 @@
     ["loading", "choose", "guest", "ready", "expired", "reserved", "success", "error"].forEach(s => {
       document.getElementById("checkout-" + s).hidden = s !== state;
     });
+    document.getElementById("guest-to").hidden = true; // solo en la compra sin sesión
   }
 
   function stopPolling() {
@@ -2990,6 +2992,10 @@
       renderInfoRows(document.getElementById("checkout-instructions"), cachedYapeText);
       document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
       showCheckoutState("ready");
+      if (kind !== "platform" || !clientEmail) { // CANVA y similares se activan en otro correo: ahí ya se ve
+        document.getElementById("guest-to-mail").textContent = email;
+        document.getElementById("guest-to").hidden = false;
+      }
       startGuestPolling({ gid: order.gid, token: order.token, email, expected, manualEmail: kind === "platform" ? clientEmail : "", platformLabel: platformLabel || id });
       armPayExpiry({
         expiresInMs: order.expiresInMs, amount: order.amount,
@@ -3071,6 +3077,8 @@
       ? "Listo, te enviamos tu cuenta a <b>" + escapeHtml(info.email) + "</b>. Inicia sesión para verla en «Mis cuentas»."
       : "Te enviamos tu cuenta a <b>" + escapeHtml(info.email) + "</b>. Ya quedaste dentro: la tienes en «Mis cuentas».";
     if (info.manualEmail) sent.innerHTML = "Recibimos tu pago. Activamos tu producto en <b>" + escapeHtml(info.manualEmail) + "</b>.";
+    // Si el correo no existe, el rebote llega en segundos: se revisa seguido para que lo corrija ahí mismo.
+    if (r.loggedIn) [6, 12, 20, 35, 60, 100].forEach(s => setTimeout(() => { if (isAuthenticated) refreshEmailStatus(); }, s * 1000));
     if (!accounts.length) {
       document.getElementById("checkout-success-accounts").innerHTML =
         '<p class="muted">Tu cuenta llegará a tu correo en unos minutos. Si no la ves, revisa spam o escríbenos desde Soporte.</p>';
@@ -3432,6 +3440,11 @@
     document.getElementById("guest-fix").addEventListener("click", () => {
       const f = document.getElementById("guest-fix").dataset.fix;
       if (f) { document.getElementById("guest-email").value = f; paintGuestConfirm(); setFormError("guest-error", ""); }
+    });
+    document.getElementById("guest-to-edit").addEventListener("click", () => {
+      const mail = document.getElementById("guest-to-mail").textContent;
+      startGuestCheckout(guestCtx);
+      const i = document.getElementById("guest-email"); i.value = mail; paintGuestConfirm(); i.focus();
     });
     document.getElementById("guest-login").addEventListener("click", () => {
       const ctx = guestCtx; closeCheckout();

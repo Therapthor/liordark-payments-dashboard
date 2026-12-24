@@ -245,6 +245,36 @@ async function flushPurchase(key: string): Promise<void> {
   }
 }
 
+/** Correo corregido: se reenvía lo que no le llegó (sus cuentas vigentes, su último aviso de activación o
+ *  de Manguito Pro, y la bienvenida). Devuelve cuántos correos salieron. */
+export async function resendCustomerEmails(customer: Customer, active: { platform: string; email: string }[]): Promise<number> {
+  const to = customer.email.trim();
+  if (!to) return 0;
+  let sent = 0;
+  try {
+    // CANVA, GEMINI y YOUTUBE no llevan datos de acceso: van con su aviso de activación.
+    const accounts = active.filter(a => !/canva|gemini|youtube/i.test(a.platform)).slice(0, 10)
+      .map(a => deliveredAccount(customer.phone, a.platform, a.email)).filter((a): a is DeliveredAccount => !!a);
+    if (accounts.length) {
+      const { subject, html } = purchaseEmail(accounts);
+      if (await sendEmail(to, subject, html, { kind: "purchase" })) sent++;
+    }
+    const last = db.prepare(`
+      SELECT type, platform, message, account_email AS accountEmail, MAX(id) AS id FROM customer_notifications
+      WHERE substr(client_phone, -9) = ? AND type IN ('activation', 'manguito') AND created_at >= datetime('now', '-7 days')
+      GROUP BY type, platform ORDER BY id LIMIT 4
+    `).all(customer.phone.replace(/\D/g, "").slice(-9)) as { type: UpdateEmailType; platform: string; message: string }[];
+    for (const n of last) {
+      if (await sendEmail(to, updateEmailSubject(n.type, n.platform, n.message), updateEmailHtml(n.type, n.platform, n.message, "", to), { kind: updateEmailKind(n.type, n.message) })) sent++;
+    }
+    const w = welcomeEmail(customer);
+    if (await sendEmail(to, w.subject, w.html, { kind: "welcome" })) { markWelcomeSent(customer.id); sent++; }
+  } catch (err: any) {
+    console.error("⚠️ reenviar correos:", err?.message);
+  }
+  return sent;
+}
+
 // ── Bienvenida y restablecer PIN ──
 
 export function welcomeEmail(customer: Pick<Customer, "phone" | "email">): { subject: string; html: string } {

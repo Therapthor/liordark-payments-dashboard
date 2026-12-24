@@ -3,6 +3,8 @@ import { findCustomerById, resetCustomerEmail } from "../db/customer.repository"
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import * as chatRepo from "../db/support-ai.repository";
 import { emailHash, rejectedAddressLog, EMAIL_KIND_LABELS, type EmailKind } from "./email.service";
+import { isInternalPhone } from "../utils/phone.util";
+import { fixUserName } from "../utils/email-names.util";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
 // ─────────────────────────────────────────────────────────────
@@ -80,7 +82,7 @@ function badSpan(email: string, fix: string): [number, number] {
 }
 
 export type BadEmailRow = {
-  customerId: number; key: string; phone: string; email: string; suggestion: string; bad: [number, number];
+  customerId: number; key: string; phone: string; /** Entra solo con correo (sin celular). */ solo: boolean; email: string; suggestion: string; bad: [number, number];
   lastAt: string; kinds: { kind: string; label: string; count: number }[]; count: number; source: "registro" | "formato";
 };
 
@@ -100,10 +102,14 @@ export function listBadEmails(): BadEmailRow[] {
     const email = c.email.trim();
     const hit = log.get(emailHash(email));
     if (!hit && !looksBad(email)) continue;
-    const suggestion = suggestEmailFix(email);
+    let suggestion = suggestEmailFix(email);
+    if (hit) { // rebotó: también se mira el nombre («alejadro» → «alejandro»)
+      const base = suggestion || email.toLowerCase(), at = base.lastIndexOf("@"), user = at > 0 ? fixUserName(base.slice(0, at)) : "";
+      if (user) suggestion = user + base.slice(at);
+    }
     const kinds = hit ? [...hit.kinds.entries()].map(([kind, count]) => ({ kind, label: EMAIL_KIND_LABELS[kind as EmailKind] || kind, count })).sort((a, b) => b.count - a.count) : [];
     rows.push({
-      customerId: c.id, key: `c:${c.id}`, phone: c.phone, email, suggestion, bad: badSpan(email, suggestion),
+      customerId: c.id, key: `c:${c.id}`, phone: c.phone, solo: isInternalPhone(c.phone), email, suggestion, bad: badSpan(email, suggestion),
       lastAt: hit ? hit.lastAt : "", kinds, count: hit ? hit.total : 0, source: hit ? "registro" : "formato",
     });
   }
@@ -123,6 +129,8 @@ export function resetBadEmail(customerId: number): { ok: true; key: string } | {
   const c = findCustomerById(customerId);
   if (!c) return { ok: false, status: 404, message: "Ese cliente ya no existe." };
   if (c.emailVerified) return { ok: false, status: 409, message: "Ese cliente ya confirmó su correo con un código: no hace falta reiniciarlo." };
+  // Sin celular, el correo es su única forma de entrar: se corrige, no se borra.
+  if (isInternalPhone(c.phone)) return { ok: false, status: 409, message: "Este cliente entra solo con su correo: usa «Corregir y reenviar»." };
   const row = badEmailOf(customerId);
   if (!row) return { ok: false, status: 409, message: "Ese cliente ya no tiene un correo mal escrito en la lista (quizá ya lo cambió)." };
 

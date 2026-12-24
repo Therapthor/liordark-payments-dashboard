@@ -20,6 +20,26 @@
     FIXES["gmail.pe"] = "gmail.com"; FIXES["hotmail.com.pe"] = "hotmail.com"; FIXES["yahoo.com.pe"] = "yahoo.com";
   })();
 
+  // Nombres mal tecleados («alejadro» → «alejandro»): a un nombre común le falta una letra o tiene dos cambiadas.
+  // Misma lista que src/utils/email-names.util.ts. Es solo una sugerencia.
+  const NAMES = ("alejandro alejandra fernando fernanda rodriguez rodrigues hernandez fernandez gonzales gonzalez gutierrez martinez ramirez " +
+  "sebastian cristian christian cristina christina valentina guillermo francisco francisca alexander alexandra alexandro alexandre leonardo santiago mauricio " +
+  "patricia veronica gabriela gabriel estefania stefania stephanie jonathan jhonatan jonatan jennifer jenifer katherine catherine " +
+  "margarita alessandro alessandra leandro leandra alesandro alesandra katerine caterine fernandes hernandes cristiano orlando armando arnaldo").split(" ");
+  const VARIANTS = (() => {
+    const m = new Map(), known = v => NAMES.some(n => n.includes(v));
+    for (const n of NAMES) for (let i = 1; n.length > 6 && i < n.length - 1; i++) {
+      const out = [n.slice(0, i) + n.slice(i + 1)];
+      if (i < n.length - 2) out.push(n.slice(0, i) + n[i + 1] + n[i] + n.slice(i + 2));
+      for (const v of out) if (v !== n && !known(v) && !m.has(v)) m.set(v, n);
+    }
+    return [...m].sort((a, b) => b[0].length - a[0].length);
+  })();
+  function fixName(user) {
+    for (const [bad, good] of VARIANTS) { const i = user.indexOf(bad); if (i >= 0) return user.slice(0, i) + good + user.slice(i + bad.length); }
+    return "";
+  }
+
   const valid = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   // Correos con los que ya se compró o se entró en ESTE celular (máx. 3): un toque y va directo a pagar.
   const GUEST_EMAILS_KEY = "lq_guest_emails";
@@ -40,8 +60,10 @@
   function fix(email) {
     const v = String(email || "").trim().toLowerCase().replace(/\s+/g, "");
     const at = v.lastIndexOf("@");
-    const ok = at > 0 ? FIXES[v.slice(at + 1)] : null;
-    return ok ? v.slice(0, at + 1) + ok : "";
+    if (at <= 0) return "";
+    const user = v.slice(0, at), host = v.slice(at + 1);
+    const goodUser = fixName(user), goodHost = FIXES[host];
+    return goodUser || goodHost ? (goodUser || user) + "@" + (goodHost || host) : "";
   }
   window.Correos = { FIXES, valid, fix, used: usedEmails, remember: rememberEmail, forget: e => saveUsedEmails(usedEmails().filter(x => x !== e)) };
 })();

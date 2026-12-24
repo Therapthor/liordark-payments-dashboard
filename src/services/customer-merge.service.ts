@@ -128,8 +128,11 @@ export function mergeSummary(customerId: number): { accounts: number; history: n
  * Une `dropId` («solo correo») dentro de `keepId` (celular real). Transacción: si algo falla no se mueve nada.
  * Devuelve el registro que queda y cuántas filas se movieron (sin datos personales).
  */
-export function mergeCustomers(keepId: number, dropId: number): MergeOk | MergeError {
-  const pair = mergePair(keepId, dropId);
+export function mergeCustomers(keepId: number, dropId: number, opts: { bothMail?: boolean } = {}): MergeOk | MergeError {
+  // bothMail: los dos son «solo correo» y el que se va tenía el correo mal escrito (ver email-fix.service.ts).
+  const a = findCustomerById(keepId), b = findCustomerById(dropId);
+  const pair = opts.bothMail && a && b && a.id !== b.id && isInternalPhone(a.phone) && isInternalPhone(b.phone)
+    ? { ok: true as const, keep: a, drop: b } : mergePair(keepId, dropId);
   if (!pair.ok) return pair;
   if (pair.keep.id !== keepId) return { ok: false, status: 400, message: "El registro que se queda debe ser el del celular real." };
   const { keep, drop } = pair;

@@ -259,6 +259,9 @@ try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-m
         <button class="email-banner-close" id="email-banner-close" type="button" aria-label="Cerrar">✕</button>
       </div>
 
+      <!-- Compró con un correo que no existe (rebotó): lo corrige y se le reenvía todo (js/correo-malo.js). -->
+      <div class="correo-malo" id="correo-malo" hidden></div>
+
       <!-- Registro «solo correo» sin cuentas: se ofrece unirlo a su celular (ver updateLinkOffer en app.js). -->
       <div class="email-banner" id="link-banner" hidden>
         <span class="email-banner-icon" aria-hidden="true">🔗</span>
@@ -505,6 +508,7 @@ try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-m
           </div>
         </div>
         <div class="checkout-ready-body">
+          <p class="guest-to" id="guest-to" hidden>Tu cuenta llegará a<b id="guest-to-mail"></b><button type="button" id="guest-to-edit">¿Está mal? Cámbialo</button></p>
           <img id="checkout-qr" class="checkout-qr" alt="QR de Yape" hidden>
           <div class="yape-info" id="checkout-instructions"></div>
           <div class="checkout-waiting">
@@ -694,6 +698,7 @@ try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-m
 <script src="/js/pay-expiry.js?v=1"></script>
 <script src="/js/codigos-lista.js"></script>
 <script src="/js/correos.js"></script>
+<script src="/js/correo-malo.js"></script>
 <script src="/js/app.js?v=20261222c"></script>
 <script src="/js/temporadas.js"></script>
 <script src="/js/animaciones.js"></script>

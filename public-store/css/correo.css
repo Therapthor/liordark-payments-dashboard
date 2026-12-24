@@ -62,3 +62,26 @@
 #checkout-guest :focus-visible:not(input), #auth-modal #start-card :focus-visible:not(input) { outline: 3px solid #F5A30A; outline-offset: 2px; }
 @media (min-width: 560px) { #checkout-guest { padding: 30px 30px 22px; } }
 @media (prefers-reduced-motion: reduce) { .es-raya, .es-ok { transition: none; } }
+
+/* Correo al que llegará la cuenta (pantalla del QR) */
+.guest-to { margin: 0 0 14px; text-align: center; font-size: 14px; color: var(--muted); }
+.guest-to[hidden] { display: none; }
+.guest-to b { display: block; margin: 2px 0; font: 800 18px/1.25 var(--font-display); color: var(--text); overflow-wrap: anywhere; }
+.guest-to button { min-height: 36px; padding: 0 8px; border: 0; background: none; color: var(--text); font: 700 13.5px var(--font-body); text-decoration: underline; cursor: pointer; }
+
+/* «Este correo no existe»: corregir y reenviar (js/correo-malo.js) */
+.correo-malo { margin: 0 0 16px; padding: 16px; border-radius: 18px; background: #FFF0CC; color: #1D1A17; text-align: left; }
+.correo-malo[hidden] { display: none; }
+.correo-malo form { margin: 0; }
+.correo-malo p { margin: 4px 0 12px; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.correo-malo p span { font-weight: 700; text-decoration: line-through; }
+.cm-t { font: 800 17px/1.25 var(--font-display); }
+.cm-f { display: flex; gap: 8px; }
+.cm-f input { flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; border: 2px solid #E9CF8E; border-radius: 14px; background: #fff; color: #1D1A17; font: 700 16px var(--font-body); }
+.cm-f input:focus { outline: 0; border-color: #1D1A17; }
+.cm-f button { flex: none; min-height: 48px; padding: 0 18px; border: 0; border-radius: 14px; background: #1D1A17; color: #fff; font: 800 15px var(--font-display); cursor: pointer; }
+.cm-f button:disabled { opacity: .6; }
+.correo-malo .cm-e { margin: 10px 0 0; color: #A3260B; font-weight: 700; }
+.correo-malo .cm-e[hidden] { display: none; }
+.correo-malo .cm-ok { margin: 0; }
+@media (max-width: 420px) { .cm-f { flex-direction: column; } }

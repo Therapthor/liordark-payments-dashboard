@@ -137,6 +137,9 @@
     const list = [...((detail && detail.badEmails) || []), ...(detail && detail.badEmail ? [detail.badEmail] : [])];
     return list.find(r => r.customerId === id) || badSeen.get(id) || null;
   }
+  // Quien entra solo con correo no se puede «reiniciar» (se quedaría sin forma de entrar): se corrige.
+  const badBtns = r => `<button type="button" class="btn-secondary btn-sm" data-bad-act="fix" data-id="${r.customerId}"${badBusy.has(r.customerId) ? " disabled" : ""}>✏️ Corregir y reenviar</button>` +
+    (r.solo ? "" : ` <button type="button" class="btn-secondary btn-sm" data-bad-act="reset" data-id="${r.customerId}"${badBusy.has(r.customerId) ? " disabled" : ""}>🔄 Reiniciar correo</button>`);
   function badRowHtml(r, done) {
     const kinds = r.kinds && r.kinds.length ? r.kinds.map(k => esc(k.label) + (k.count > 1 ? ` ×${k.count}` : "")).join(" · ") : "";
     const fail = r.source === "registro"
@@ -144,15 +147,15 @@
       : "Se ve mal escrito (aún sin envío fallido registrado)";
     return `<li class="sx-bad-row${done ? " done" : ""}" data-bad="${r.customerId}">
       <div class="sx-bad-info">
-        <b class="sx-bad-phone">${esc(fmtFull(r.phone))}</b>
+        <b class="sx-bad-phone">${r.solo ? "Solo correo" : esc(fmtFull(r.phone))}</b>
         <code class="sx-bad-mail">${markMail(r)}</code>
         ${r.suggestion ? `<span class="sx-bad-sug">¿<b>${esc(r.suggestion)}</b>?</span>` : ""}
         <small>${fail}</small>
       </div>
       <div class="sx-bad-btns">${done
-        ? `<span class="sp-pill is-done">✓ Reiniciado</span>`
+        ? `<span class="sp-pill is-done">✓ Listo</span>`
         : `<button type="button" class="sp-btn-ink sp-btn-sm" data-bad-act="notify" data-id="${r.customerId}">💬 Avisar</button>
-           <button type="button" class="btn-secondary btn-sm" data-bad-act="reset" data-id="${r.customerId}"${badBusy.has(r.customerId) ? " disabled" : ""}>🔄 Reiniciar correo</button>`}</div>
+           ${badBtns(r)}`}</div>
     </li>`;
   }
   function badBlockHtml(d) {
@@ -171,7 +174,7 @@
     bar.innerHTML = `<span class="sx-bad-tag">⚠️ Correo mal escrito</span>
       <code class="sx-bad-mail">${markMail(r)}</code>
       <span class="sx-bad-btns"><button type="button" class="sp-btn-ink sp-btn-sm" data-bad-act="notify" data-id="${r.customerId}">💬 Avisar</button>
-      <button type="button" class="btn-secondary btn-sm" data-bad-act="reset" data-id="${r.customerId}">🔄 Reiniciar correo</button></span>`;
+      ${badBtns(r)}</span>`;
   }
   function restorePolish() {
     if (!polishRestore) return;
@@ -208,11 +211,28 @@
     } catch (err) { note("⚠️ " + err.message); if (btn) btn.disabled = false; }
     badBusy.delete(r.customerId);
   }
+  async function badFix(r) {
+    if (!r || badBusy.has(r.customerId)) return;
+    const v = prompt(`Correo correcto (confírmalo con el cliente).\nSe guarda y se le reenvían su bienvenida y los datos de sus cuentas:`, r.suggestion || r.email);
+    if (v === null || !v.trim()) return;
+    badBusy.add(r.customerId);
+    try {
+      if (await window.LiordarkFixEmail(r.customerId, v.trim())) {
+        badSeen.set(r.customerId, r); badDone.set(r.customerId, r);
+        tlSig = ""; headSig = "";
+        await pollDetail(true);
+        if (detail) renderTimeline(detail, false);
+        loadList();
+      }
+    } catch (err) { alert(err.message); }
+    badBusy.delete(r.customerId);
+  }
   function badAction(act, id, btn) {
     if (act === "toggle") { badOpen = !badOpen; tlSig = ""; if (detail) renderTimeline(detail, false); return; }
     const r = badRowById(id);
     if (act === "notify") badNotify(r);
     else if (act === "reset") badReset(r, btn);
+    else if (act === "fix") badFix(r);
   }
 
   const CTX_SRC = { pase: "Resumen de la IA al pasar con una persona", resumen: "Resumen pedido por ti", reporte: "Del último reporte", tema: "Tema del chat" };

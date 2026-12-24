@@ -59,6 +59,7 @@ import { verifyRenewalToken } from "../utils/renewal-token.util";
 import { findSmsRenewalLink } from "../db/sms-renewal-links.repository";
 import { findPayLink, isPayLinkExpired, itemStates, setPayLinkOrder, isPayLinkOrderPaid, priceSelection, MULTI_DISCOUNT_MIN, MULTI_DISCOUNT_PCT, listPayLinkCandidates, findOrCreateSelfPayLink, cleanOldPayLinks } from "../db/renewal-pay-links.repository";
 import { loginRateLimit } from "../utils/rate-limit.util";
+import { canSelfFixEmail, fixEmailAndResend } from "../services/email-fix.service";
 import { listReportableAccounts, reportClientProblem, listClientTicketViews, CLIENT_REPORT_REASONS } from "../services/support-reports.service";
 import { findOpenTicketForAccount } from "../db/support-tickets.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
@@ -1097,7 +1098,15 @@ router.get("/account/email", (req, res) => {
   if (!customer) {
     return res.status(401).json({ message: "Sesión inválida." });
   }
-  res.json({ email: customer.email, verified: hasUsableEmail(customer) });
+  // dead: compró con un correo que no existe (rebotó) → la tienda le pide corregirlo.
+  res.json({ email: customer.email, verified: hasUsableEmail(customer), dead: canSelfFixEmail(customer) });
+});
+
+const emailFixLimit = loginRateLimit("store-email-fix", 6, 60 * 60 * 1000);
+router.post("/account/email/fix", emailFixLimit, async (req, res) => {
+  const r = await fixEmailAndResend((req as unknown as RequestWithCustomer).customerId, req.body?.email, { by: "customer" });
+  if (!r.ok) return res.status(r.status).json({ message: r.message });
+  res.json({ ok: true, email: r.email });
 });
 
 // El correo ya no se guarda directo: se confirma con un código de 4 dígitos

@@ -133,6 +133,8 @@
         ${lockBadge}
       </div>
       <div class="web-customer-sub">${formatDate(c.createdAt)} · ${purchaseLabel}</div>
+      ${typeof c.badEmail === "string" ? `<div class="web-customer-bad"><span>⚠️ A <b>${escapeHtml(c.email)}</b> no le llegan los correos</span>
+        <button class="btn-primary btn-sm web-customer-fixmail-btn" type="button" data-sug="${escapeHtml(c.badEmail)}">✏️ Corregir y reenviar</button></div>` : ""}
       <div class="web-customer-actions">
         ${unlockBtn}
         ${passwordArea}
@@ -212,12 +214,37 @@
     }
   }
 
+  /** Guarda el correo bueno y reenvía todo. Si ya es de otro registro, pregunta antes de juntarlos. true = hecho. */
+  window.LiordarkFixEmail = async (id, email) => {
+    const call = async merge => {
+      const res = await fetch(`/api/customers/${id}/email/fix`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, merge }) });
+      return { res, d: await res.json().catch(() => ({})) };
+    };
+    let { res, d } = await call(false);
+    if (d.taken) {
+      if (!confirm(`${email} ya tiene otro registro en la tienda (seguro el cliente entró después con su correo correcto).\n\n¿Pasar ahí todas sus compras y reenviarle los correos?`)) return false;
+      ({ res, d } = await call(true));
+    }
+    if (!res.ok) throw new Error(d.message || "Error de red");
+    const t = d.sent ? `✅ Correo corregido: ${d.sent} correo(s) reenviado(s)` : "⚠️ Correo guardado, pero no se pudo reenviar. Intenta de nuevo en un minuto.";
+    if (window.MP && MP.toast) MP.toast(t); else alert(t);
+    return true;
+  };
+
+  async function fixMail(id, prefill) {
+    const email = prompt("Escribe el correo correcto.\nSe guarda y se le reenvían su bienvenida y los datos de sus cuentas:", prefill || "");
+    if (!email || !email.trim()) return;
+    try { if (await window.LiordarkFixEmail(id, email.trim())) await load(); } catch (err) { alert(err.message); }
+  }
+
   async function setEmail(id, currentEmail) {
     const email = prompt("Correo de aviso de vencimiento para este cliente:", currentEmail || "");
     if (email === null) return; // canceló
     if (!email.trim()) return alert("Escribe un correo.");
     try {
-      await api(`/${id}/email`, { method: "POST", body: JSON.stringify({ email: email.trim() }) });
+      if (!confirm(`¿Reenviar a ${email.trim()} su bienvenida y los datos de sus cuentas?\n\nAceptar: guarda el correo y reenvía.\nCancelar: solo guarda el correo.`)) {
+        await api(`/${id}/email`, { method: "POST", body: JSON.stringify({ email: email.trim() }) });
+      } else await window.LiordarkFixEmail(id, email.trim());
       await load();
     } catch (err) {
       alert(err.message);
@@ -305,6 +332,8 @@
       if (e.target.closest(".web-customer-suspend-btn")) suspend(id, row);
       if (e.target.closest(".web-customer-reset-btn")) resetPassword(id);
       if (e.target.closest(".web-customer-email-btn")) setEmail(id, row.dataset.email);
+      const fx = e.target.closest(".web-customer-fixmail-btn");
+      if (fx) fixMail(id, fx.dataset.sug || row.dataset.email);
       if (e.target.closest(".web-customer-ban-btn")) ban(id);
       if (e.target.closest(".web-customer-unlock-btn")) unlock(id);
       if (e.target.closest(".web-customer-resetpin-btn")) resetPin(id);
@@ -337,7 +366,7 @@
     const list  = document.getElementById("web-customers-list");
     const empty = document.getElementById("web-customers-empty");
     // «Solo-correo con compras»: registros sin celular real que ya tienen cuentas (el cliente suele ser de celular y no las ve).
-    const webCustomers = cachedCustomers.filter(c => c.id !== null && (webFilter !== "solo-compras" || (isInternal(c.phone) && c.purchaseCount > 0)));
+    const webCustomers = cachedCustomers.filter(c => c.id !== null && (webFilter !== "solo-compras" || (isInternal(c.phone) && c.purchaseCount > 0)) && (webFilter !== "correo-malo" || typeof c.badEmail === "string"));
     const filtered = webSearchText
       ? webCustomers.filter(c => String(c.email || "").toLowerCase().includes(webSearchText))
       : webSearchDigits
@@ -347,7 +376,7 @@
     list.innerHTML = "";
     if (filtered.length === 0) {
       empty.hidden = false;
-      empty.textContent = webFilter === "solo-compras"
+      empty.textContent = webFilter === "correo-malo" ? "Ningún correo con problemas 🎉" : webFilter === "solo-compras"
         ? "Ningún registro «solo correo» tiene compras."
         : webSearchDigits
         ? "Sin resultados para ese número."

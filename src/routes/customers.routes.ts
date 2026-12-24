@@ -29,6 +29,8 @@ import { createCustomerNotification } from "../db/customer-notifications.reposit
 import { findWholesalerById, listLockedWholesalers } from "../db/wholesaler.repository";
 import { mergePair, mergeCustomers, mergeSummary } from "../services/customer-merge.service";
 import { isInternalPhone } from "../utils/phone.util";
+import { listBadEmails } from "../services/bad-emails.service";
+import { fixEmailAndResend } from "../services/email-fix.service";
 
 // ─────────────────────────────────────────────────────────────
 // CLIENTES DE LA TIENDA WEB (panel admin) — muestra la contraseña de
@@ -91,6 +93,7 @@ router.get("/", (_req, res) => {
   const accessStats = listAccessClientStats();
   const registeredDigits = new Set(listAllCustomers().map(c => last9(c.phone)));
   const ipLocks = customerIpLocks();
+  const badEmails = new Map(listBadEmails().map(b => [b.customerId, b]));
 
   const customers = listAllCustomers().map(c => {
     const stat = accessStats.find(s => last9(s.phone) === last9(c.phone));
@@ -101,6 +104,8 @@ router.get("/", (_req, res) => {
       password:       c.passwordPlain,
       email:          c.email,
       emailVerified:  c.emailVerified,
+      // Rebotó o está mal escrito: la sugerencia ("" si no hay). null = el correo está bien.
+      badEmail:       badEmails.get(c.id)?.suggestion ?? null,
       purchaseCount:  stat?.purchaseCount ?? 0,
       suspended:      isCustomerSuspended(c),
       suspendedUntil: c.suspendedUntil,
@@ -231,6 +236,14 @@ router.post("/:id/email", (req, res) => {
   }
   const updated = setCustomerEmail(id, email);
   res.json({ ok: true, email: updated?.email ?? email });
+});
+
+// «Corregir y reenviar»: guarda el correo bueno y vuelve a enviar sus cuentas y su bienvenida.
+// Si ese correo ya tiene otro registro responde 409 { taken } y, con merge: true, junta los dos.
+router.post("/:id/email/fix", async (req, res) => {
+  const r = await fixEmailAndResend(Number(req.params.id), req.body?.email, { by: "admin", merge: req.body?.merge === true });
+  if (!r.ok) return res.status(r.status).json({ message: r.message, ...(r.taken ? { taken: true } : {}) });
+  res.json(r);
 });
 
 router.delete("/:id", (req, res) => {
