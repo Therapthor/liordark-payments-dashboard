@@ -61,6 +61,8 @@ type Prof = {
 type Unit = {
   id: number; platform: string; email: string; password: string; providerDate: string | null;
   hasProfiles: boolean; pinMode: boolean; paused: boolean; action: string; actionFor: string | null;
+  /** El dueño tocó «🚫 No renovar» para este vencimiento. */
+  noRenew: boolean;
   profiles: Prof[]; policy: Policy;
   /** Filas «compartidas» (perfil de otro cliente): no cuentan en la capacidad ni para renovar. */
   shared: Prof[];
@@ -95,7 +97,7 @@ const isFree = (p: Prof) => !occupied(p);
 
 function loadUnits(platform: string): Unit[] {
   const accounts = db.prepare(`
-    SELECT id, platform, email, password, expires_at, has_profiles, pin_mode, sale_paused, brain_action, brain_action_for
+    SELECT id, platform, email, password, expires_at, has_profiles, pin_mode, sale_paused, brain_action, brain_action_for, no_renew_for
     FROM access_accounts WHERE platform = ?
   `).all(platform) as any[];
   const profStmt = db.prepare(`
@@ -118,6 +120,7 @@ function loadUnits(platform: string): Unit[] {
     return {
       id: a.id, platform: a.platform, email: a.email, password: a.password, providerDate: a.expires_at ?? null,
       hasProfiles: a.has_profiles === 1, pinMode: a.pin_mode === 1, paused: a.sale_paused === 1, action: a.brain_action ?? "", actionFor: a.brain_action_for ?? null,
+      noRenew: !!a.expires_at && a.no_renew_for === a.expires_at,
       profiles, shared, policy: rotate ? "rotate" : a.has_profiles === 1 ? "normal" : "renewOnly",
     } as Unit;
   });
@@ -324,6 +327,16 @@ function shareClient(from: Prof, fromUnit: Unit, host: Prof, hostUnit: Unit): Pr
   return row;
 }
 
+/** Cuenta ENTERA libre a la que puede pasar un cliente que tiene la suya completa (Spotify o cuenta completa). */
+function wholeFreeUnitFor(platform: string, p: Prof, from: Unit, units: Unit[], dropList: Set<Unit>, today: string, dayAfter: string): Unit | null {
+  const cands = units.filter(t => t.id !== from.id && !t.paused && !dropList.has(t) && t.policy !== "rotate"
+      && !!t.providerDate && t.providerDate > dayAfter && t.profiles.length > 0 && t.shared.length === 0 && t.profiles.every(isFree))
+    .map(t => ({ accountId: t.id, providerDate: t.providerDate, inUse: false, unit: t }));
+  // Primero una que ya es de un solo lugar (no gasta los perfiles de otra).
+  const solo = cands.filter(c => !c.unit.hasProfiles);
+  return pickBestFit(platform, solo.length ? solo : cands, p.date, today)?.unit ?? null;
+}
+
 /** Días que le quedan al cliente (negativo si ya pasó); null sin fecha. */
 const daysLeftOf = (p: Prof, today: string): number | null => (p.date ? daysBetweenISO(today, p.date) : null);
 
@@ -374,10 +387,34 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     const dropList = new Set<Unit>();
     const movers: { p: Prof; u: Unit }[] = [];
     const juntados = new Set<Prof>();
+    let singlesWaiting = 0;
 
     // 2a) Cuentas completas (un solo cliente dueño de toda la cuenta): se renuevan si sigue.
     for (const u of units.filter(x => x.policy === "renewOnly" && due(x))) {
-      if (renewersOf(u).length > 0 && !closing(u)) renewList.add(u); else dropList.add(u);
+      if (renewersOf(u).length > 0 && !closing(u) && !u.noRenew) renewList.add(u); else dropList.add(u);
+    }
+    // «🚫 No renovar» en una cuenta de un solo cliente (Spotify o cuenta completa): pasa a otra
+    // cuenta entera libre. Si no hay, se queda donde está y se intenta en cada corrida.
+    for (const u of units.filter(x => x.policy === "renewOnly" && x.noRenew && dropList.has(x))) {
+      for (const p of stayersOf(u)) {
+        const t = wholeFreeUnitFor(platform, p, u, units, dropList, today, dayAfter);
+        if (!t) { singlesWaiting++; continue; }
+        const snapshot = { phone: p.clientPhone, wid: p.wholesalerId, date: p.date };
+        const to = t.profiles[0]!;
+        db.transaction(() => {
+          // Igual que un reemplazo de cuenta completa: la cuenta destino entera pasa a ser del cliente.
+          if (t.hasProfiles) {
+            db.prepare(`DELETE FROM access_profiles WHERE account_id = ? AND id <> ?`).run(t.id, to.id);
+            db.prepare(`UPDATE access_accounts SET has_profiles = 0, updated_at = datetime('now') WHERE id = ?`).run(t.id);
+            Object.assign(t, { hasProfiles: false, policy: "renewOnly", profiles: [to] });
+          }
+          moveClient(p, u, to, t, snapshot.date);
+        })();
+        plan.moves.push({
+          platform, clientPhone: snapshot.phone, wholesalerId: snapshot.wid, date: snapshot.date,
+          fromEmail: u.email, toEmail: t.email, toAccountId: t.id, profileName: "", reason: "no renovar",
+        });
+      }
     }
 
     // 2b) Perfiles (regla del dueño, dic-2026):
@@ -388,12 +425,13 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     //   · Si quedan menos de 3, se paga (el margen se mantiene).
     //   · Una cuenta que vence hoy y a las 9 pm no está marcada como
     //     renovada, o que ya venció, no se renueva: sus clientes se mueven.
+    //   · «🚫 No renovar» (el dueño): no se renueva aunque convenga; se mueven en esta corrida.
     if (units.some(x => x.policy === "normal")) {
       const normal = units.filter(x => x.policy === "normal");
       const dueUnits = normal.filter(due);
       for (const u of dueUnits) {
         const st = renewersOf(u);
-        if (st.length > 0 && !closing(u) && emptyAfter(u) < MIN_EMPTY_TO_DROP) renewList.add(u);
+        if (st.length > 0 && !closing(u) && !u.noRenew && emptyAfter(u) < MIN_EMPTY_TO_DROP) renewList.add(u);
         else dropList.add(u);
       }
       // Juntar cuentas antes de renovar (regla del dueño): si TODOS los que siguen de una
@@ -561,7 +599,7 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     const pinPending = kept.reduce((s, u) => s + u.profiles.filter(p => !occupied(p) && p.pinPending).length, 0);
     // Esperan lugar: los que no se pudieron mover todavía + los que quedaron
     // en «Pendientes de cuenta nueva» en esta corrida.
-    const waiting = movers.filter(m => occupied(m.p) && dropList.has(m.u)).length
+    const waiting = singlesWaiting + movers.filter(m => occupied(m.p) && dropList.has(m.u)).length
       + plan.pending.filter(x => x.platform === platform).length;
     const missing = reserve + waiting - freeTomorrow;
     if (missing > 0) {
@@ -592,6 +630,8 @@ export type BrainOverview = {
   today: string;
   renew: (BrainRenew & { daysLeft: number | null; plans: PlanMix })[];
   lastRun: BrainPlan | null;
+  // «🚫 No renovar»: cuentas cuyos clientes se mueven en la próxima corrida (10 pm).
+  noRenew: { accountId: number; platform: string; email: string; providerDate: string; clients: number; free: number }[];
   pinTasks: { profileId: number; accountId: number; platform: string; email: string; password: string; profileName: string; slot: number }[];
   passwordTasks: { accountId: number; platform: string; email: string }[];
   totalCostUSDT: number;
@@ -645,6 +685,7 @@ export function brainOverview(): BrainOverview {
     daysLeft: r.expires_at ? Math.round((Date.parse(r.expires_at) - Date.parse(today)) / 86400e3) : null,
     plans: planMixOf(r.id, r.expires_at),
   }));
+  const noRenew = listNoRenew(today);
   const last = db.prepare(`SELECT plan_json FROM brain_runs ORDER BY id DESC LIMIT 1`).get() as { plan_json: string } | undefined;
   let lastRun: BrainPlan | null = null;
   try { lastRun = last ? JSON.parse(last.plan_json) : null; } catch { lastRun = null; }
@@ -690,9 +731,47 @@ export function brainOverview(): BrainOverview {
   const g = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(gift_days), 0) AS d FROM brain_gifts WHERE at >= datetime('now', '-30 days')`).get() as { n: number; d: number };
   const recentGifts = (db.prepare(`SELECT at, kind, platform, gift_days AS days, to_date AS toDate FROM brain_gifts ORDER BY id DESC LIMIT 10`).all() as any[]);
   return {
-    today, renew, lastRun, pinTasks, passwordTasks, totalCostUSDT: Math.round(totalCostUSDT * 100) / 100, upcoming,
+    today, renew, lastRun, noRenew, pinTasks, passwordTasks, totalCostUSDT: Math.round(totalCostUSDT * 100) / 100, upcoming,
     floors: listFloorInfos(), oldStock, pinStock, gifts: { count: g.n, days: g.d, recent: recentGifts },
   };
+}
+
+/** Cuentas marcadas «🚫 No renovar» con clientes por mover, y cuántos lugares libres hay para ellos. */
+function listNoRenew(today: string): BrainOverview["noRenew"] {
+  const rows = db.prepare(`
+    SELECT id, platform FROM access_accounts WHERE no_renew_for IS NOT NULL AND no_renew_for = expires_at ORDER BY platform, email
+  `).all() as { id: number; platform: string }[];
+  const dayAfter = addDays(today, 2);
+  const cache = new Map<string, Unit[]>();
+  return rows.flatMap(r => {
+    const units = cache.get(r.platform) ?? loadUnits(r.platform);
+    cache.set(r.platform, units);
+    const u = units.find(x => x.id === r.id);
+    const clients = u ? movingOf(u).filter(p => p.date! >= today).length : 0;
+    if (!u || clients === 0) return [];
+    const others = units.filter(t => t.id !== u.id && !t.paused && !t.noRenew && t.action !== "drop" && (!t.providerDate || t.providerDate > dayAfter));
+    const free = u.policy === "renewOnly"
+      ? others.filter(t => t.profiles.length > 0 && t.shared.length === 0 && t.profiles.every(isFree)).length
+      : others.filter(t => t.policy === "normal").reduce((s, t) => s + t.profiles.filter(isFree).length, 0);
+    return [{ accountId: u.id, platform: u.platform, email: u.email, providerDate: u.providerDate!, clients, free }];
+  });
+}
+
+/** «🚫 No renovar» / «Deshacer»: la cuenta por pagar se deja vencer y en la próxima corrida
+ *  (10 pm) sus clientes pasan solos a otra cuenta. Desde ya no se vende ni recibe a nadie. */
+export function setNoRenew(accountId: number, on: boolean): { ok: true } | { ok: false; message: string } {
+  // Con la fecha en el WHERE: si justo se marcó como renovada, no se pisa.
+  const r = on
+    ? db.prepare(`
+        UPDATE access_accounts SET no_renew_for = expires_at, brain_action = 'drop', brain_action_for = expires_at, updated_at = datetime('now')
+        WHERE id = ? AND expires_at IS NOT NULL AND brain_action = 'renew' AND brain_action_for = expires_at
+      `).run(accountId)
+    : db.prepare(`
+        UPDATE access_accounts SET no_renew_for = NULL, brain_action = 'renew', brain_action_for = expires_at, updated_at = datetime('now')
+        WHERE id = ? AND expires_at IS NOT NULL AND no_renew_for = expires_at AND expires_at > ?
+      `).run(accountId, limaToday());
+  if (r.changes > 0) return { ok: true };
+  return { ok: false, message: on ? "Esta cuenta ya no está por pagar. Actualiza la página." : "Ya no se puede deshacer: la cuenta venció o cambió." };
 }
 
 /** «✅ Ya la renové»: la cuenta suma 30 días con el proveedor (desde su fecha
@@ -704,7 +783,7 @@ export function markProviderRenewed(accountId: number): { ok: true; expiresAt: s
   const base = acc.expires_at && acc.expires_at >= today ? acc.expires_at : today;
   const expiresAt = addDays(base, PROVIDER_PERIOD_DAYS);
   db.prepare(`
-    UPDATE access_accounts SET expires_at = ?, brain_action = '', brain_action_for = NULL, renewal_pending_at = NULL,
+    UPDATE access_accounts SET expires_at = ?, brain_action = '', brain_action_for = NULL, no_renew_for = NULL, renewal_pending_at = NULL,
       updated_at = datetime('now')
     WHERE id = ?
   `).run(expiresAt, acc.id);

@@ -12,7 +12,7 @@ import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.reposito
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
 import { clientTimeView, correctClientTime, logClientTime, undoClientTime } from "../services/client-time.service";
-import { runBrain, brainOverview, markProviderRenewed } from "../services/brain.service";
+import { runBrain, brainOverview, markProviderRenewed, setNoRenew } from "../services/brain.service";
 import { setFloorOverride, listFloorInfos } from "../db/sell-floor";
 import { planFor } from "../services/plans.service";
 import {
@@ -1032,6 +1032,14 @@ router.post("/accounts/:id/provider-renewed", (req, res) => {
   const r = markProviderRenewed(Number(req.params.id));
   if (!r.ok) { res.status(404).json({ message: r.message }); return; }
   res.json({ ok: true, expiresAt: r.expiresAt, account: withStatus(getAccountById(Number(req.params.id))!) });
+});
+
+// «🚫 No renovar» (o deshacerlo): a las 10 pm sus clientes pasan solos a otra cuenta.
+router.post("/accounts/:id/no-renew", (req, res) => {
+  const r = setNoRenew(Number(req.params.id), req.body?.on !== false);
+  if (!r.ok) { res.status(409).json({ message: r.message }); return; }
+  emitDashboardEvent({ type: "stock_changed" });
+  res.json({ ok: true });
 });
 
 // «🔒 Perfiles con PIN» en una cuenta.

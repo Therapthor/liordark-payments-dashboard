@@ -64,9 +64,21 @@
         </div>
         <div class="brain-pay-side">
           <span class="brain-cost">${esc(usdt(r.cost))}</span>
-          ${decided ? `<button type="button" class="btn-primary btn-sm brain-renewed" data-id="${r.accountId}">✅ Ya la renové</button>` : ""}
+          ${decided ? `<button type="button" class="btn-primary btn-sm brain-renewed" data-id="${r.accountId}">✅ Ya la renové</button>
+          <button type="button" class="btn-secondary btn-sm brain-norenew" data-id="${r.accountId}">🚫 No renovar</button>` : ""}
         </div>
       </li>`;
+  }
+
+  // «🚫 No renovar»: lo que se mueve en la próxima corrida, con opción de deshacer.
+  function noRenewRow(r, today) {
+    const one = r.clients === 1;
+    const lack = r.free < r.clients;
+    return `
+      <li class="brain-row${lack ? " is-overdue" : ""}"><div class="brain-row-main"><b>${esc(r.platform)}</b> · ${esc(r.email)}
+        <div class="brain-row-sub">🌙 A las 10 pm ${one ? "su cliente pasa" : `sus ${r.clients} clientes pasan`} a otra cuenta${lack
+          ? ` · ⚠️ ${r.free === 0 ? "no hay lugares libres" : `solo hay ${r.free} lugar${r.free === 1 ? "" : "es"} libre${r.free === 1 ? "" : "s"}`}: sube una cuenta antes` : ""}</div></div>
+        ${r.providerDate > today ? `<div class="brain-row-actions"><button type="button" class="btn-secondary btn-sm brain-norenew-undo" data-id="${r.accountId}">↩️ Deshacer</button></div>` : ""}</li>`;
   }
 
   function render(o) {
@@ -78,7 +90,8 @@
     const upcoming = o.upcoming || [];
     const stock = (last && last.stock) || [];
     const moves = (last && last.moves) || [];
-    const drop = ((last && last.drop) || []).filter(d => !d.providerDate || d.providerDate >= today);
+    const waitingIds = new Set((o.noRenew || []).map(r => r.accountId)); // todavía con clientes por mover
+    const drop = ((last && last.drop) || []).filter(d => (!d.providerDate || d.providerDate >= today) && !waitingIds.has(d.accountId));
     const pending = (last && last.pending) || [];
     const expired = ((last && last.expired) || []).reduce((s, e) => s + e.count, 0);
 
@@ -93,13 +106,19 @@
         <ul>${drop.map(d => `<li><b>${esc(d.platform)}</b> · ${esc(d.email)} · vence ${ddmm(d.providerDate)}</li>`).join("")}</ul>
       </details>` : "";
 
+    const noRenew = o.noRenew || [];
+    const noRenewBlock = noRenew.length ? `
+      <h4 class="brain-sub">🚫 No renovar</h4>
+      <ul class="brain-list">${noRenew.map(r => noRenewRow(r, today)).join("")}</ul>` : "";
+
     const payCard = `
       <div class="brain-card">
         <div class="brain-card-head"><h3 class="brain-card-title">💳 Pagos al proveedor</h3><div class="brain-totals">${totals}</div></div>
         ${payRows
-          ? `<p class="brain-note">Paga solo las que dicen <b>Pagar</b> y marca «✅ Ya la renové» <b>un día antes de que venza, antes de las 9 pm</b>: el día que vence ya está vencida y no se puede renovar; si no la marcas, esa noche a las 10 pm el cerebro mueve a sus clientes. Si en una cuenta quedan <b>3 o más lugares sin renovar</b>, no se paga: sus clientes pasan a otra cuenta o a una nueva.</p>
+          ? `<p class="brain-note"><b>✅ Ya la renové:</b> márcala antes de las 9 pm del día anterior a que venza. <b>🚫 No renovar:</b> a las 10 pm sus clientes pasan solos a otra cuenta.</p>
              <ul class="brain-list">${payRows}</ul>`
           : `<p class="brain-note brain-empty">Nada que pagar hoy. ✨</p>`}
+        ${noRenewBlock}
         ${dropBlock}
       </div>`;
 
@@ -205,6 +224,13 @@
       btn.disabled = true;
       try { await api("/accounts/" + btn.dataset.id + "/provider-renewed", { method: "POST" }); await load(); }
       catch (err) { btn.disabled = false; alert(err.message); }
+    }));
+    el.querySelectorAll(".brain-norenew, .brain-norenew-undo").forEach(btn => btn.addEventListener("click", async () => {
+      const on = btn.classList.contains("brain-norenew");
+      if (on && !confirm("¿No renovar esta cuenta?\n\nHoy a las 10 pm sus clientes pasan solos a otra cuenta, con su misma fecha, y les llega el aviso. Hasta esa hora puedes deshacerlo.")) return;
+      btn.disabled = true;
+      try { await api("/accounts/" + btn.dataset.id + "/no-renew", { method: "POST", body: JSON.stringify({ on }) }); await load(); }
+      catch (err) { alert(err.message); await load(); }
     }));
     el.querySelectorAll(".brain-floor-save").forEach(btn => btn.addEventListener("click", async () => {
       const input = el.querySelector(`.brain-floor-input[data-platform="${CSS.escape(btn.dataset.platform)}"]`);

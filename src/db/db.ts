@@ -659,6 +659,8 @@ ensureColumn("access_accounts", "sale_paused",       "sale_paused INTEGER NOT NU
 // 'renew' (hay que renovarla) | 'drop' (dejarla vencer) | '' (sin decidir).
 ensureColumn("access_accounts", "brain_action",      "brain_action TEXT NOT NULL DEFAULT ''");
 ensureColumn("access_accounts", "brain_action_for",  "brain_action_for TEXT");
+// «🚫 No renovar» (Pagos › Renovaciones): el dueño decidió no pagarla para ESTE vencimiento.
+ensureColumn("access_accounts", "no_renew_for",      "no_renew_for TEXT");
 // Costo de UNA cuenta al mes con el proveedor (USDT) — para la lista de renovaciones.
 ensureColumn("catalog_products", "profiles_per_account", "profiles_per_account INTEGER NOT NULL DEFAULT 5");
 ensureColumn("catalog_products", "exclusive", "exclusive INTEGER NOT NULL DEFAULT 0");
