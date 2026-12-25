@@ -1863,3 +1863,6 @@ button, input {
 .cv-perm input { width: 100%; box-sizing: border-box; background: #1a120a; color: #FFFAF3; border: 1px solid #3a2c1f; border-radius: 10px; padding: 12px 14px; font: inherit; font-size: 16px; }
 .cv-perm-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 176px; overflow-y: auto; }
 .cv-btn[aria-disabled] { opacity: .45; pointer-events: none; }
+
+/* Accesos: perfiles quitados (cuenta de menor categoría) */
+.access-removed-slots { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 13px; opacity: .85; }

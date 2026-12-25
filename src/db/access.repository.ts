@@ -78,6 +78,7 @@ export type AccessAccount = {
   // Cerebro (ver services/brain.service.ts).
   pinMode:        boolean;
   salePaused:     boolean;
+  removedProfiles: number; // perfiles quitados a mano (la cuenta no permite tantos)
   brainAction:    "" | "renew" | "drop";
   brainActionFor: string | null;
 };
@@ -285,6 +286,10 @@ export function duplicateAccount(id: number, hasProfiles: boolean): AccessAccoun
          FROM access_accounts WHERE id = ?)
     WHERE id = ?
   `).run(id, copy!.id);
+  // La copia es de la misma categoría: también va con menos perfiles.
+  if (src.hasProfiles && hasProfiles) {
+    for (const p of copy!.profiles.slice(1).reverse().slice(0, src.removedProfiles)) removeFreeProfile(p.id);
+  }
   return getAccountById(copy!.id);
 }
 
@@ -451,6 +456,44 @@ export function syncSingleSlotExpiry(): number {
   })();
   return rows.length;
 }
+
+// ── ✕ Quitar / ➕ devolver perfiles (cuentas de menor categoría) ──
+
+function removedRows(json: unknown): Record<string, unknown>[] {
+  try { const v = JSON.parse(String(json || "[]")); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+type SlotResult = { ok: true; accountId: number } | { ok: false; status: number; message: string };
+
+/** Quita un perfil LIBRE: deja de existir para ventas, cerebro y conteos. */
+export const removeFreeProfile = db.transaction((profileId: number): SlotResult => {
+  const row = db.prepare(`SELECT * FROM access_profiles WHERE id = ?`).get(profileId) as Record<string, any> | undefined;
+  if (!row) return { ok: false, status: 404, message: "Ese perfil ya no existe. Recarga la página." };
+  const acc = db.prepare(`SELECT has_profiles, removed_profiles FROM access_accounts WHERE id = ?`).get(row.account_id) as { has_profiles: number; removed_profiles: string };
+  if (!acc.has_profiles) return { ok: false, status: 409, message: "Es una cuenta completa: no tiene perfiles que quitar." };
+  if (row.client_phone || row.wholesaler_id !== null || row.shared_of !== null) {
+    return { ok: false, status: 409, message: "Ese perfil ya tiene cliente o es de un mayorista. Primero mueve al cliente a otra cuenta." };
+  }
+  const left = (db.prepare(`SELECT COUNT(*) AS n FROM access_profiles WHERE account_id = ? AND shared_of IS NULL`).get(row.account_id) as { n: number }).n;
+  if (left <= 1) return { ok: false, status: 409, message: "Es el único perfil que queda. Si no quieres venderla, usa ⏸." };
+  db.prepare(`DELETE FROM access_profiles WHERE id = ?`).run(profileId);
+  db.prepare(`UPDATE access_accounts SET removed_profiles = ?, updated_at = datetime('now') WHERE id = ?`)
+    .run(JSON.stringify([...removedRows(acc.removed_profiles), row]), row.account_id);
+  return { ok: true, accountId: row.account_id };
+});
+
+/** Devuelve el perfil quitado de menor número, con su nombre y su PIN de antes. */
+export const restoreRemovedProfile = db.transaction((accountId: number): SlotResult => {
+  const acc = db.prepare(`SELECT has_profiles, removed_profiles FROM access_accounts WHERE id = ?`).get(accountId) as { has_profiles: number; removed_profiles: string } | undefined;
+  if (!acc) return { ok: false, status: 404, message: "Cuenta no encontrada." };
+  const rows = removedRows(acc.removed_profiles).sort((a, b) => Number(a.slot_number) - Number(b.slot_number));
+  const back = rows.shift();
+  if (!acc.has_profiles || !back) return { ok: false, status: 409, message: "Esta cuenta no tiene perfiles quitados." };
+  db.prepare(`INSERT INTO access_profiles (id, account_id, slot_number, profile_name, pin, pin_reset_pending) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(back.id, accountId, back.slot_number, back.profile_name ?? "", back.pin ?? "", back.pin_reset_pending ?? 0);
+  db.prepare(`UPDATE access_accounts SET removed_profiles = ?, updated_at = datetime('now') WHERE id = ?`).run(JSON.stringify(rows), accountId);
+  return { ok: true, accountId };
+});
 
 /** ⏸ / ▶ Venta de una cuenta (ver access_accounts.sale_paused). */
 export function setAccountSalePaused(accountId: number, paused: boolean): boolean {
@@ -1443,6 +1486,7 @@ export function listWholeFreeAccountIds(platform: string, todayISO: string): Set
   const rows = db.prepare(`
     SELECT a.id AS id FROM access_accounts a
     WHERE upper(a.platform) = ? AND (a.expires_at IS NULL OR a.expires_at >= ?) AND a.sale_paused = 0
+      AND (a.has_profiles = 0 OR a.removed_profiles = '[]') -- con perfiles quitados no se entrega como completa
       AND EXISTS (SELECT 1 FROM access_profiles p WHERE p.account_id = a.id)
       AND NOT EXISTS (SELECT 1 FROM access_profiles p WHERE p.account_id = a.id AND (p.client_phone != '' OR p.wholesaler_id IS NOT NULL))
   `).all(platform.trim().toUpperCase(), todayISO) as { id: number }[];
@@ -2178,6 +2222,7 @@ function toAccount(row: any): AccessAccount {
     updatedAt:   row.updated_at,
     pinMode:        row.pin_mode === 1,
     salePaused:     row.sale_paused === 1,
+    removedProfiles: removedRows(row.removed_profiles).length,
     brainAction:    (row.brain_action ?? "") as "" | "renew" | "drop",
     brainActionFor: row.brain_action_for ?? null,
   };

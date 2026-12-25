@@ -24,7 +24,7 @@ export function findShareHost(platform: string, clientDate: string, clientPhone:
     SELECT h.id AS profileId, a.id AS accountId, a.email AS email, h.profile_name AS name, h.pin AS pin, a.expires_at AS expiresAt,
            COALESCE(h.expires_override, a.expires_at) AS hostDate
     FROM access_profiles h JOIN access_accounts a ON a.id = h.account_id
-    WHERE a.platform = @platform AND a.has_profiles = 1 AND a.sale_paused = 0
+    WHERE a.platform = @platform AND a.has_profiles = 1 AND a.sale_paused = 0 AND a.removed_profiles = '[]'
       AND NOT (a.brain_action = 'drop' AND a.brain_action_for = a.expires_at)
       AND a.expires_at >= @date AND a.expires_at > @today
       AND h.client_phone != '' AND h.client_phone != @phone AND h.shared_of IS NULL

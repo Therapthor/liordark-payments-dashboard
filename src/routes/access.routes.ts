@@ -43,6 +43,8 @@ import {
   getProfileForRenewalMessage,
   setAccountExpiry,
   duplicateAccount,
+  removeFreeProfile,
+  restoreRemovedProfile,
   type AccessAccountWithProfiles,
   type BulkAccountPair,
   type ProfileWithAccount,
@@ -1179,6 +1181,18 @@ router.post("/accounts/:id/full-client", (req, res) => {
   const result = assignFullAccountToClient({ accountId: Number(req.params.id), clientPhone: digits, expiresAt: expiresAt || undefined });
   if (!result.ok) { res.status(result.status).json({ message: result.message }); return; }
   res.json({ account: result.account, codesWarning: clientCodesWarning(result.account.id) });
+});
+
+// «✕ Quitar» / «➕ Devolver»: la cuenta es de menor categoría y no permite tantos perfiles.
+router.post("/profiles/:id/remove", (req, res) => {
+  const r = removeFreeProfile(Number(req.params.id));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json({ ok: true });
+});
+router.post("/accounts/:id/restore-profile", (req, res) => {
+  const r = restoreRemovedProfile(Number(req.params.id));
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json({ ok: true });
 });
 
 router.post("/profiles/:id/release", (req, res) => {

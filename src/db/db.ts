@@ -655,6 +655,9 @@ ensureColumn("access_accounts", "pin_mode",          "pin_mode INTEGER NOT NULL 
 // ⏸ Venta en pausa: la cuenta tiene problemas — no se ofrece (tienda, bot,
 // mayoristas, combos, cerebro); sus clientes actuales siguen igual.
 ensureColumn("access_accounts", "sale_paused",       "sale_paused INTEGER NOT NULL DEFAULT 0");
+// ✕ Perfiles quitados: la cuenta es de menor categoría y no permite tantos. La fila sale
+// de access_profiles (así nadie la vende ni cuenta como lugar) y su copia queda aquí por si se devuelve.
+ensureColumn("access_accounts", "removed_profiles",  "removed_profiles TEXT NOT NULL DEFAULT '[]'");
 // Decisión del cerebro para el vencimiento actual con el proveedor:
 // 'renew' (hay que renovarla) | 'drop' (dejarla vencer) | '' (sin decidir).
 ensureColumn("access_accounts", "brain_action",      "brain_action TEXT NOT NULL DEFAULT ''");

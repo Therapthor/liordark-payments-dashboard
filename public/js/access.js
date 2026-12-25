@@ -709,6 +709,8 @@
             <thead><tr>${account.hasProfiles ? "<th>Perfil</th>" : ""}<th>Teléfono</th><th title="¿Confirmó que renueva?">Renueva</th><th></th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
+          ${account.hasProfiles && account.removedProfiles ? `<div class="access-removed-slots">✕ ${account.removedProfiles === 1 ? "1 perfil quitado" : account.removedProfiles + " perfiles quitados"} · no se ${account.removedProfiles === 1 ? "vende" : "venden"}
+            <button type="button" class="row-action" data-act="restore-slot" data-ctx="${JSON.stringify({ accountId: account.id }).replace(/"/g, "&quot;")}">➕ Devolver</button></div>` : ""}
         </div>
       </details>
     `;
@@ -735,6 +737,8 @@
     const ctx = JSON.stringify(profileCtx(account, p)).replace(/"/g, "&quot;");
 
     const pinBtn = account.pinMode ? `<button class="row-action" data-act="pin" data-ctx="${ctx}" title="Poner o cambiar el PIN de este perfil">🔐${p.pin ? "" : " PIN"}</button>` : "";
+    const canRemove = account.hasProfiles && account.profiles.filter(x => !x.sharedOf).length > 1;
+    const removeBtn = `<button class="row-action" data-act="remove-slot" data-mp-stay data-ctx="${ctx}" title="La cuenta no permite este perfil: quitarlo para que no se venda">✕ Quitar</button>`;
     let actions;
     if (!occupied && !wholesaleOwned && p.pinResetPending) {
       // Aviso opcional: el cliente anterior conoce el PIN. El admin decide.
@@ -742,6 +746,7 @@
         <button class="row-action row-action-warn" data-act="pin" data-ctx="${ctx}" title="El cliente anterior conoce el PIN: si quieres, ponle uno nuevo (y cierra sus dispositivos)">🔐 PIN nuevo</button>
         <button class="row-action" data-act="pin-keep" data-ctx="${ctx}" title="Dejar el mismo PIN">Dejar igual</button>
         <button class="row-action" data-act="edit" data-ctx="${ctx}" title="Asignar cliente">➕ Asignar</button>
+        ${canRemove ? removeBtn : ""}
       `;
     } else if (occupied) {
       actions = `
@@ -757,7 +762,7 @@
       actions = `${pinBtn}<span class="profile-wholesale-tag">🏪 Stock mayorista</span>`;
     } else {
       // Libre: también se le puede poner el PIN antes de venderlo.
-      actions = `${pinBtn}<button class="row-action" data-act="edit" data-ctx="${ctx}" title="Asignar cliente">➕ Asignar</button>`;
+      actions = `${pinBtn}<button class="row-action" data-act="edit" data-ctx="${ctx}" title="Asignar cliente">➕ Asignar</button>${canRemove ? removeBtn : ""}`;
     }
 
     const cells = [];
@@ -1049,9 +1054,23 @@
     if (act === "release")      return releaseProfile(ctx);
     if (act === "replace")      return openReplaceAccount(ctx.id, ctx.platform, ctx.email, ctx.clientPhone);
     if (act === "pin")          return setProfilePin(ctx);
+    if (act === "remove-slot")  return changeSlots(ctx, "/profiles/" + ctx.id + "/remove", "✕ Perfil quitado: ya no se vende");
+    if (act === "restore-slot") return changeSlots(ctx, "/accounts/" + ctx.accountId + "/restore-profile", "➕ Perfil devuelto: ya se puede vender");
     if (act === "pin-keep")     return keepProfilePin(ctx);
     if (act === "extend")       return extendClient(ctx);
     if (act === "fix-time")     return window.LiordarkClientTime.open(ctx.id, () => refreshAccountInPlace(ctx.accountId));
+  }
+
+  let slotBusy = false;
+  async function changeSlots(ctx, url, done) {
+    if (slotBusy) return; // doble toque: no quitar dos
+    slotBusy = true;
+    try {
+      await api(url, { method: "POST" });
+      if (window.MP && MP.toast) MP.toast(done);
+    } catch (err) { alert(err.message); }
+    finally { slotBusy = false; }
+    await refreshAccountInPlace(ctx.accountId);
   }
 
   async function setProfilePin(ctx) {

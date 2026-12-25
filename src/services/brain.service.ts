@@ -63,6 +63,8 @@ type Unit = {
   hasProfiles: boolean; pinMode: boolean; paused: boolean; action: string; actionFor: string | null;
   /** El dueño tocó «🚫 No renovar» para este vencimiento. */
   noRenew: boolean;
+  /** Le quitaron perfiles (menor categoría): ni compartidos ni entrega como cuenta completa. */
+  limited: boolean;
   profiles: Prof[]; policy: Policy;
   /** Filas «compartidas» (perfil de otro cliente): no cuentan en la capacidad ni para renovar. */
   shared: Prof[];
@@ -97,7 +99,7 @@ const isFree = (p: Prof) => !occupied(p);
 
 function loadUnits(platform: string): Unit[] {
   const accounts = db.prepare(`
-    SELECT id, platform, email, password, expires_at, has_profiles, pin_mode, sale_paused, brain_action, brain_action_for, no_renew_for
+    SELECT id, platform, email, password, expires_at, has_profiles, pin_mode, sale_paused, brain_action, brain_action_for, no_renew_for, removed_profiles
     FROM access_accounts WHERE platform = ?
   `).all(platform) as any[];
   const profStmt = db.prepare(`
@@ -120,6 +122,7 @@ function loadUnits(platform: string): Unit[] {
     return {
       id: a.id, platform: a.platform, email: a.email, password: a.password, providerDate: a.expires_at ?? null,
       hasProfiles: a.has_profiles === 1, pinMode: a.pin_mode === 1, paused: a.sale_paused === 1, action: a.brain_action ?? "", actionFor: a.brain_action_for ?? null,
+      limited: a.has_profiles === 1 && a.removed_profiles !== "[]",
       noRenew: !!a.expires_at && a.no_renew_for === a.expires_at,
       profiles, shared, policy: rotate ? "rotate" : a.has_profiles === 1 ? "normal" : "renewOnly",
     } as Unit;
@@ -276,7 +279,7 @@ function findHost(platform: string, p: Prof, from: Unit, units: Unit[], dropList
   if (!p.date) return null;
   let best: { host: Prof; unit: Unit; k1: number; k2: number } | null = null;
   for (const t of units) {
-    if (t.id === from.id || t.policy !== "normal" || !t.hasProfiles || t.paused || dropList.has(t) || !t.providerDate) continue;
+    if (t.id === from.id || t.policy !== "normal" || !t.hasProfiles || t.limited || t.paused || dropList.has(t) || !t.providerDate) continue;
     // Misma regla que el resto de mudanzas: nunca a una que vence pronto sin renovar.
     if (!(t.providerDate > dayAfter || (renewList.has(t) && t.providerDate > tomorrow))) continue;
     const fit = fitInfo(platform, { accountId: t.id, providerDate: t.providerDate, inUse: true, renewing: renewList.has(t) }, p.date, today);
@@ -329,7 +332,7 @@ function shareClient(from: Prof, fromUnit: Unit, host: Prof, hostUnit: Unit): Pr
 
 /** Cuenta ENTERA libre a la que puede pasar un cliente que tiene la suya completa (Spotify o cuenta completa). */
 function wholeFreeUnitFor(platform: string, p: Prof, from: Unit, units: Unit[], dropList: Set<Unit>, today: string, dayAfter: string): Unit | null {
-  const cands = units.filter(t => t.id !== from.id && !t.paused && !dropList.has(t) && t.policy !== "rotate"
+  const cands = units.filter(t => t.id !== from.id && !t.paused && !t.limited && !dropList.has(t) && t.policy !== "rotate"
       && !!t.providerDate && t.providerDate > dayAfter && t.profiles.length > 0 && t.shared.length === 0 && t.profiles.every(isFree))
     .map(t => ({ accountId: t.id, providerDate: t.providerDate, inUse: false, unit: t }));
   // Primero una que ya es de un solo lugar (no gasta los perfiles de otra).
@@ -751,7 +754,7 @@ function listNoRenew(today: string): BrainOverview["noRenew"] {
     if (!u || clients === 0) return [];
     const others = units.filter(t => t.id !== u.id && !t.paused && !t.noRenew && t.action !== "drop" && (!t.providerDate || t.providerDate > dayAfter));
     const free = u.policy === "renewOnly"
-      ? others.filter(t => t.profiles.length > 0 && t.shared.length === 0 && t.profiles.every(isFree)).length
+      ? others.filter(t => !t.limited && t.profiles.length > 0 && t.shared.length === 0 && t.profiles.every(isFree)).length
       : others.filter(t => t.policy === "normal").reduce((s, t) => s + t.profiles.filter(isFree).length, 0);
     return [{ accountId: u.id, platform: u.platform, email: u.email, providerDate: u.providerDate!, clients, free }];
   });
