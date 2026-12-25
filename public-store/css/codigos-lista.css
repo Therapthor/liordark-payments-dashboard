@@ -79,3 +79,5 @@
 .cl-mail iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 
 @media (prefers-reduced-motion: reduce) { .cl *, .cl-skel { animation: none !important; } }
+
+.cl-maint i { font-size: 44px; font-style: normal; line-height: 1; }

@@ -1,4 +1,5 @@
 import { OZARK_ID, ozarkOptionsFor } from "../services/ozark.service";
+import { ozarkInMaintenance } from "../services/ozark-maintenance.service";
 import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
 import { findCustomerByEmail, findCustomerByPhone } from "../db/customer.repository";
 import { manguitoPlanFor } from "../services/prorrateo.service";
@@ -895,6 +896,7 @@ function adminOnlyValue(sourceId: string | null, value: string): boolean {
 router.get("/codes/:accountId/ozark-options", async (req, res) => {
   const account = getAccountById(Number(req.params.accountId));
   if (!account || account.codeSource !== OZARK_ID) { res.json({ options: [] }); return; }
+  if (ozarkInMaintenance()) { res.status(503).json({ message: "Ozark está en mantenimiento. Quítalo en Configuración › Ozark para buscar códigos." }); return; }
   try { res.json({ options: await ozarkOptionsFor(account.platform) }); }
   catch (err) { res.status(502).json({ message: err instanceof Error ? err.message : "No se pudo leer las opciones de Ozark." }); }
 });

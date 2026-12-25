@@ -1,3 +1,4 @@
+import { setOzarkMaintenance } from "./ozark-maintenance.service";
 import { db } from "../db/db";
 import { runBrain } from "./brain.service";
 
@@ -122,6 +123,8 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
+  // 24-dic-2026 — Ozark cambió su sistema de códigos: el dueño pidió ponerlo en mantenimiento.
+  once("2026-12-24-ozark-mantenimiento", () => `Ozark en mantenimiento: ${setOzarkMaintenance(true)} cuenta(s) con la venta en pausa`);
   // 22-dic-2026 — VIX cuesta 1 USDT la cuenta de 5 (antes figuraba 0.8).
   once("2026-12-22-vix-costo-1", () => {
     const n = db.prepare(`UPDATE catalog_products SET provider_cost = '1' WHERE UPPER(TRIM(platform)) = 'VIX' AND provider_cost IN ('', '0.8')`).run().changes;

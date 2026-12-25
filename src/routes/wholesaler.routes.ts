@@ -1,6 +1,7 @@
 import { payWindowLeftMs, YAPE_PAY_WINDOW_MS } from "../services/pay-window.service";
 import { db } from "../db/db";
 import { saveActivationPrev, markActivationPending } from "../db/access.repository";
+import { accountInMaintenance, OZARK_MAINT_MESSAGE } from "../services/ozark-maintenance.service";
 import { OZARK_ID, OZARK_WINDOW_SECONDS, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
 import crypto from "crypto";
 import { Router } from "express";
@@ -806,6 +807,7 @@ router.post("/clients/:profileId/codes/open", async (req, res) => {
 
   const info = codesInfoFor(profile.id, account);
   if (!info.enabled) return res.status(409).json({ message: "Esta cuenta no tiene códigos disponibles." });
+  if (accountInMaintenance(account.id)) return res.status(503).json({ message: OZARK_MAINT_MESSAGE });
 
   const base = { platform: account.platform, email: account.email, profileName: profile.profileName || "", limit: info.limit };
   const open = findOpenWholesalerLink(profile.id);

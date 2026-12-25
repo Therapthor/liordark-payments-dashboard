@@ -59,6 +59,15 @@
   }
 
   function mount(el, acc, { call }) {
+    if (acc.maintenance) {
+      const mc = COLORS.find(([re]) => re.test(acc.platform));
+      if (mc) { el.style.setProperty("--cl-a", mc[1]); el.style.setProperty("--cl-b", mc[2]); }
+      el.classList.add("cl");
+      el.reload = () => {};
+      el.innerHTML = `${headHtml(acc)}<div class="cl-body"><div class="cl-empty cl-maint"><i aria-hidden="true">🛠️</i><b>Códigos en mantenimiento</b>
+        <span>Estamos actualizando los códigos de esta cuenta. Vuelve en un rato.</span><span>Si ya tienes la sesión abierta en tu equipo, no la cierres: sigue funcionando normal.</span></div></div>`;
+      return;
+    }
     let data = null, key = "", all = false, action = "", options = null, busy = false, offset = 0, note = "", newId = 0;
     const now = () => Date.now() + offset;
     el.classList.add("cl");

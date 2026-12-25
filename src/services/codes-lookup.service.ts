@@ -6,6 +6,7 @@ import { laneFor, laneIsSlow } from "./codes-lanes";
 import { recentCodeMailFor, connectedMailBody } from "./mail-connections.service";
 import { db } from "../db/db";
 import { OZARK_ID, lookupOzark, ozarkPlatformOf } from "./ozark.service";
+import { ozarkInMaintenance, OZARK_MAINT_MESSAGE } from "./ozark-maintenance.service";
 
 // ─────────────────────────────────────────────────────────────
 // CÓDIGOS — fuentes externas. El proveedor comparte páginas donde se
@@ -718,6 +719,7 @@ export async function lookupCodeAction(sourceId: string, email: string, actionId
   }
   // Ozark: la opción la elige el cliente; la plataforma sale de la cuenta que consulta.
   if (sourceId === OZARK_ID) {
+    if (ozarkInMaintenance()) throw new ProviderError("provider", OZARK_MAINT_MESSAGE);
     const platform = ozarkPlatformOf(lookupContext.getStore()?.accountId);
     return observed(sourceId, email, () => lookupOzark(email, platform, actionId || undefined), actionId || "");
   }

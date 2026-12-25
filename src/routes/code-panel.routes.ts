@@ -5,6 +5,7 @@ import { getOrCreateCodePanel, CODE_PANEL_TOKEN_RE } from "../db/code-panels.rep
 import { clientInboxMail, clientInboxState, refreshClientInbox, type InboxAccount } from "../services/client-inbox.service";
 import { resolveCodePanel, makeCodePanelUrl as make } from "../services/code-panel.service";
 import { TOTP_SOURCE_ID, describeLookupError } from "../services/codes-lookup.service";
+import { accountInMaintenance, OZARK_MAINT_MESSAGE } from "../services/ozark-maintenance.service";
 import { OZARK_ID, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -31,6 +32,7 @@ function load(req: Request, res: Response) {
 /** Ozark: opciones que el cliente puede pedir en esa cuenta (nunca «Restablecer contraseña»). */
 export async function sendCodeOptions(account: InboxAccount, res: Response): Promise<void> {
   if (getAccountCodeSource(account.accountId) !== OZARK_ID) { res.json({ options: [] }); return; }
+  if (accountInMaintenance(account.accountId)) { res.status(503).json({ message: OZARK_MAINT_MESSAGE }); return; }
   try {
     res.json({ options: await ozarkOptionsFor(account.platform) });
   } catch (err) {
@@ -41,6 +43,7 @@ export async function sendCodeOptions(account: InboxAccount, res: Response): Pro
 
 /** «Actualizar»: lanza la búsqueda y responde al toque; la página va leyendo la lista. */
 export async function refreshAndSend(account: InboxAccount, req: Request, res: Response): Promise<void> {
+  if (accountInMaintenance(account.accountId)) { res.status(503).json({ message: OZARK_MAINT_MESSAGE }); return; }
   const action = String(req.body?.action ?? "").slice(0, 80);
   if (getAccountCodeSource(account.accountId) === OZARK_ID) {
     const valid = !!action && await ozarkOptionValid(account.platform, action).catch(() => false);
@@ -65,6 +68,7 @@ codePanelRoutes.get("/:token", (req, res) => {
   res.json({
     platform: a.platform, email: a.email, profileName: a.profileName || "", expiresAt: a.expiresAt,
     is2fa: sourceId === TOTP_SOURCE_ID, needsOption: sourceId === OZARK_ID,
+    maintenance: accountInMaintenance(a.accountId),
   });
 });
 codePanelRoutes.get("/:token/options", async (req, res) => {

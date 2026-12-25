@@ -59,6 +59,7 @@ import { verifyRenewalToken } from "../utils/renewal-token.util";
 import { findSmsRenewalLink } from "../db/sms-renewal-links.repository";
 import { findPayLink, isPayLinkExpired, itemStates, setPayLinkOrder, isPayLinkOrderPaid, priceSelection, MULTI_DISCOUNT_MIN, MULTI_DISCOUNT_PCT, listPayLinkCandidates, findOrCreateSelfPayLink, cleanOldPayLinks } from "../db/renewal-pay-links.repository";
 import { loginRateLimit } from "../utils/rate-limit.util";
+import { accountInMaintenance } from "../services/ozark-maintenance.service";
 import { canSelfFixEmail, fixEmailAndResend } from "../services/email-fix.service";
 import { listReportableAccounts, reportClientProblem, listClientTicketViews, CLIENT_REPORT_REASONS } from "../services/support-reports.service";
 import { findOpenTicketForAccount } from "../db/support-tickets.repository";
@@ -982,6 +983,7 @@ router.get("/codes", (req, res) => {
       is2fa: getAccountCodeSource(a.accountId) === TOTP_SOURCE_ID,
       // Ozark: el cliente elige qué solicita (ver GET /codes/:accountId/options).
       needsOption: getAccountCodeSource(a.accountId) === OZARK_ID,
+      maintenance: accountInMaintenance(a.accountId),
     })),
   });
 });

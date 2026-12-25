@@ -3045,3 +3045,7 @@ button.mp-kpi:active { transform: scale(0.98); }
 /* Clientes: correo que rebotó → «Corregir y reenviar» siempre a la vista */
 .web-customer-bad { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0; padding: 10px 12px; border-radius: 14px; background: #FFF0CC; font-size: 14px; }
 .web-customer-bad span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Configuración › Ozark: mantenimiento */
+.oz-maint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 10px 0; padding: 12px 14px; border-radius: 14px; background: #E3F4EA; font-size: 14px; font-weight: 600; }
+.oz-maint.is-on { background: #FFF0CC; }
