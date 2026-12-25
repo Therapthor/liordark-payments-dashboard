@@ -2066,6 +2066,7 @@
           <div class="access-client-item-actions">
             <button class="btn-secondary btn-sm client-view-account" data-idx="${idx}">👁 Ver cuenta</button>
             <button class="btn-secondary btn-sm client-send-account" data-idx="${idx}">📧 Enviar cuenta</button>
+            ${p.codesLink ? `<button class="btn-secondary btn-sm client-codes-link" data-idx="${idx}" data-kind="p" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢 Enviar bandeja</button>` : ""}
             <button class="btn-secondary btn-sm client-fix-time" data-idx="${idx}" title="Corregir sus meses o su fecha (si le pusiste de más o de menos)">📅 Corregir tiempo</button>
             <button class="btn-secondary btn-sm client-replace-account" data-idx="${idx}">🔄 Cambiar cuenta</button>
             ${p.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="p" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
@@ -2093,6 +2094,7 @@
           <div class="access-client-item-actions">
             ${o.accountId ? `<button class="btn-secondary btn-sm client-ov-view" data-idx="${idx}">👁 Ver cuenta</button>` : ""}
             <button class="btn-secondary btn-sm client-ov-send" data-idx="${idx}">📧 Enviar cuenta</button>
+            ${o.codesLink ? `<button class="btn-secondary btn-sm client-codes-link" data-idx="${idx}" data-kind="o" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢 Enviar bandeja</button>` : ""}
             <button class="btn-secondary btn-sm client-ov-replace" data-idx="${idx}">🔄 Cambiar cuenta</button>
             ${o.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="o" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
           </div>
@@ -2212,6 +2214,12 @@
         if (item && item.undoId && window.LiordarkReplace) {
           window.LiordarkReplace.undo(item.undoId, String(item.clientPhone || "").replace(/\D/g, "").slice(-9), () => runSearch(activeQuery));
         }
+        return;
+      }
+      const codesBtn = e.target.closest(".client-codes-link");
+      if (codesBtn) {
+        const c = (codesBtn.dataset.kind === "o" ? lastClientOverrides : lastClientProfiles)[Number(codesBtn.dataset.idx)];
+        if (c) window.LiordarkCodeViewer.share({ id: c.accountId, platform: c.platform, email: c.email, clientPhone: c.clientPhone });
         return;
       }
       const ovBtn = e.target.closest(".client-ov-view, .client-ov-send, .client-ov-replace");

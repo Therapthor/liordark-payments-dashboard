@@ -12,6 +12,7 @@ import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.reposito
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
 import { clientTimeView, correctClientTime, logClientTime, undoClientTime } from "../services/client-time.service";
+import { panelClientsOf } from "../services/code-panel.service";
 import { runBrain, brainOverview, markProviderRenewed, setNoRenew } from "../services/brain.service";
 import { setFloorOverride, listFloorInfos } from "../db/sell-floor";
 import { planFor } from "../services/plans.service";
@@ -1323,6 +1324,17 @@ router.post("/renewal-pay-link", (req, res) => {
   });
 });
 
+/** ¿Se le puede mandar su bandeja de códigos? (vigente y con códigos para compartir). */
+function withCodesLink<T extends { accountId: number | null; clientPhone: string }>(items: T[]): (T & { codesLink: boolean })[] {
+  const byAccount = new Map<number, Set<string>>();
+  const last9 = (s: string) => String(s || "").replace(/\D/g, "").slice(-9);
+  return items.map(item => {
+    if (!item.accountId) return { ...item, codesLink: false };
+    if (!byAccount.has(item.accountId)) byAccount.set(item.accountId, new Set(panelClientsOf(item.accountId).clients.map(c => last9(c.phone))));
+    return { ...item, codesLink: byAccount.get(item.accountId)!.has(last9(item.clientPhone)) };
+  });
+}
+
 router.get("/search", (req, res) => {
   const q = String(req.query.q ?? "").trim();
   if (!q) { res.json({ mode: "none", accounts: [], profiles: [] }); return; }
@@ -1330,10 +1342,10 @@ router.get("/search", (req, res) => {
   const looksLikePhone = /^\+?[\d\s().-]{6,}$/.test(q) && q.replace(/\D/g, "").length >= 6;
 
   if (looksLikePhone) {
-    const profiles = searchProfilesByPhone(q).map(profileWithStatus);
+    const profiles = withCodesLink(searchProfilesByPhone(q).map(profileWithStatus));
     // Antes solo perfiles: al cambiar a un cliente a una cuenta «en uso»
     // (temporal) dejaba de salir aquí — la búsqueda decía que no tenía cuentas.
-    const overrides = listManualOverridesByPhone(q).map(overrideWithStatus);
+    const overrides = withCodesLink(listManualOverridesByPhone(q).map(overrideWithStatus));
     // Vencidas (historial): solo los perfiles de ESTE cliente, debajo de las activas.
     const wanted = phoneSearchDigits(q);
     const archived = searchArchivedAccounts(q).slice(0, 30).map(a => ({
@@ -1350,8 +1362,8 @@ router.get("/search", (req, res) => {
   const customer = q.includes("@") ? findCustomerByEmail(q) : null;
   if (customer) {
     const d9 = phoneSearchDigits(customer.phone);
-    const profiles = searchProfilesByPhone(customer.phone).map(profileWithStatus);
-    const overrides = listManualOverridesByPhone(customer.phone).map(overrideWithStatus);
+    const profiles = withCodesLink(searchProfilesByPhone(customer.phone).map(profileWithStatus));
+    const overrides = withCodesLink(listManualOverridesByPhone(customer.phone).map(overrideWithStatus));
     const archived = searchArchivedAccounts(customer.phone).slice(0, 30).map(a => ({
       ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), d9)),
     }));
