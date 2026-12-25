@@ -850,21 +850,31 @@
           <button class="config-subnav-item" data-config-section="backup">💾 Copias</button>
         </div>
 
-        <!-- OZARK — códigos de Netflix, Disney+, Max y Prime por sdnetpanel. Ver js/ozark-admin.js y routes/ozark.routes.ts -->
+        <!-- OZARK — códigos de Netflix, Disney+, Max y Prime por la API de sdnetpanel. Ver js/ozark-admin.js y routes/ozark.routes.ts -->
         <div id="config-section-ozark" class="config-section" hidden>
           <div class="panel" style="margin-bottom:16px">
             <div class="panel-header"><h2>🎬 Ozark Streaming (sdnetpanel)</h2></div>
-            <p class="panel-hint">Con estos datos el sistema entra a la página de Ozark para buscar códigos de Netflix, Disney+, Max y Prime Video. Solo consulta cuando un cliente pide un código (no vigila nada). Para usarlo, elige la fuente «Ozark Streaming — sdnetpanel» en la cuenta. El cliente escoge qué solicita; «Restablecer contraseña» nunca se le ofrece.</p>
+            <p class="panel-hint">Con la clave de API de tu usuario de Ozark, el sistema busca los códigos en su página nueva. Solo consulta cuando un cliente pide un código (no vigila nada). Para usarlo, elige la fuente «Ozark Streaming — sdnetpanel» en la cuenta. El cliente escoge qué solicita; las opciones de cambiar la contraseña o el correo de la cuenta nunca se le ofrecen.</p>
             <div id="oz-status"></div>
             <div class="oz-maint" id="oz-maint"><span id="oz-maint-text"></span><button class="btn-secondary btn-sm" id="oz-maint-btn" type="button"></button></div>
-            <div class="sec-pw-row">
-              <input type="email" id="oz-email" placeholder="Correo de Ozark" spellcheck="false" autocomplete="off">
-              <input type="password" id="oz-pass" placeholder="Clave de Ozark" spellcheck="false" autocomplete="new-password">
+            <div class="sec-pw-row oz-row">
+              <input type="password" id="oz-key" placeholder="Clave de API de Ozark" spellcheck="false" autocomplete="new-password">
               <button class="btn-primary btn-sm" id="oz-save" type="button">Guardar</button>
               <button class="btn-secondary btn-sm" id="oz-test" type="button" disabled>Probar conexión</button>
-              <button class="btn-secondary btn-sm" id="oz-del" type="button" hidden>Quitar datos</button>
+              <button class="btn-secondary btn-sm" id="oz-del" type="button" hidden>Quitar clave</button>
             </div>
             <p class="form-error" id="oz-msg" hidden></p>
+            <div id="oz-result"></div>
+            <details class="oz-help" id="oz-help"><summary>¿Cómo saco la clave?</summary>
+              <ol>
+                <li>Entra a <a href="https://sdnetpanel.com" target="_blank" rel="noopener noreferrer">sdnetpanel.com</a> con tu usuario.</li>
+                <li>Abre el menú de tu cuenta › <b>Mis claves de API</b> › <b>Crear clave de API</b>.</li>
+                <li>Nombre: «Liordark». Vencimiento: <b>Nunca</b>.</li>
+                <li>Permisos: marca solo el de <b>usar cuentas asignadas</b> (<code>serviceAccounts:useAssigned</code>).</li>
+                <li>Créala, cópiala (se muestra una sola vez) y pégala aquí arriba.</li>
+              </ol>
+              <p>Si no ves «Mis claves de API», pídele a Ozark que active las claves de API para tu usuario.</p>
+            </details>
           </div>
         </div>
 

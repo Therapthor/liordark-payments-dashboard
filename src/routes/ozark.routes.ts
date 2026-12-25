@@ -6,7 +6,7 @@ import { checkStockNow } from "../services/stock-watch.service";
 
 // ─────────────────────────────────────────────────────────────
 // PANEL > CONFIGURACIÓN > Ozark (sdnetpanel). requireAuth al montar en
-// index.ts. El correo y la clave nunca vuelven al navegador: solo «configurado».
+// index.ts. La clave de API nunca vuelve al navegador: solo sus últimos 4 caracteres.
 // ─────────────────────────────────────────────────────────────
 
 const router = Router();
@@ -25,7 +25,7 @@ router.get("/", (_req, res) => {
 });
 
 router.post("/credentials", (req, res) => {
-  const r = saveOzark(String(req.body?.email ?? ""), String(req.body?.password ?? ""));
+  const r = saveOzark(String(req.body?.apiKey ?? ""));
   if (!r.ok) return res.status(400).json({ message: r.message });
   res.json(status());
 });
@@ -35,7 +35,7 @@ router.delete("/credentials", (_req, res) => {
   res.json(status());
 });
 
-// Inicia sesión y cuenta servicios y opciones (sin correos ni datos de clientes).
+// Lee las opciones con la clave y compara nuestras cuentas con las asignadas en Ozark.
 router.post("/test", async (_req, res) => {
   try {
     res.json({ ok: true, ...(await ozarkTestConnection()) });

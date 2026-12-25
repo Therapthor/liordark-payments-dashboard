@@ -719,7 +719,8 @@ export async function lookupCodeAction(sourceId: string, email: string, actionId
   }
   // Ozark: la opción la elige el cliente; la plataforma sale de la cuenta que consulta.
   if (sourceId === OZARK_ID) {
-    if (ozarkInMaintenance()) throw new ProviderError("provider", OZARK_MAINT_MESSAGE);
+    // En mantenimiento solo busca el admin, para probar antes de reactivar.
+    if (ozarkInMaintenance() && lookupContext.getStore()?.origin !== "panel") throw new ProviderError("provider", OZARK_MAINT_MESSAGE);
     const platform = ozarkPlatformOf(lookupContext.getStore()?.accountId);
     return observed(sourceId, email, () => lookupOzark(email, platform, actionId || undefined), actionId || "");
   }

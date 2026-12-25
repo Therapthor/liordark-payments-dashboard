@@ -1,9 +1,10 @@
 // Configuración › 🎬 Ozark (sdnetpanel). Servidor: routes/ozark.routes.ts (/api/ozark).
-// El correo y la clave nunca vuelven al navegador: solo se muestra «configurado».
+// La clave de API nunca vuelve al navegador: solo sus últimos 4 caracteres.
 (function () {
   "use strict";
   const $ = id => document.getElementById(id);
   let wired = false;
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   async function call(method, path, body) {
     const res = await fetch("/api/ozark" + path, {
@@ -26,8 +27,8 @@
 
   function render(d) {
     $("oz-status").innerHTML = d.configured
-      ? `<p class="bk-state ok">✅ Configurado</p>`
-      : `<p class="bk-state warn">⚠️ Falta el correo y la clave de Ozark.</p>`;
+      ? `<p class="bk-state ok">✅ Clave guardada (termina en ${esc(d.tail)})</p>`
+      : `<p class="bk-state warn">⚠️ Falta la clave de API de Ozark.</p>`;
     $("oz-del").hidden = !d.configured;
     $("oz-maint").classList.toggle("is-on", !!d.maintenance);
     $("oz-maint-text").textContent = d.maintenance
@@ -36,8 +37,8 @@
     $("oz-maint-btn").textContent = d.maintenance ? "▶ Volver a activar" : "🛠️ Poner en mantenimiento";
     $("oz-maint-btn").dataset.on = d.maintenance ? "" : "1";
     $("oz-test").disabled = !d.configured;
-    $("oz-email").placeholder = d.configured ? "Configurado ✓ (escribe uno nuevo para cambiar)" : "Correo de Ozark";
-    $("oz-pass").placeholder = d.configured ? "Configurada ✓ (escribe una nueva para cambiar)" : "Clave de Ozark";
+    $("oz-key").placeholder = d.configured ? "Guardada ✓ (pega una nueva para cambiarla)" : "Clave de API de Ozark";
+    $("oz-help").open = !d.configured;
   }
 
   async function load() {
@@ -45,20 +46,37 @@
     try { render(await call("GET", "")); } catch (err) { msg(err.message); }
   }
 
+  // Con qué responde Ozark y cuáles de nuestras cuentas no tiene asignadas.
+  async function test() {
+    const btn = $("oz-test"), box = $("oz-result");
+    btn.disabled = true; box.innerHTML = ""; msg("Conectando con Ozark…", true);
+    try {
+      const r = await call("POST", "/test");
+      msg("✅ La clave funciona.", true);
+      const ok = r.accounts - r.missing.length;
+      box.innerHTML = r.detail.map(s => `<p><b>${esc(s.name)}</b>: ${s.options.length ? s.options.map(esc).join(" · ") : "sin opciones para clientes"}</p>`).join("")
+        + (r.missing.length
+          ? `<p class="bk-state warn">⚠️ Ozark reconoce ${ok} de tus ${r.accounts} cuentas. Estas no están asignadas a tu usuario y no darán códigos; pídele a Ozark que te las asigne:</p><ul>${r.missing.map(m => `<li>${esc(m.platform)} · ${esc(m.email)}</li>`).join("")}</ul>`
+          : `<p class="bk-state ok">${r.anyEmail ? "Ozark permite consultar cualquier correo" : `Ozark reconoce tus ${r.accounts} cuentas`}. Prueba un código en «Códigos» y luego vuelve a activar.</p>`);
+    } catch (err) { msg(err.message); }
+    btn.disabled = false;
+  }
+
   function wire() {
     if (wired) return;
     wired = true;
     $("oz-save").addEventListener("click", async () => {
       msg("");
+      $("oz-result").innerHTML = "";
       try {
-        render(await call("POST", "/credentials", { email: $("oz-email").value, password: $("oz-pass").value }));
-        $("oz-email").value = ""; $("oz-pass").value = "";
-        msg("Guardado. Toca «Probar conexión» para comprobar que entra.", true);
+        render(await call("POST", "/credentials", { apiKey: $("oz-key").value }));
+        $("oz-key").value = "";
+        await test();
       } catch (err) { msg(err.message); }
     });
     $("oz-del").addEventListener("click", async () => {
-      if (!confirm("¿Quitar el correo y la clave de Ozark? Las cuentas con esa fuente dejarán de buscar códigos.")) return;
-      try { render(await call("DELETE", "/credentials")); msg("Datos quitados.", true); } catch (err) { msg(err.message); }
+      if (!confirm("¿Quitar la clave de Ozark? Las cuentas con esa fuente dejarán de buscar códigos.")) return;
+      try { render(await call("DELETE", "/credentials")); $("oz-result").innerHTML = ""; msg("Clave quitada.", true); } catch (err) { msg(err.message); }
     });
     $("oz-maint-btn").addEventListener("click", async () => {
       const on = $("oz-maint-btn").dataset.on === "1";
@@ -70,16 +88,7 @@
         msg(on ? `En mantenimiento: ${d.accounts} cuenta(s) con la venta en pausa.` : `Activado: ${d.accounts} cuenta(s) vuelven a venderse.`, true);
       } catch (err) { msg(err.message); }
     });
-    $("oz-test").addEventListener("click", async () => {
-      const btn = $("oz-test");
-      btn.disabled = true; msg("Conectando con Ozark…", true);
-      try {
-        const r = await call("POST", "/test");
-        const parts = (r.detail || []).map(s => `${s.name}: ${s.options}`).join(" · ");
-        msg(`✅ Entró bien. Ve ${r.services} servicios y ${r.options} opciones (sin «Restablecer contraseña»). ${parts}`, true);
-      } catch (err) { msg(err.message); }
-      btn.disabled = false;
-    });
+    $("oz-test").addEventListener("click", test);
   }
 
   window.LiordarkOzark = { load };

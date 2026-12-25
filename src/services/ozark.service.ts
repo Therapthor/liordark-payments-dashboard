@@ -2,23 +2,23 @@ import axios from "axios";
 import { createHash } from "crypto";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
 import { db } from "../db/db";
-import {
-  ProviderError, parseProviderDate, extractCodeFromEmailHtml, listedEmailResult, type CodeLookupResult,
-} from "./codes-lookup.service";
+import { ProviderError, type CodeLookupResult } from "./codes-lookup.service";
 
 // ─────────────────────────────────────────────────────────────
-// OZARK STREAMING — sdnetpanel (Netflix, Disney+, Max y Prime Video).
-// API: https://legacy-api.sdnetpanel.com/api
-//  · POST /login {email, password} → token; luego «Authorization: Bearer».
-//    Si una llamada responde 401 se vuelve a entrar una vez.
-//  · GET /services → servicios y sus «funciones» (opciones): cada una con
-//    asuntos de correo (subjects). Se guardan 10 min en memoria.
-//  · POST /search-email/all {subjects, to} → correos; el primero es el más
-//    nuevo {subject, from, date, body(HTML)}. Sin correo → 404.
-// El correo y la clave se guardan en admin_settings (panel › Configuración ›
-// Ozark) y nunca vuelven al navegador. No se vigila nada: solo se consulta
-// cuando un cliente (o el admin) pide un código. El cliente elige la opción;
-// «Restablecer contraseña» nunca se ofrece.
+// OZARK STREAMING — sdnetpanel, API oficial de códigos (dic-2026).
+// Documentación: https://sdnetpanel.com/api/v1/openapi.json
+//  · Clave de API personal en «x-api-key» (el dueño la crea en su panel de
+//    Ozark › Mis claves de API, con el permiso serviceAccounts:useAssigned).
+//  · GET  /codes/options → servicios, tipos de código y los correos que el
+//    usuario tiene asignados. Se guarda 30 min en memoria.
+//  · POST /codes/lookup {codeTypeId, email} → {code, kind, receivedAt, expiresAt}.
+//    Sin código → 404 con «reason» (no-match, expired, no-rule-matched…).
+//  · Límites: 1000 peticiones al día por clave y 20 búsquedas por minuto.
+//    Un 429 deja de consultar hasta que pase la espera que indica.
+// La clave se guarda en admin_settings (panel › Configuración › Ozark) y nunca
+// vuelve al navegador. No se vigila nada: solo se consulta cuando un cliente
+// (o el admin) pide un código. El cliente elige la opción; las de cambiar la
+// contraseña o el correo de la cuenta nunca se ofrecen.
 // ─────────────────────────────────────────────────────────────
 
 export const OZARK_ID = "ozark_sdnet";
@@ -29,202 +29,124 @@ export const OZARK_WINDOW_SECONDS = 200;
 /** Solo cuenta un correo posterior al pedido (con este margen). */
 export const OZARK_MARGIN_MS = 2 * 60_000;
 
-const K_EMAIL = "ozark_email";
-const K_PASS = "ozark_password";
+const K_KEY = "ozark_api_key";
 const TIMEOUT_MS = 20_000;
-const SERVICES_TTL_MS = 10 * 60_000;
+const SERVICES_TTL_MS = 30 * 60_000;
+const MAX_PAUSE_MS = 10 * 60_000;
 
 /** Solo pruebas locales (OZARK_BASE_URL_TEST); en producción se ignora. */
 function ozarkBase(): string {
   const test = process.env.NODE_ENV !== "production" ? String(process.env.OZARK_BASE_URL_TEST ?? "").trim() : "";
-  return (test || "https://legacy-api.sdnetpanel.com/api").replace(/\/+$/, "");
+  return (test || "https://sdnetpanel.com/api/v1").replace(/\/+$/, "");
 }
 
-// ── Credenciales (panel) ──
+// ── Clave (panel) ──
 
-function credentials(): { email: string; password: string } | null {
-  const email = (getAdminSetting(K_EMAIL) ?? "").trim();
-  const password = getAdminSetting(K_PASS) ?? "";
-  return email && password ? { email, password } : null;
+const apiKey = (): string => (getAdminSetting(K_KEY) ?? "").trim();
+const keyHash = (): string => createHash("sha256").update("ozark|" + apiKey()).digest("hex").slice(0, 12);
+
+export function ozarkStatus(): { configured: boolean; tail: string } {
+  const key = apiKey();
+  return { configured: !!key, tail: key.slice(-4) };
 }
 
-function credKey(): string {
-  const c = credentials();
-  return c ? createHash("sha256").update("ozark|" + c.email + "|" + c.password).digest("hex").slice(0, 12) : "";
-}
-
-export function ozarkStatus(): { configured: boolean } {
-  return { configured: !!credentials() };
-}
-
-export function saveOzark(emailRaw: string, passwordRaw: string): { ok: true } | { ok: false; message: string } {
-  const email = String(emailRaw ?? "").trim();
-  const password = String(passwordRaw ?? "");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return { ok: false, message: "Escribe un correo válido." };
-  if (!password || password.length > 200) return { ok: false, message: "Escribe la clave de Ozark." };
-  setAdminSetting(K_EMAIL, email);
-  setAdminSetting(K_PASS, password);
+export function saveOzark(keyRaw: string): { ok: true } | { ok: false; message: string } {
+  const key = String(keyRaw ?? "").trim();
+  if (key.startsWith("sys_")) return { ok: false, message: "Esa es una clave de sistema. Crea una personal en Ozark › Mis claves de API." };
+  if (!/^[\x21-\x7e]{16,300}$/.test(key) || key.includes("@")) return { ok: false, message: "Pega la clave de API completa, sin espacios (no es tu correo ni tu contraseña)." };
+  setAdminSetting(K_KEY, key);
+  // La página antigua entraba con correo y contraseña: ya no hacen falta.
+  setAdminSetting("ozark_email", "");
+  setAdminSetting("ozark_password", "");
   resetOzarkCaches();
   return { ok: true };
 }
 
 export function deleteOzark(): void {
-  setAdminSetting(K_EMAIL, "");
-  setAdminSetting(K_PASS, "");
+  setAdminSetting(K_KEY, "");
   resetOzarkCaches();
 }
 
-// ── Sesión ──
+// ── Llamadas ──
 
-let tokenCache: { token: string; key: string } | null = null;
-let loginInFlight: Promise<string> | null = null;
 let servicesCache: { at: number; key: string; services: OzarkService[] } | null = null;
+let servicesInFlight: Promise<OzarkService[]> | null = null;
+let pausedUntil = 0;
 
 export function resetOzarkCaches(): void {
-  tokenCache = null; loginInFlight = null; servicesCache = null;
+  servicesCache = null; servicesInFlight = null; pausedUntil = 0;
 }
 
-const NOT_CONFIGURED = "Ozark todavía no está configurado: el administrador debe guardar el correo y la clave en Configuración › Ozark.";
+const REASONS: Record<string, string> = {
+  "personal-key-required": "La clave de Ozark es de sistema: hace falta una personal.",
+  "permission-denied": "La clave de Ozark no tiene el permiso de cuentas asignadas. Crea otra con ese permiso.",
+  "not-assigned": "Esta cuenta no figura entre tus cuentas activas en Ozark. Pídele a Ozark que te la asigne.",
+  "role-denied": "Tu usuario de Ozark no puede consultar códigos de este servicio.",
+  "mailbox-error": "Ozark no pudo entrar al buzón de esta cuenta.",
+  "mailbox-unavailable": "Ozark no tiene un buzón disponible para esta cuenta.",
+};
 
-/** Busca el token en la respuesta del login, sea cual sea su forma. */
-export function findToken(data: unknown, depth = 0): string | null {
-  if (typeof data === "string") return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(data.trim()) ? data.trim() : null;
-  if (!data || typeof data !== "object" || depth > 3) return null;
-  const o = data as Record<string, unknown>;
-  for (const k of Object.keys(o)) {
-    if (/^(access_?token|token|jwt|bearer|auth_?token|api_?token)$/i.test(k) && typeof o[k] === "string" && (o[k] as string).trim()) return (o[k] as string).trim();
-  }
-  for (const k of Object.keys(o)) {
-    const found = typeof o[k] === "object" ? findToken(o[k], depth + 1) : null;
-    if (found) return found;
-  }
-  return null;
-}
-
-async function doLogin(): Promise<string> {
-  const creds = credentials();
-  if (!creds) throw new ProviderError("session", NOT_CONFIGURED);
-  const key = credKey();
-  const res = await axios.post(ozarkBase() + "/login", { email: creds.email, password: creds.password }, {
-    timeout: TIMEOUT_MS, validateStatus: () => true, headers: { Accept: "application/json" },
+async function api(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; data: any; reason: string }> {
+  const key = apiKey();
+  if (!key) throw new ProviderError("session", "Ozark todavía no está configurado: falta la clave de API en Configuración › Ozark.");
+  if (Date.now() < pausedUntil) throw new ProviderError("provider", "Ozark pidió esperar: se llegó al límite de consultas. Se reintenta solo en unos minutos.");
+  const res = await axios.request({
+    method, url: ozarkBase() + path, data: body, timeout: TIMEOUT_MS, validateStatus: () => true, maxRedirects: 0,
+    headers: { "x-api-key": key, Accept: "application/json" },
   });
-  if (res.status === 400 || res.status === 401 || res.status === 404 || res.status === 422) {
-    throw new ProviderError("session", "Ozark no aceptó el correo o la clave guardados. Revísalos en Configuración › Ozark.");
+  const reason = typeof res.data?.reason === "string" ? res.data.reason : "";
+  if (res.status === 429) {
+    const wait = Number(res.headers["retry-after"]);
+    pausedUntil = Date.now() + Math.min(MAX_PAUSE_MS, Math.max(5, Number.isFinite(wait) ? wait : 60) * 1000);
+    throw new ProviderError("provider", reason === "rate-limited"
+      ? "Ozark pidió esperar: demasiadas búsquedas en un minuto."
+      : "Se llegó al límite de consultas de la clave de Ozark (1000 al día si no lo cambiaron).");
   }
-  if (res.status === 403) throw new ProviderError("session", "Ozark dice que esta cuenta no tiene permiso para entrar.");
-  if (res.status === 429) throw new ProviderError("provider", "Ozark bloqueó el inicio de sesión por demasiados intentos. Espera unos minutos.");
+  if (res.status === 401) throw new ProviderError("session", "Ozark no aceptó la clave de API: está mal copiada, vencida, apagada o sin permiso. Revísala en Configuración › Ozark.");
+  if (res.status === 403) throw new ProviderError("provider", REASONS[reason] ?? "Ozark no permitió la consulta (las claves de API pueden estar apagadas en su panel).");
+  if (REASONS[reason]) throw new ProviderError("provider", REASONS[reason]!);
   if (res.status >= 500) throw new ProviderError("provider", `La página de Ozark está caída (error ${res.status}).`);
-  if (res.status >= 300) throw new ProviderError("provider", `Ozark respondió error ${res.status} al iniciar sesión.`);
-  const token = findToken(res.data);
-  if (!token) throw new ProviderError("provider", "Ozark respondió al inicio de sesión, pero no entregó un token.");
-  tokenCache = { token, key };
-  return token;
-}
-
-async function ensureLogin(force = false): Promise<string> {
-  if (!force && tokenCache && tokenCache.key === credKey()) return tokenCache.token;
-  if (!loginInFlight) loginInFlight = doLogin().finally(() => { loginInFlight = null; });
-  return loginInFlight;
-}
-
-async function api(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; data: any }> {
-  let token = await ensureLogin();
-  for (let attempt = 0; ; attempt++) {
-    const res = await axios.request({
-      method, url: ozarkBase() + path, data: body, timeout: TIMEOUT_MS, validateStatus: () => true,
-      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
-    });
-    if (res.status === 401) {
-      if (attempt === 0) { tokenCache = null; token = await ensureLogin(true); continue; }
-      throw new ProviderError("session", "Ozark rechazó la sesión incluso después de volver a entrar.");
-    }
-    if (res.status === 403) throw new ProviderError("provider", "Ozark dice que tu usuario no tiene permiso para esta consulta.");
-    if (res.status >= 500) throw new ProviderError("provider", `La página de Ozark está caída (error ${res.status}).`);
-    return { status: res.status, data: res.data };
+  if (res.status !== 404 && (res.status >= 300 || !res.data || typeof res.data !== "object")) {
+    throw new ProviderError("provider", `Ozark respondió algo que no se entiende (${res.status}).`);
   }
+  return { status: res.status, data: res.data, reason };
 }
 
 // ── Servicios y opciones ──
 
-type OzarkFn = { id: string; name: string; description: string; subjects: string[]; active: boolean; email: string };
-type OzarkService = { id: string; name: string; fns: OzarkFn[] };
+type OzarkType = { id: string; name: string };
+type OzarkService = { id: string; name: string; types: OzarkType[]; emails: string[] };
 export type OzarkOption = { id: string; label: string; description: string };
 
 const str = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 
-/** La primera lista de objetos que se encuentre (la respuesta puede venir en `data`, `services`…). */
-function listOf(data: unknown, depth = 0): any[] {
-  if (Array.isArray(data)) return data;
-  if (!data || typeof data !== "object" || depth > 2) return [];
-  const o = data as Record<string, unknown>;
-  for (const k of ["data", "services", "servicios", "results", "items", "functions", "funciones", "features", "emails", "mails"]) {
-    const l = listOf(o[k], depth + 1);
-    if (l.length) return l;
-  }
-  return [];
-}
-
-function subjectsOf(v: unknown): string[] {
-  const arr = Array.isArray(v) ? v : typeof v === "string" && v.trim() ? [v] : [];
-  return arr.map(x => (x && typeof x === "object" ? str((x as any).subject ?? (x as any).name ?? (x as any).title) : str(x))).filter(Boolean);
-}
-
-function toFn(raw: any): OzarkFn | null {
-  if (!raw || typeof raw !== "object") return null;
-  const name = str(raw.name ?? raw.title ?? raw.nombre);
-  if (!name) return null;
-  const status = str(raw.status ?? raw.estado).toLowerCase();
-  const inactive = raw.active === false || raw.enabled === false || raw.activo === false
-    || /^(0|false|inactive|inactivo|disabled|deshabilitado|off|suspended|suspendido|maintenance|mantenimiento)$/.test(status);
-  const mail = str(raw.email ?? raw.correo);
-  return {
-    id: str(raw.id ?? raw.function_id), name, description: str(raw.description ?? raw.descripcion ?? raw.desc),
-    subjects: subjectsOf(raw.subjects ?? raw.subject ?? raw.asuntos), active: !inactive, email: mail.includes("@") ? mail : "",
-  };
-}
-
-function fnsInside(service: any): OzarkFn[] {
-  for (const k of ["functions", "funciones", "features", "options", "opciones", "items", "children"]) {
-    if (Array.isArray(service?.[k])) return service[k].map(toFn).filter(Boolean) as OzarkFn[];
-  }
-  for (const v of Object.values(service ?? {})) {
-    if (Array.isArray(v) && v.some(x => x && typeof x === "object" && "subjects" in x)) return v.map(toFn).filter(Boolean) as OzarkFn[];
-  }
-  return [];
-}
-
 async function loadServices(): Promise<OzarkService[]> {
-  const res = await api("GET", "/services");
-  if (res.status >= 300) throw new ProviderError("provider", `Ozark respondió error ${res.status} al pedir los servicios.`);
-  const services: OzarkService[] = [];
-  for (const raw of listOf(res.data)) {
-    const name = str(raw?.name ?? raw?.title ?? raw?.nombre);
-    if (!name) continue;
-    const id = str(raw.id ?? raw.service_id ?? raw.slug);
-    let fns = fnsInside(raw);
-    // Un usuario «Revendedor» ya recibe las opciones dentro de cada servicio;
-    // /services/:id/functions es solo para su administrador (responde 403).
-    // Solo se intenta si el servicio no trajo la lista, y un error ahí no
-    // tumba la consulta: ese servicio queda sin opciones.
-    const hasList = ["functions", "funciones", "features", "options", "opciones"].some(k => Array.isArray(raw?.[k]));
-    if (!fns.length && id && !hasList) {
-      try {
-        const r2 = await api("GET", `/services/${encodeURIComponent(id)}/functions`);
-        if (r2.status < 300) fns = listOf(r2.data).map(toFn).filter(Boolean) as OzarkFn[];
-      } catch { /* sin permiso para esa ruta: el servicio queda sin opciones */ }
-    }
-    services.push({ id, name, fns });
-  }
-  if (!services.length) throw new ProviderError("provider", "Ozark no devolvió ningún servicio para este usuario.");
+  const res = await api("GET", "/codes/options");
+  const list = Array.isArray(res.data?.services) ? res.data.services : null;
+  if (res.status !== 200 || !list) throw new ProviderError("provider", `Ozark no entregó la lista de opciones (${res.status}).`);
+  const services: OzarkService[] = list.map((s: any) => ({
+    id: str(s?.id), name: str(s?.name),
+    types: (Array.isArray(s?.codeTypes) ? s.codeTypes : []).map((t: any) => ({ id: str(t?.id), name: str(t?.name) })).filter((t: OzarkType) => t.id && t.name),
+    emails: (Array.isArray(s?.emails) ? s.emails : []).map((e: unknown) => str(e).toLowerCase()).filter(Boolean),
+  })).filter((s: OzarkService) => s.name);
+  if (!services.length) throw new ProviderError("provider", "La clave funciona, pero Ozark no te muestra ningún servicio (no tienes cuentas asignadas activas).");
   return services;
 }
 
+/** Con la lista guardada vencida y Ozark fallando, se sigue usando la última buena. */
 async function getServices(force = false): Promise<OzarkService[]> {
-  const key = credKey();
-  if (!force && servicesCache && servicesCache.key === key && Date.now() - servicesCache.at < SERVICES_TTL_MS) return servicesCache.services;
-  const services = await loadServices();
-  servicesCache = { at: Date.now(), key, services };
-  return services;
+  const key = keyHash();
+  const cached = servicesCache?.key === key ? servicesCache : null;
+  if (!force && cached && Date.now() - cached.at < SERVICES_TTL_MS) return cached.services;
+  if (!servicesInFlight) {
+    servicesInFlight = loadServices()
+      .then(services => { servicesCache = { at: Date.now(), key, services }; return services; })
+      .finally(() => { servicesInFlight = null; });
+  }
+  try { return await servicesInFlight; } catch (err) {
+    if (!force && cached && !(err instanceof ProviderError && err.kind === "session")) return cached.services;
+    throw err;
+  }
 }
 
 type PlatformKey = "netflix" | "disney" | "max" | "prime";
@@ -232,99 +154,112 @@ const SERVICE_RE: Record<PlatformKey, RegExp> = { netflix: /netflix/i, disney: /
 
 export function ozarkPlatformKey(platform: string | null | undefined): PlatformKey | null {
   const p = String(platform ?? "");
-  if (/netflix/i.test(p)) return "netflix";
-  if (/disney/i.test(p)) return "disney";
-  if (/hbo|\bmax\b/i.test(p)) return "max";
-  if (/prime|amazon/i.test(p)) return "prime";
-  return null;
+  return (Object.keys(SERVICE_RE) as PlatformKey[]).find(k => SERVICE_RE[k].test(p)) ?? null;
 }
 
-/** «Restablecer contraseña» nunca se le ofrece al cliente. */
-export function isResetFn(fn: { name: string; description: string }): boolean {
-  return /restablec|contrase[nñ]a|password|reset/i.test(fn.name)
-    || /restablec|\breset\b|(cambiar|recuperar|olvid\w*)\s+(la\s+|tu\s+)?contrase[nñ]a/i.test(fn.description);
+/** Cambiar la contraseña o el correo de la cuenta nunca se le ofrece al cliente. */
+export function isAccountChangeType(name: string): boolean {
+  return /restablec|contrase[nñ]a|password|\breset|(verificaci[oó]n|confirmaci[oó]n|verificar|confirmar|cambi\w+)\s+(de(l)?\s+|el\s+|tu\s+)?(e-?mail|correo)/i.test(name);
 }
 
 function slug(s: string): string {
-  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "opcion";
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "opcion";
 }
 
-/** Opciones del cliente para una plataforma: las funciones del servicio, sin restablecer, con un id estable. */
-async function fnsForPlatform(platform: string | null | undefined): Promise<(OzarkFn & { optionId: string })[]> {
+/** Opciones del cliente para una plataforma: los tipos de código del servicio, sin los de cambiar la cuenta. */
+async function typesForPlatform(platform: string | null | undefined): Promise<(OzarkType & { optionId: string })[]> {
   const key = ozarkPlatformKey(platform);
   if (!key) throw new ProviderError("provider", "Ozark no atiende esta plataforma (solo Netflix, Disney+, Max y Prime Video).");
   const service = (await getServices()).find(s => SERVICE_RE[key].test(s.name));
   if (!service) throw new ProviderError("provider", "Tu usuario de Ozark no tiene este servicio.");
   const seen = new Map<string, number>();
-  return service.fns.filter(f => f.active && !isResetFn(f)).map(f => {
-    const base = slug(f.name);
+  return service.types.filter(t => !isAccountChangeType(t.name)).map(t => {
+    const base = slug(t.name);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    return { ...f, optionId: n > 1 ? `${base}-${n}` : base };
+    return { ...t, optionId: n > 1 ? `${base}-${n}` : base };
   });
 }
 
-/** Nombres claros para el cliente (el de Ozark se deja si no coincide con ninguno). */
-const FRIENDLY_NAMES: [RegExp, string][] = [
-  [/c[oó]digo de acceso temporal/i, "Código de acceso temporal (código hogar)"],
-  [/nueva solicitud de inicio/i, "Nueva solicitud (enlace de inicio de sesión)"],
-  [/c[oó]digo de verificaci[oó]n de inicio/i, "Código de verificación de inicio de sesión (6 dígitos)"],
+/** Nombre y ayuda claros para el cliente (lo que no coincide queda como lo llama Ozark). */
+const FRIENDLY: [RegExp, string, string][] = [
+  [/acceso temporal/i, "Código temporal (estoy fuera del hogar)", "4 dígitos para ver en un equipo fuera del hogar."],
+  [/hogar|household/i, "Actualizar el hogar de la TV", "Enlace para confirmar el hogar Netflix del televisor."],
+  [/6 d[ií]gitos/i, "Código de 6 dígitos", "Cuando la pantalla te pide 6 dígitos."],
+  [/aprobaci[oó]n|solicitud/i, "Aprobar el ingreso de mi equipo", "Cuando la TV espera que aprueben el inicio de sesión."],
+  [/c[oó]digo de inicio de sesi[oó]n/i, "Código para iniciar sesión", "4 dígitos para entrar sin contraseña."],
 ];
-function friendlyName(name: string): string {
-  return FRIENDLY_NAMES.find(([re]) => re.test(name))?.[1] ?? name;
-}
 
 export async function ozarkOptionsFor(platform: string | null | undefined): Promise<OzarkOption[]> {
-  const fns = await fnsForPlatform(platform);
-  if (!fns.length) throw new ProviderError("provider", "Ozark no tiene opciones disponibles para esta plataforma por ahora.");
-  return fns.map(f => ({ id: f.optionId, label: friendlyName(f.name), description: f.description.replace(/\s+/g, " ").slice(0, 140) }));
+  const types = await typesForPlatform(platform);
+  if (!types.length) throw new ProviderError("provider", "Ozark no tiene opciones disponibles para esta plataforma por ahora.");
+  return types.map(t => {
+    const f = FRIENDLY.find(([re]) => re.test(t.name));
+    return { id: t.optionId, label: f?.[1] ?? t.name, description: f?.[2] ?? "" };
+  });
 }
 
-/** ¿Es una opción válida (y no «restablecer») para esa plataforma? */
+/** ¿Es una opción válida (y no de cambiar la cuenta) para esa plataforma? */
 export async function ozarkOptionValid(platform: string | null | undefined, optionId: string): Promise<boolean> {
-  try { return (await fnsForPlatform(platform)).some(f => f.optionId === optionId); } catch { return false; }
+  try { return (await typesForPlatform(platform)).some(t => t.optionId === optionId); } catch { return false; }
 }
 
-export async function ozarkTestConnection(): Promise<{ services: number; options: number; detail: { name: string; options: number }[] }> {
+/** «Probar conexión»: opciones que ve la clave y cuáles de nuestras cuentas con esta fuente no están asignadas en Ozark. */
+export async function ozarkTestConnection(): Promise<{
+  detail: { name: string; options: string[] }[]; accounts: number; missing: { platform: string; email: string }[]; anyEmail: boolean;
+}> {
   resetOzarkCaches();
-  await ensureLogin(true);
   const services = await getServices(true);
-  const detail = services.map(s => ({ name: s.name, options: s.fns.filter(f => f.active && !isResetFn(f)).length }));
-  return { services: services.length, options: detail.reduce((n, d) => n + d.options, 0), detail };
+  const mine = db.prepare(`SELECT platform, email FROM access_accounts WHERE code_source = ? ORDER BY platform, email`).all(OZARK_ID) as { platform: string; email: string }[];
+  // Sin ningún correo en la lista, Ozark deja consultar cualquiera (así lo dice su documentación).
+  const anyEmail = services.every(s => !s.emails.length);
+  const missing = anyEmail ? [] : mine.filter(a => {
+    const key = ozarkPlatformKey(a.platform);
+    return !key || !services.some(s => SERVICE_RE[key].test(s.name) && s.emails.includes(a.email.trim().toLowerCase()));
+  });
+  return {
+    detail: services.map(s => ({ name: s.name, options: s.types.filter(t => !isAccountChangeType(t.name)).map(t => t.name) })),
+    accounts: mine.length, missing, anyEmail,
+  };
 }
 
-// ── Búsqueda del correo ──
+// ── Búsqueda del código ──
 
 const NOT_FOUND: CodeLookupResult = { found: false, kind: null, value: null };
+const EMPTY_REASONS: Record<string, string> = {
+  "no-match": "Todavía no llegó ningún correo de esa opción.",
+  "expired": "El último código ya venció. Hay que pedir uno nuevo.",
+  "no-rule-matched": "Llegó un correo, pero no trae código.",
+  "recipient-mismatch": "El último correo del buzón era de otra cuenta.",
+};
 
-/** Una consulta puntual: el correo más nuevo de esa opción (el que haya, sin filtrar por fecha;
- *  quien pidió el código decide si es posterior a su pedido). */
+/** Una consulta puntual: el código más nuevo de esa opción (quien lo pidió
+ *  decide si es posterior a su pedido). */
 export async function lookupOzark(email: string, platform: string | null, optionId: string | undefined): Promise<CodeLookupResult> {
   if (!optionId) {
     return { ...NOT_FOUND, providerMessage: "Las cuentas de Ozark necesitan que se elija una opción: se pide desde «Códigos» en la tienda." };
   }
-  const fn = (await fnsForPlatform(platform)).find(f => f.optionId === optionId);
-  if (!fn) return { ...NOT_FOUND, providerMessage: "Esa opción ya no está disponible en Ozark." };
-  if (!fn.subjects.length) return { ...NOT_FOUND, providerMessage: "Esa opción de Ozark no trae asuntos para buscar." };
+  const type = (await typesForPlatform(platform)).find(t => t.optionId === optionId);
+  if (!type) return { ...NOT_FOUND, providerMessage: "Esa opción ya no está disponible en Ozark." };
 
-  const res = await api("POST", "/search-email/all", { subjects: fn.subjects, to: fn.email || email });
-  if (res.status === 404) return NOT_FOUND;
-  if (res.status >= 300) throw new ProviderError("provider", `Ozark respondió error ${res.status} al buscar el correo.`);
-  const mails = listOf(res.data).filter(m => m && typeof m === "object");
-  if (!mails.length) return NOT_FOUND;
-
-  // «data[0]» es el más nuevo; si todas las fechas se entienden, se confirma por fecha.
-  const dated = mails.map((m, i) => ({ m, i, t: parseProviderDate(str(m.date))?.getTime() ?? null }));
-  const newest = dated.every(d => d.t !== null) ? [...dated].sort((a, b) => b.t! - a.t! || a.i - b.i)[0]! : dated[0]!;
-  const mail = newest.m;
-  const date = str(mail.date);
-  const subject = str(mail.subject);
-  if (newest.t === null) {
-    return { ...NOT_FOUND, providerMessage: "Llegó un correo de Ozark, pero sin una fecha que se pueda leer; no se entrega para no mostrar uno viejo." };
+  const res = await api("POST", "/codes/lookup", { codeTypeId: type.id, email: email.trim().toLowerCase() });
+  if (res.status === 404) {
+    if (res.reason === "code-type-not-found") servicesCache = null; // cambiaron las opciones: se vuelven a leer
+    return { ...NOT_FOUND, providerMessage: EMPTY_REASONS[res.reason] ?? "Ozark no tiene un código para esa opción." };
   }
-  const html = typeof mail.body === "string" ? mail.body : typeof mail.html === "string" ? mail.html : "";
-  const item = { ref: createHash("sha1").update(subject + "|" + date).digest("hex").slice(0, 16), subject, receivedAt: date };
-  return listedEmailResult(item, html, [item]);
+  const value = str(res.data.code), receivedAt = str(res.data.receivedAt);
+  const link = res.data.kind === "url";
+  if (!value || !Number.isFinite(Date.parse(receivedAt))) throw new ProviderError("provider", "Ozark respondió sin código o sin fecha.");
+  // Por si Ozark clasifica mal un correo: un enlace de contraseña no se entrega.
+  if (link && (!/^https:\/\//i.test(value) || /password|loginhelp|\breset/i.test(value))) {
+    return { ...NOT_FOUND, providerMessage: "Ozark devolvió un enlace que no es para entrar (no se entrega)." };
+  }
+  return {
+    found: true, kind: link ? "link" : "code", value, subject: type.name,
+    providerReceivedAt: new Date(receivedAt).toISOString(),
+    providerRef: createHash("sha1").update(type.id + "|" + receivedAt + "|" + value).digest("hex").slice(0, 16),
+    ...(Date.parse(str(res.data.expiresAt)) < Date.now() ? { expired: true } : {}),
+  };
 }
 
 export function ozarkPlatformOf(accountId: number | null | undefined): string | null {

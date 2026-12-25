@@ -65,9 +65,9 @@ function rowsFor(a: InboxAccount, sourceId: string): Row[] {
     .filter(r => samePlatform(r.platform, a.platform) && !clientBlockReason(sourceId, resultOf(r)));
 }
 
-function linkLabel(url: string, approval: boolean): string {
-  if (approval) return "Aprobar el ingreso";
-  if (/update-primary-location|household|hogar/i.test(url)) return "Actualizar el Hogar";
+function linkLabel(url: string, approval: boolean, subject = ""): string {
+  if (approval || /aprobaci[oó]n de solicitud/i.test(subject)) return "Aprobar el ingreso";
+  if (/update-primary-location|household|hogar/i.test(url) || /actualizar el hogar/i.test(subject)) return "Actualizar el Hogar";
   if (/crunchyroll/i.test(url)) return "Confirmar dispositivo";
   return "Abrir enlace para entrar";
 }
@@ -85,7 +85,7 @@ function itemOf(r: Row): ClientInboxItem {
   const autoApproved = r.kind === "link" && autoStatusOfUrl(r.value) === "ok";
   return {
     id: r.id, kind: r.kind, value: r.kind === "link" && !/^https:\/\//i.test(value) ? "" : value,
-    label: r.kind === "link" ? linkLabel(value, !!approval) : "Código", subject: r.subject, at: new Date(at).toISOString(),
+    label: r.kind === "link" ? linkLabel(value, !!approval, r.subject) : "Código", subject: r.subject, at: new Date(at).toISOString(),
     expired: !!r.expired || (r.kind === "link" && /netflix\.com/i.test(value) && Date.now() - at > LINK_LIFE_MS),
     hasMail: !!r.email_html, autoApproved,
     device: typeof approval?.device === "string" ? approval.device : null,
@@ -120,11 +120,12 @@ const jobKey = (a: InboxAccount, sourceId: string) => sourceId + "|" + a.email.t
 
 /** Pausa mínima entre dos consultas al proveedor por la misma cuenta. */
 function minGapMs(sourceId: string): number {
-  if (sourceId === OZARK_ID) return OZARK_EVERY_MS;
+  if (sourceId === OZARK_ID) return 8_000; // al tocar otra opción; si no, cada 20 s (everyMs)
   if (sourceId === SPOTPRE_ID || sourceId === MAILREADER_ID) return SP_MIN_GAP_MS;
   return 4_000;
 }
 function everyMs(sourceId: string): number {
+  if (sourceId === OZARK_ID) return OZARK_EVERY_MS;
   if (laneIsSlow(sourceId)) return 20_000;
   return Math.max(minGapMs(sourceId), QUICK_RETRY_SOURCES.includes(sourceId) ? 4_000 : 8_000);
 }

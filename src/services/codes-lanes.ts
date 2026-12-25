@@ -25,7 +25,7 @@ const LANES: Record<string, LaneConfig> = {
   latinocol_yurama: { label: "Gralexander Yurama",  gapMs: 1500 },
   juanpa:           { label: "Juanpa",              gapMs: 1500 },
   tioj:             { label: "Tío J",               gapMs: 3000 },
-  ozark:            { label: "Ozark (sdnetpanel)",  gapMs: 2000 },
+  ozark:            { label: "Ozark (sdnetpanel)",  gapMs: 3200 },
   correo:           { label: "Correos conectados",  gapMs: 800 },
   otro:             { label: "Otro",              gapMs: 1500 },
 };
