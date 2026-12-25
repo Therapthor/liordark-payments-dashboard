@@ -193,13 +193,110 @@ window.LiordarkCodeViewer = (() => {
 
   // ─── Compartir link ───
 
+  // Toda la suscripción: la bandeja de códigos del cliente (mis-codigos/…),
+  // que vale mientras su cuenta siga vigente.
+  let perm = null;        // { clients, picked, days, url }
+  let permSeq = 0;
+  const last9 = s => String(s || "").replace(/\D/g, "").slice(-9);
+  const noPhone = s => String(s || "").replace(/\D/g, "").startsWith("000"); // cliente solo con correo
+  const dmy = ymd => ymd.slice(8, 10) + "/" + ymd.slice(5, 7) + "/" + ymd.slice(0, 4);
+  const daysTxt = n => n === 1 ? "1 día" : n + " días";
+
+  async function panelApi(body) {
+    const res = await fetch("/api/code-panels/account/" + current.id, {
+      credentials: "include", method: body ? "POST" : "GET",
+      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+    if (res.status === 401) { if (window.LiordarkBooted) location.reload(); throw new Error("No autenticado"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || "Error de red");
+    return data;
+  }
+
+  /** minutes = 0: toda la suscripción. */
+  function setMode(minutes) {
+    clearTimeout(shareTimer);
+    share = null;
+    $("cv-share-wa").setAttribute("aria-disabled", "true");
+    $("cv-share-wa").removeAttribute("href");
+    $("cv-share-status").classList.remove("on");
+    $("cv-perm").hidden = !!minutes;
+    document.querySelectorAll("#cv-durations .cv-pill").forEach(p => p.classList.toggle("active", Number(p.dataset.min || 0) === minutes));
+  }
+
+  async function openPerm(phone) {
+    setMode(0);
+    const seq = ++permSeq;
+    perm = { clients: [], picked: null, url: "" };
+    $("cv-perm-phone").value = "";
+    $("cv-perm-list").innerHTML = "";
+    $("cv-share-url").textContent = "Cargando clientes…";
+    $("cv-share-status").textContent = "";
+    try {
+      const d = await panelApi();
+      if (seq !== permSeq) return;
+      perm.clients = d.clients || [];
+      perm.maintenance = !!d.maintenance;
+      document.querySelectorAll("#cv-durations .cv-pill[data-min]").forEach(p => { p.hidden = !!d.onlyPermanent; });
+      if (!perm.clients.length) { $("cv-share-url").textContent = d.reason || "Esta cuenta no tiene clientes."; return; }
+      $("cv-perm-list").innerHTML = perm.clients.map((c, i) => `<button type="button" class="cv-pill" data-i="${i}">${
+        escapeHtml(c.profileName || "Cliente")} · ${noPhone(c.phone) ? "solo correo" : "…" + escapeHtml(last9(c.phone).slice(-4))} · ${daysTxt(c.daysLeft)}</button>`).join("");
+      const pre = phone ? perm.clients.find(c => last9(c.phone) === last9(phone)) : perm.clients.length === 1 ? perm.clients[0] : null;
+      if (pre) pick(pre); else {
+        paintPerm();
+        if (phone) $("cv-share-url").textContent = "Este cliente ya venció o vence hoy: su bandeja no abriría.";
+        else $("cv-perm-phone").focus();
+      }
+    } catch (err) { if (seq === permSeq) $("cv-share-url").textContent = err.message; }
+  }
+
+  async function pick(client) {
+    const input = $("cv-perm-phone"), typed = last9(input.value);
+    // Si el número escrito no es de nadie de la cuenta, se respeta: escribe desde otro WhatsApp.
+    if (typed.length < 9 || perm.clients.some(c => last9(c.phone) === typed)) input.value = noPhone(client.phone) ? "" : client.phone;
+    if (perm.picked === client && perm.url) return paintPerm();
+    perm.picked = client; perm.url = "";
+    paintPerm();
+    const seq = ++permSeq;
+    try {
+      const d = await panelApi({ phone: client.phone });
+      if (seq !== permSeq) return;
+      perm.url = d.url; share = { url: d.url };
+      paintPerm();
+    } catch (err) { if (seq === permSeq) $("cv-share-url").textContent = err.message; }
+  }
+
+  function paintPerm() {
+    const c = perm.picked, wa = $("cv-share-wa"), status = $("cv-share-status");
+    let digits = $("cv-perm-phone").value.replace(/\D/g, "");
+    if (digits.length === 9) digits = "51" + digits;
+    const owner = perm.clients.find(x => last9(x.phone) === last9(digits));
+    $("cv-perm-list").querySelectorAll("[data-i]").forEach(b => b.classList.toggle("active", perm.clients[b.dataset.i] === c));
+    $("cv-share-url").textContent = !c ? "Escribe el número o elige al cliente" : perm.url ? perm.url.replace(/^https:\/\//, "") : "Generando…";
+    const ready = !!c && !!perm.url && digits.length >= 10;
+    wa.toggleAttribute("aria-disabled", !ready);
+    if (ready) {
+      wa.href = "https://api.whatsapp.com/send?phone=" + digits + "&text=" + encodeURIComponent(
+        `Hola 👋 Esta es tu bandeja de códigos de *${current.platform}*:\n${perm.url}\n\n` +
+        `Guárdala: te sirve todo lo que dura tu suscripción (vence el ${dmy(c.expiresAt)}, te quedan ${daysTxt(c.daysLeft)}).\n\n` +
+        `Cuando la app te pida un código, ábrela y toca *Actualizar*. Es solo tuya, no la compartas 🙏`);
+    } else wa.removeAttribute("href");
+    status.textContent = !c
+      ? (digits.length >= 9 ? "Ese número no está en esta cuenta: elige abajo de qué cliente es." : "")
+      : (c.profileName ? c.profileName + " · " : "") + `vence el ${dmy(c.expiresAt)} (${daysTxt(c.daysLeft)})` +
+        (digits.length < 9 ? " · escribe su WhatsApp para enviarlo" : owner !== c ? " · se enviará a otro número" : "") +
+        (perm.maintenance ? " · ⚠️ ahora vería el aviso de mantenimiento" : "");
+  }
+
   async function makeLink(minutes) {
     $("cv-share-url").textContent = "Generando…";
     $("cv-share-status").textContent = "Abierto por el cliente: aún no";
     $("cv-share-status").classList.remove("on");
-    document.querySelectorAll(".cv-pill").forEach(p => p.classList.toggle("active", Number(p.dataset.min) === minutes));
+    setMode(minutes);
+    const seq = ++permSeq;
     try {
       const d = await api("/" + current.id + "/link", { method: "POST", body: JSON.stringify({ minutes }) });
+      if (seq !== permSeq) return;
       share = { token: d.token, minutes, url: d.url };
       $("cv-share-url").textContent = d.url.replace(/^https:\/\//, "");
       const slow = /disney/i.test(current.platform);
@@ -208,8 +305,10 @@ window.LiordarkCodeViewer = (() => {
         : `Hola 👋 Aquí puedes ver tu código de ${current.platform} (vence en ${minutes} minutos):\n${d.url}` +
         (slow ? "\n\n⏳ El correo de Disney+ puede tardar hasta 4 minutos. Pide el código una sola vez y espera en la página: se actualiza sola." : "");
       $("cv-share-wa").href = "https://api.whatsapp.com/send?text=" + encodeURIComponent(text);
+      $("cv-share-wa").removeAttribute("aria-disabled");
       pollShare();
     } catch (err) {
+      if (seq !== permSeq) return;
       $("cv-share-url").textContent = err.message;
     }
   }
@@ -234,13 +333,14 @@ window.LiordarkCodeViewer = (() => {
     $("cv-share-back").hidden = false;
     // 2FA: 2, 5 o 10 min (2 por defecto). Correos: 5, 10 o 15 (Disney+ 10).
     const opts = current.totp ? [2, 5, 10] : [5, 10, 15];
-    document.querySelectorAll(".cv-pill").forEach((p, i) => { p.dataset.min = String(opts[i]); p.textContent = opts[i] + " min"; });
-    makeLink(current.totp ? 2 : /disney/i.test(current.platform) ? 10 : 5);
+    document.querySelectorAll("#cv-durations .cv-pill[data-min]").forEach((p, i) => { p.dataset.min = String(opts[i]); p.textContent = opts[i] + " min"; p.hidden = false; });
+    openPerm(current.clientPhone);
   }
 
   function closeShare() {
     $("cv-share-back").hidden = true;
     clearTimeout(shareTimer);
+    permSeq++;
     share = null;
   }
 
@@ -266,7 +366,19 @@ window.LiordarkCodeViewer = (() => {
     $("cv-share-close").addEventListener("click", closeShare);
     $("cv-share-back").addEventListener("click", e => { if (e.target.id === "cv-share-back") closeShare(); });
     $("cv-share-copy").addEventListener("click", e => { if (share) copy(share.url, e.currentTarget); });
-    document.querySelectorAll(".cv-pill").forEach(p => p.addEventListener("click", () => makeLink(Number(p.dataset.min))));
+    $("cv-durations").addEventListener("click", e => {
+      const p = e.target.closest(".cv-pill");
+      if (p) p.dataset.perm ? openPerm(current.clientPhone) : makeLink(Number(p.dataset.min));
+    });
+    $("cv-perm-list").addEventListener("click", e => {
+      const b = e.target.closest("[data-i]");
+      if (b) pick(perm.clients[b.dataset.i]);
+    });
+    $("cv-perm-phone").addEventListener("input", () => {
+      const typed = last9($("cv-perm-phone").value);
+      const c = typed.length === 9 && perm.clients.find(x => last9(x.phone) === typed);
+      if (c) pick(c); else paintPerm();
+    });
     document.addEventListener("keydown", e => {
       if (e.key !== "Escape") return;
       if (!$("cv-share-back").hidden) closeShare();

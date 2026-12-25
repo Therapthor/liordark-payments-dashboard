@@ -2809,13 +2809,19 @@
         <div><b>Link para el cliente</b><span id="cv-share-sub"></span></div>
         <button type="button" class="cv-x" id="cv-share-close" aria-label="Cerrar">×</button>
       </div>
-      <div class="cv-linkbox"><span id="cv-share-url">Generando…</span><button type="button" class="cv-btn light" id="cv-share-copy">Copiar</button></div>
-      <div class="cv-durations">
-        <span>Duración:</span>
-        <button type="button" class="cv-pill active" data-min="5">5 min</button>
+      <div class="cv-durations" id="cv-durations">
+        <span>Dura:</span>
+        <button type="button" class="cv-pill active" data-perm="1">📅 Toda su suscripción</button>
+        <button type="button" class="cv-pill" data-min="5">5 min</button>
         <button type="button" class="cv-pill" data-min="10">10 min</button>
         <button type="button" class="cv-pill" data-min="15">15 min</button>
       </div>
+      <div class="cv-perm" id="cv-perm">
+        <label for="cv-perm-phone">WhatsApp del cliente</label>
+        <input type="tel" id="cv-perm-phone" inputmode="tel" autocomplete="off" placeholder="Escribe su número o elígelo abajo">
+        <div class="cv-perm-list" id="cv-perm-list"></div>
+      </div>
+      <div class="cv-linkbox"><span id="cv-share-url">Generando…</span><button type="button" class="cv-btn light" id="cv-share-copy">Copiar</button></div>
       <a class="cv-btn green big" id="cv-share-wa" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
       <span class="cv-share-status" id="cv-share-status">Abierto por el cliente: aún no</span>
     </div>

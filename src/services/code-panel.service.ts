@@ -1,6 +1,7 @@
 import { findCodePanel, updateCodePanelAccount, type CodePanel } from "../db/code-panels.repository";
 import { clientCodesAccounts } from "./client-codes.service";
-import { limaTodayISO } from "./access.service";
+import { limaTodayISO, daysLeft } from "./access.service";
+import { db } from "../db/db";
 import { getAccountById, getProfileById } from "../db/access.repository";
 import { getAccountCodeSource, ADMIN_ONLY_CODE_SOURCES } from "../db/codes.repository";
 import { getOrCreateCodePanel } from "../db/code-panels.repository";
@@ -30,6 +31,33 @@ export function codesUrlForProfile(profileId: number | null | undefined): string
     if (!clientCodesAccounts(profile.clientPhone).some(a => a.accountId === account.id)) return "";
     return makeCodePanelUrl(profile.clientPhone, account.id, account.platform).url ?? "";
   } catch { return ""; }
+}
+
+/** Clientes de una cuenta a los que se les puede mandar su bandeja de códigos
+ *  (perfiles y reemplazos en uso; los de mayoristas no). */
+export type PanelClient = { phone: string; profileName: string; expiresAt: string; daysLeft: number };
+export function panelClientsOf(accountId: number): { clients: PanelClient[]; reason?: string } {
+  const account = getAccountById(accountId);
+  if (!account) return { clients: [], reason: "Cuenta no encontrada." };
+  const sourceId = getAccountCodeSource(accountId);
+  if (!sourceId) return { clients: [], reason: "Esta cuenta no tiene fuente de códigos. Ponla en Accesos › Editar cuenta." };
+  if (ADMIN_ONLY_CODE_SOURCES.includes(sourceId)) return { clients: [], reason: "Los códigos de esta cuenta son solo para ti: no se comparten con el cliente." };
+  const rows = db.prepare(`
+    SELECT client_phone AS phone FROM access_profiles WHERE account_id = @id AND wholesaler_id IS NULL AND client_phone <> ''
+    UNION
+    SELECT client_phone FROM manual_account_overrides
+    WHERE wholesaler_id IS NULL AND client_phone <> '' AND UPPER(TRIM(platform)) = UPPER(TRIM(@platform)) AND LOWER(TRIM(email)) = LOWER(TRIM(@email))
+  `).all({ id: accountId, platform: account.platform, email: account.email }) as { phone: string }[];
+  const today = limaTodayISO(), seen = new Set<string>(), clients: PanelClient[] = [];
+  for (const { phone } of rows) {
+    const key = phone.replace(/\D/g, "").slice(-9);
+    if (key.length < 9 || seen.has(key)) continue;
+    seen.add(key);
+    const a = clientCodesAccounts(phone).find(x => x.accountId === accountId);
+    // Mismo día del vencimiento = vencido (igual que resolveCodePanel).
+    if (a?.expiresAt && a.expiresAt > today) clients.push({ phone, profileName: a.profileName || "", expiresAt: a.expiresAt, daysLeft: daysLeft(a.expiresAt) ?? 0 });
+  }
+  return clients.length ? { clients } : { clients, reason: rows.length ? "Sus clientes ya vencieron o la cuenta tiene «🔑 Código» apagado en Editar cuenta." : "Esta cuenta no tiene clientes." };
 }
 
 // Panel de códigos permanente: la vigencia se calcula en vivo con la fecha

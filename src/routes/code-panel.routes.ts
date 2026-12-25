@@ -3,7 +3,7 @@ import { getAccountById, getProfileById, listAccountsByPlatform } from "../db/ac
 import { getAccountCodeSource, ADMIN_ONLY_CODE_SOURCES } from "../db/codes.repository";
 import { getOrCreateCodePanel, CODE_PANEL_TOKEN_RE } from "../db/code-panels.repository";
 import { clientInboxMail, clientInboxState, refreshClientInbox, type InboxAccount } from "../services/client-inbox.service";
-import { resolveCodePanel, makeCodePanelUrl as make } from "../services/code-panel.service";
+import { resolveCodePanel, panelClientsOf, makeCodePanelUrl as make } from "../services/code-panel.service";
 import { TOTP_SOURCE_ID, describeLookupError } from "../services/codes-lookup.service";
 import { accountInMaintenance, OZARK_MAINT_MESSAGE } from "../services/ozark-maintenance.service";
 import { OZARK_ID, ozarkOptionsFor, ozarkOptionValid } from "../services/ozark.service";
@@ -85,6 +85,25 @@ codePanelRoutes.get("/:token/mail/:mailId", (req, res) => {
 });
 
 // ═════════ ADMIN ═════════
+
+// Bandeja de códigos por toda la suscripción (Accesos y Códigos › Link):
+// GET los clientes de la cuenta; POST {phone} el enlace de uno de ellos.
+codePanelAdminRoutes.get("/account/:id", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const id = Number(req.params.id);
+  // Ozark: el cliente elige qué pide, así que no hay link de minutos (ver code-viewer).
+  res.json({ ...panelClientsOf(id), onlyPermanent: getAccountCodeSource(id) === OZARK_ID, maintenance: accountInMaintenance(id) });
+});
+codePanelAdminRoutes.post("/account/:id", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const account = getAccountById(Number(req.params.id));
+  const digits = String(req.body?.phone ?? "").replace(/\D/g, "").slice(-9);
+  const client = account && digits.length === 9 ? panelClientsOf(account.id).clients.find(c => c.phone.replace(/\D/g, "").endsWith(digits)) : undefined;
+  if (!account || !client) return res.status(404).json({ message: "Ese número no tiene un perfil vigente en esta cuenta." });
+  const made = make(client.phone, account.id, account.platform);
+  if (!made.url) return res.status(409).json({ message: made.reason });
+  res.json({ url: made.url, ...client });
+});
 
 // POST /api/code-panels  {profileId} | {accountId, clientPhone}
 codePanelAdminRoutes.post("/", (req, res) => {

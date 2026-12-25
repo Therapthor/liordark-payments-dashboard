@@ -747,6 +747,7 @@
       actions = `
         ${pinBtn}
         <button class="row-action" data-act="send" data-ctx="${ctx}" title="Enviar cuenta">📧</button>
+        ${account.codeSource && !wholesaleOwned ? `<button class="row-action" data-act="codes-link" data-ctx="${ctx}" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢</button>` : ""}
         <button class="row-action" data-act="renew-manual" data-ctx="${ctx}" title="Reno-manual — armar mensaje de renovación por WhatsApp">💬</button>
         <button class="row-action" data-act="replace" data-ctx="${ctx}" title="Cambiar a otra cuenta (nueva o en uso)">🔄</button>
         <button class="row-action" data-act="edit" data-ctx="${ctx}" title="Cambiar teléfono">✏️</button>
@@ -1041,6 +1042,7 @@
   }
 
   function handleRowAction(act, ctx) {
+    if (act === "codes-link")   return window.LiordarkCodeViewer.share({ id: ctx.accountId, platform: ctx.platform, email: ctx.email, clientPhone: ctx.clientPhone });
     if (act === "send")         return sendEntrega(ctx.clientPhone, ctx, { profileId: ctx.id });
     if (act === "renew-manual") return sendRenewalManual(ctx);
     if (act === "edit")         return openProfileModal(ctx);
