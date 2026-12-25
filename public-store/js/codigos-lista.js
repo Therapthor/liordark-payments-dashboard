@@ -17,7 +17,8 @@
 
   function ago(ms) {
     const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
-    return "hace " + (h ? h + " h " : "") + (h || m ? m + " min " : "") + (s % 60) + " s";
+    if (!h && !m) return "hace un momento";
+    return "hace " + [h ? h + " h" : "", m ? m + " min" : ""].filter(Boolean).join(" ");
   }
   const clock = iso => new Date(iso).toLocaleTimeString("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" });
   const day = ymd => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
