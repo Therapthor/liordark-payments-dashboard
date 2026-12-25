@@ -10,7 +10,7 @@ import {
   type CodeLookupResult, type LoginApproval, sameCodeValue,
 } from "./codes-lookup.service";
 import { laneIdOf, laneIsSlow } from "./codes-lanes";
-import { OZARK_ID, OZARK_EVERY_MS, OZARK_MARGIN_MS } from "./ozark.service";
+import { OZARK_ID, ozarkEveryMs, OZARK_MARGIN_MS } from "./ozark.service";
 import { alertClientWaiting, logCodeEvent, recentBrokenSource } from "./codes-brain.service";
 import { emitDashboardEvent } from "../utils/live-events.util";
 
@@ -78,7 +78,7 @@ const fastSince = new Map<string, number>();
 
 function checkEveryMs(req: CodeRequestRow): number {
   // Ozark: proveedor externo, primera consulta al instante y luego cada 20 s (el link dura ~200 s).
-  if (req.sourceId === OZARK_ID) return OZARK_EVERY_MS;
+  if (req.sourceId === OZARK_ID) return ozarkEveryMs();
   // Bandeja mailreader: bloquea la IP si se le consulta seguido → cada 25 s.
   if (req.sourceId === "mailreader_bandeja" || req.sourceId === "spotpre_bandeja") return 25_000;
   if (!FAST_SOURCES.has(req.sourceId)) return CHECK_EVERY_MS;

@@ -34,6 +34,29 @@ const TIMEOUT_MS = 20_000;
 const SERVICES_TTL_MS = 30 * 60_000;
 const MAX_PAUSE_MS = 10 * 60_000;
 
+// ── Consumo de la clave (tope de Ozark: 1000 peticiones cada 24 h) ──
+// Las búsquedas salen de una en una y separadas (codes-lanes: máx. ~18 por
+// minuto, el tope es 20). Aquí se cuenta el día y, al pasar el 80 %, los
+// reintentos van más espaciados para que alcance.
+export const OZARK_DAILY_LIMIT = 1000;
+const K_USAGE = "ozark_usage";
+
+function usageByHour(): Record<string, number> {
+  const from = Math.floor(Date.now() / 3600_000) - 23;
+  try {
+    return Object.fromEntries(Object.entries(JSON.parse(getAdminSetting(K_USAGE) || "{}") as Record<string, number>).filter(([h, n]) => Number(h) >= from && n > 0));
+  } catch { return {}; }
+}
+function countRequest(): void {
+  const usage = usageByHour(), hour = String(Math.floor(Date.now() / 3600_000));
+  usage[hour] = (usage[hour] ?? 0) + 1;
+  setAdminSetting(K_USAGE, JSON.stringify(usage));
+}
+/** Peticiones hechas a Ozark en las últimas 24 h. */
+export function ozarkUsedToday(): number { return Object.values(usageByHour()).reduce((a, b) => a + b, 0); }
+/** Cada cuánto se reintenta un pedido mientras el cliente espera. */
+export function ozarkEveryMs(): number { return ozarkUsedToday() >= OZARK_DAILY_LIMIT * 0.8 ? 2 * OZARK_EVERY_MS : OZARK_EVERY_MS; }
+
 /** Solo pruebas locales (OZARK_BASE_URL_TEST); en producción se ignora. */
 function ozarkBase(): string {
   const test = process.env.NODE_ENV !== "production" ? String(process.env.OZARK_BASE_URL_TEST ?? "").trim() : "";
@@ -45,15 +68,16 @@ function ozarkBase(): string {
 const apiKey = (): string => (getAdminSetting(K_KEY) ?? "").trim();
 const keyHash = (): string => createHash("sha256").update("ozark|" + apiKey()).digest("hex").slice(0, 12);
 
-export function ozarkStatus(): { configured: boolean; tail: string } {
+export function ozarkStatus(): { configured: boolean; tail: string; used: number; limit: number } {
   const key = apiKey();
-  return { configured: !!key, tail: key.slice(-4) };
+  return { configured: !!key, tail: key.slice(-4), used: ozarkUsedToday(), limit: OZARK_DAILY_LIMIT };
 }
 
 export function saveOzark(keyRaw: string): { ok: true } | { ok: false; message: string } {
   const key = String(keyRaw ?? "").trim();
   if (key.startsWith("sys_")) return { ok: false, message: "Esa es una clave de sistema. Crea una personal en Ozark › Mis claves de API." };
   if (!/^[\x21-\x7e]{16,300}$/.test(key) || key.includes("@")) return { ok: false, message: "Pega la clave de API completa, sin espacios (no es tu correo ni tu contraseña)." };
+  if (key !== apiKey()) setAdminSetting(K_USAGE, "{}"); // el tope es por clave
   setAdminSetting(K_KEY, key);
   // La página antigua entraba con correo y contraseña: ya no hacen falta.
   setAdminSetting("ozark_email", "");
@@ -90,6 +114,7 @@ async function api(method: "GET" | "POST", path: string, body?: unknown): Promis
   const key = apiKey();
   if (!key) throw new ProviderError("session", "Ozark todavía no está configurado: falta la clave de API en Configuración › Ozark.");
   if (Date.now() < pausedUntil) throw new ProviderError("provider", "Ozark pidió esperar: se llegó al límite de consultas. Se reintenta solo en unos minutos.");
+  countRequest();
   const res = await axios.request({
     method, url: ozarkBase() + path, data: body, timeout: TIMEOUT_MS, validateStatus: () => true, maxRedirects: 0,
     headers: { "x-api-key": key, Accept: "application/json" },

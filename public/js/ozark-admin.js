@@ -27,7 +27,7 @@
 
   function render(d) {
     $("oz-status").innerHTML = d.configured
-      ? `<p class="bk-state ok">✅ Clave guardada (termina en ${esc(d.tail)})</p>`
+      ? `<p class="bk-state ok">✅ Clave guardada (termina en ${esc(d.tail)}) · Consultas en 24 h: <b>${esc(d.used)}</b> de ${esc(d.limit)}</p>`
       : `<p class="bk-state warn">⚠️ Falta la clave de API de Ozark.</p>`;
     $("oz-del").hidden = !d.configured;
     $("oz-maint").classList.toggle("is-on", !!d.maintenance);

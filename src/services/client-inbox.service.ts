@@ -4,7 +4,7 @@ import { clientCodesAccounts } from "./client-codes.service";
 import { recentBrokenSource } from "./codes-brain.service";
 import { autoStatusOfUrl } from "./auto-approve.service";
 import { laneIsSlow } from "./codes-lanes";
-import { OZARK_ID, OZARK_EVERY_MS, OZARK_WINDOW_SECONDS } from "./ozark.service";
+import { OZARK_ID, ozarkEveryMs, OZARK_WINDOW_SECONDS } from "./ozark.service";
 import {
   clientBlockReason, describeLookupError, lookupCodeAction, loginLinkOf, parseProviderDate, platformMailHint,
   sanitizeEmailHtml, withLookupContext, QUICK_RETRY_SOURCES, SP_MIN_GAP_MS, SPOTPRE_ID, MAILREADER_ID, TOTP_SOURCE_ID,
@@ -125,7 +125,7 @@ function minGapMs(sourceId: string): number {
   return 4_000;
 }
 function everyMs(sourceId: string): number {
-  if (sourceId === OZARK_ID) return OZARK_EVERY_MS;
+  if (sourceId === OZARK_ID) return ozarkEveryMs();
   if (laneIsSlow(sourceId)) return 20_000;
   return Math.max(minGapMs(sourceId), QUICK_RETRY_SOURCES.includes(sourceId) ? 4_000 : 8_000);
 }
