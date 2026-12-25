@@ -88,7 +88,7 @@
   }
 
   function deliverMessage(order) {
-    return `✅ *${order.platform}*\n\n📧 Correo: *${order.deliveredAccountEmail}*\n🔑 Contraseña: *${order.deliveredAccountPassword}*\n\n¡Disfruta tu cuenta! 🎉`;
+    return `✅ *${order.platform}*\n\n📧 Correo: ${order.deliveredAccountEmail}\n🔑 Contraseña: *${order.deliveredAccountPassword}*\n\n¡Disfruta tu cuenta! 🎉`;
   }
 
   // ─────────────────────────────────────────────────────────────

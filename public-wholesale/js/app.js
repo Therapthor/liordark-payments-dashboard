@@ -918,7 +918,7 @@
 
   function mgKeyMessage(k) {
     if (k.email) return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +
-      `1. Entra a ${MG_URL}\n2. Pon tu correo: *${k.email}*\n3. Escribe el código de 4 dígitos que te llega ahí\n\n` +
+      `1. Entra a ${MG_URL}\n2. Pon tu correo: ${k.email}\n3. Escribe el código de 4 dígitos que te llega ahí\n\n` +
       `Tu saldo ya está cargado y no vence.`;
     const tail = k.credits > 0 ? `Tienes ${mgUsd(k.credits)} de créditos, sin vencimiento.` : "";
     return `🥭 *Manguito Pro* — tu inteligencia artificial\n\n` +

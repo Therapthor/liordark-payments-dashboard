@@ -97,7 +97,7 @@
     // El PIN solo llega si la cuenta usa PIN (en ventas, el servidor ya lo
     // manda vacío si no; en filas del panel viene pinMode).
     const perfilLine = (p.profileName ? `\n👤 Perfil: *${p.profileName}*` : "") + (p.pin && p.pinMode !== false ? `\n🔐 PIN: *${p.pin}*` : "");
-    return `✅ *${p.platform}*\n\n📧 Correo: *${p.email}*\n🔑 Contraseña: *${p.password}*${perfilLine}\n⏳ Vencimiento: *${fmtDateLong(p.expiresAt)}*` + (panelUrl ? `\n\n🔢 Tus códigos aquí: ${panelUrl}` : "");
+    return `✅ *${p.platform}*\n\n📧 Correo: ${p.email}\n🔑 Contraseña: *${p.password}*${perfilLine}\n⏳ Vencimiento: *${fmtDateLong(p.expiresAt)}*` + (panelUrl ? `\n\n🔢 Tus códigos aquí: ${panelUrl}` : "");
   }
   function msgResumen(items, urls) {
     const lines = items.map((it, i) => {
