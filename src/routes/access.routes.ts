@@ -627,6 +627,39 @@ router.post("/profiles/:id/replace", (req, res) => {
   res.json(result);
 });
 
+// Arrastrar un perfil a otra cuenta (Accesos). move-info: a qué cuentas puede ir
+// y cómo se le avisa; move: lo cambia al perfil exacto donde se soltó.
+router.get("/profiles/:id/move-info", (req, res) => {
+  const subject = profileReplaceSubject(Number(req.params.id));
+  if (!subject) return res.status(404).json({ message: "Ese perfil ya no tiene cliente." });
+  const o = replaceOptionsFor(subject);
+  const retail = subject.wholesalerId === null;
+  res.json({
+    targets: o.fresh.map(a => ({ id: a.id, expiresAt: a.expiresAt, covers: a.covers })),
+    bestId: o.fresh.find(a => a.covers)?.id ?? null, // la mejor que le alcanza hasta su fecha
+    full: o.full,
+    wholesaler: !retail,
+    email: retail ? findCustomerByPhone(subject.clientPhone)?.email?.trim() || "" : "",
+  });
+});
+
+router.post("/profiles/:id/move", (req, res) => {
+  const sourceProfileId = Number(req.params.id);
+  const targetProfileId = Number(req.body?.targetProfileId);
+  const subject = profileReplaceSubject(sourceProfileId);
+  if (!subject) return res.status(404).json({ message: "Ese perfil ya no tiene cliente." });
+  const target = db.prepare(`SELECT account_id AS accountId, client_phone AS phone, wholesaler_id AS wid FROM access_profiles WHERE id = ?`)
+    .get(targetProfileId) as { accountId: number; phone: string; wid: number | null } | undefined;
+  if (!target || target.phone || target.wid !== null) return res.status(409).json({ message: "Ese perfil ya no está libre. Elige otro." });
+  // Se vuelve a revisar: pudo pausarse, vencer o venderse mientras se arrastraba.
+  if (!replaceOptionsFor(subject).fresh.some(a => a.id === target.accountId)) {
+    return res.status(409).json({ message: "Esa cuenta ya no puede recibir a este cliente (pausada, vencida o sin lugar)." });
+  }
+  const result = replaceClientTo(subject, "fresh", target.accountId, "", null, { sourceProfileId, targetProfileId });
+  if (!result.ok) return res.status(400).json({ message: result.message });
+  res.json({ ...result, clientPhone: subject.clientPhone });
+});
+
 // Cambiar de nuevo a un cliente que está en una cuenta «en uso» (temporal):
 // a un perfil libre (queda fijo) o a otra cuenta en uso. Mismo flujo que
 // /profiles/:id/replace; el origen es el reemplazo temporal.

@@ -175,7 +175,7 @@ export function solvedMessage(platform: string): string {
 }
 
 export function replacementMessage(p: {
-  platform: string; email: string; password: string; profileName: string; expiresAt: string | null; temporary: boolean;
+  platform: string; email: string; password: string; profileName: string; expiresAt: string | null; temporary: boolean; pin?: string;
 }): string {
   const head = p.temporary
     ? `🔁 ¡Hola! Mientras solucionamos tu cuenta de ${platformTitle(p.platform)}, te dejamos esta cuenta temporal 🙌`
@@ -185,6 +185,7 @@ export function replacementMessage(p: {
     `📧 Correo: ${p.email}`,
     `🔑 Contraseña: ${p.password}`,
     ...(p.profileName ? [`👤 Perfil: ${p.profileName}`] : []),
+    ...(p.pin ? [`🔐 PIN: ${p.pin}`] : []),
     ...(p.expiresAt ? [`📅 Vence: ${fmtDate(p.expiresAt)} (tu misma fecha)`] : []),
     "", "¡Que la disfrutes! 🥭",
   ];
@@ -494,7 +495,9 @@ export function replaceTicketAccount(
  *  ya usan otros (no ocupa perfil). Conserva su fecha y le avisa por la
  *  campanita (cliente o mayorista). Devuelve el mensaje para enviarle. */
 export function replaceClientTo(
-  ticket: ReplaceSubject, mode: "fresh" | "shared", targetAccountId: number, profileName: string, ticketId: number | null = null
+  ticket: ReplaceSubject, mode: "fresh" | "shared", targetAccountId: number, profileName: string, ticketId: number | null = null,
+  // Arrastrar en Accesos: el perfil exacto que sale y el perfil libre exacto donde se soltó.
+  exact?: { sourceProfileId: number; targetProfileId: number }
 ): { ok: true; message: string; email: string; codesWarning: string; undoId: number | null } | { ok: false; message: string } {
   const target = getAccountById(targetAccountId);
   if (!target || target.platform.toUpperCase() !== ticket.platform.toUpperCase()) {
@@ -504,18 +507,19 @@ export function replaceClientTo(
     return { ok: false, message: "Elige una cuenta distinta a la actual." };
   }
   let newProfile = "";
+  let newPin = "";
   let fullAccount = false;
   let expiresAt: string | null = null;
   let temporary = mode === "shared";
   let undoId: number | null = null;
   try {
-    const from = snapshotReplaceSource(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId);
+    const from = snapshotReplaceSource(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId, exact?.sourceProfileId);
     const accBefore = db.prepare(`SELECT expires_at AS e FROM access_accounts WHERE id = ?`).get(targetAccountId) as { e: string | null } | undefined;
     let to: NewPlace | null = null;
     const apply = db.transaction(() => {
       // «Ya en uso»: SIEMPRE con un perfil de esa cuenta (el cliente tiene que saber cuál usar).
       let sharedProfile = "";
-      let freeProfileId: number | null = null;
+      let freeProfileId: number | null = exact?.targetProfileId ?? null;
       if (mode === "shared") {
         const choices = listSharedProfileChoices(targetAccountId);
         if (choices.length) {
@@ -536,15 +540,18 @@ export function replaceClientTo(
         replaceClientAccount({
           clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
           targetAccountId, wholesalerId: ticket.wholesalerId, ...(freeProfileId ? { profileId: freeProfileId } : {}),
+          ...(exact ? { sourceProfileId: exact.sourceProfileId } : {}),
         });
         const row = db.prepare(`
-          SELECT p.id AS profileId, p.profile_name AS profileName, COALESCE(p.expires_override, a.expires_at) AS expiresAt, a.has_profiles AS hasProfiles
+          SELECT p.id AS profileId, p.profile_name AS profileName, COALESCE(p.expires_override, a.expires_at) AS expiresAt, a.has_profiles AS hasProfiles,
+                 CASE WHEN a.pin_mode = 1 THEN p.pin ELSE '' END AS pin
           FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
-          WHERE p.account_id = ? AND substr(p.client_phone, -9) = ? ORDER BY p.id DESC LIMIT 1
-        `).get(targetAccountId, last9(ticket.clientPhone)) as { profileId: number; profileName: string; expiresAt: string | null; hasProfiles: number } | undefined;
+          WHERE p.account_id = ? AND substr(p.client_phone, -9) = ? ORDER BY (p.id = ?) DESC, p.id DESC LIMIT 1
+        `).get(targetAccountId, last9(ticket.clientPhone), freeProfileId) as { profileId: number; profileName: string; expiresAt: string | null; hasProfiles: number; pin: string } | undefined;
         // Cuenta completa: no hay perfil que nombrar.
         fullAccount = !!row && !row.hasProfiles;
         newProfile = fullAccount ? "" : row?.profileName || "";
+        newPin = fullAccount ? "" : row?.pin || "";
         expiresAt = row?.expiresAt ?? null;
         to = { kind: "profile", accountId: targetAccountId, accountEmail: target.email, profileId: row?.profileId ?? null, overrideId: null, profileName: newProfile, accountExpiresBefore: accBefore?.e ?? null };
       } else {
@@ -576,13 +583,14 @@ export function replaceClientTo(
 
   const message = replacementMessage({
     platform: ticket.platform, email: target.email, password: target.password,
-    profileName: newProfile, expiresAt, temporary,
+    profileName: newProfile, expiresAt, temporary, pin: newPin,
   });
   if (ticket.wholesalerId) {
     const detail = [
       `Cliente: ${String(ticket.clientPhone).replace(/\D/g, "").slice(-9)}`,
       `📧 Correo: ${target.email}`, `🔑 Contraseña: ${target.password}`,
       ...(newProfile ? [`👤 Perfil: ${newProfile}`] : fullAccount ? ["👤 Cuenta completa"] : []),
+      ...(newPin ? [`🔐 PIN: ${newPin}`] : []),
       ...(expiresAt ? [`📅 Vence: ${fmtDate(expiresAt)}`] : []),
     ].join("\n");
     createWholesalerNotification(ticket.wholesalerId, "account_replaced", ticket.platform, target.email, detail);
@@ -591,6 +599,7 @@ export function replaceClientTo(
     const detail = [
       `📧 Correo: ${target.email}`, `🔑 Contraseña: ${target.password}`,
       ...(newProfile ? [`👤 Perfil: ${newProfile}`] : fullAccount ? ["👤 Cuenta completa"] : []),
+      ...(newPin ? [`🔐 PIN: ${newPin}`] : []),
       ...(expiresAt ? [`📅 Vence: ${fmtDate(expiresAt)}`] : []),
     ].join("\n");
     createCustomerNotification(ticket.clientPhone, "account_replaced", ticket.platform, target.email, detail);

@@ -655,7 +655,7 @@
       : (occupiedCount > 0 ? "🔒 Ocupada" : "🟢 Libre");
 
     return `
-      <details class="access-account${isFullAccountCard(account) ? " is-full-account" : ""}" data-account-id="${account.id}" data-platform="${escapeHtml(account.platform)}"${open ? " open" : ""}>
+      <details class="access-account${isFullAccountCard(account) ? " is-full-account" : ""}" data-account-id="${account.id}" data-email="${escapeHtml(account.email)}" data-platform="${escapeHtml(account.platform)}"${open ? " open" : ""}>
         <summary class="access-account-summary">
           <span class="access-account-summary-email">📧 ${escapeHtml(account.email)}<button type="button" class="icon-btn-sm access-copy-email" data-email="${escapeHtml(account.email)}" title="Copiar correo">📋</button></span>
           <span class="access-account-meta">
@@ -787,7 +787,12 @@
     cells.push(`<td class="access-row-actions">${actions}</td>`);
 
     const rowClass = p.sharedOf ? ` class="access-shared-row"` : wholesaleOwned ? ` class="profile-row-wholesale"` : "";
-    return `<tr data-profile-id="${p.id}"${rowClass}>${cells.join("")}</tr>`;
+    // Arrastrar a otra cuenta (ver mover.js): filas con cliente = se toman; libres = destino.
+    const attr = o => escapeHtml(JSON.stringify(o)).replace(/"/g, "&quot;");
+    const mv = occupied
+      ? ` data-mv="${attr({ id: p.id, clientPhone: p.clientPhone, profileName: account.hasProfiles ? p.profileName || "Perfil " + p.slotNumber : "Cuenta completa", email: account.email, expiresAt: p.clientExpiresAt || account.expiresAt, renews: p.renewalStatus === "yes" })}"`
+      : !wholesaleOwned ? ` data-mv-free="${escapeHtml(account.hasProfiles ? p.profileName || "Perfil " + p.slotNumber : "Cuenta completa")}"${account.pinMode && p.pinResetPending ? ` data-mv-pin="1"` : ""}` : "";
+    return `<tr data-profile-id="${p.id}"${mv}${rowClass}>${cells.join("")}</tr>`;
   }
 
   function wireAccountCardEvents(target) {
@@ -2836,5 +2841,8 @@
     load().catch(() => {});
   });
 
-  window.LiordarkAccess = { init, load, loadProviderRenewals, loadPasswordChangePending, openComboOrderModal, openBulkAdd };
+  window.LiordarkAccess = {
+    api, waLink,
+    async refreshAccounts(ids) { for (const id of new Set(ids)) await refreshAccountInPlace(id); },
+    init, load, loadProviderRenewals, loadPasswordChangePending, openComboOrderModal, openBulkAdd };
 })();

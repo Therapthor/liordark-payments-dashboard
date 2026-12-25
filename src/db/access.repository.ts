@@ -1474,6 +1474,16 @@ function findReplaceSource(clientPhone: string, platform: string, email: string,
   return null;
 }
 
+/** Origen = ESTE perfil (el que se arrastró), aunque el cliente tenga otro igual en la misma cuenta. */
+function profileSource(profileId: number, clientPhone: string): ReplaceSource | null {
+  const r = db.prepare(`
+    SELECT p.client_phone AS phone, COALESCE(p.expires_override, a.expires_at) AS date, a.has_profiles AS hp
+    FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?
+  `).get(profileId) as { phone: string; date: string | null; hp: number } | undefined;
+  if (!r || !r.phone || last9(r.phone) !== last9(clientPhone)) return null;
+  return { kind: "profile", profileId, preservedExpiresAt: r.date, fullAccount: !r.hp };
+}
+
 /** ¿La cuenta actual de este cliente es una cuenta completa (sin perfiles)? */
 export function isFullAccountSource(clientPhone: string, platform: string, email: string, wholesalerId: number | null): boolean {
   const source = findReplaceSource(clientPhone, platform, email, wholesalerId);
@@ -1657,8 +1667,8 @@ export type ReplaceSnapshot = {
 };
 
 /** Foto de dónde está hoy el cliente (antes de cambiarlo) — para «↩️ Reversa». */
-export function snapshotReplaceSource(clientPhone: string, platform: string, email: string, wholesalerId: number | null): ReplaceSnapshot | null {
-  const source = findReplaceSource(clientPhone, platform, email, wholesalerId);
+export function snapshotReplaceSource(clientPhone: string, platform: string, email: string, wholesalerId: number | null, sourceProfileId?: number): ReplaceSnapshot | null {
+  const source = sourceProfileId ? profileSource(sourceProfileId, clientPhone) : findReplaceSource(clientPhone, platform, email, wholesalerId);
   if (!source) return null;
   if (source.kind === "profile") {
     const r = db.prepare(`
@@ -1681,11 +1691,14 @@ export const replaceClientAccount = db.transaction((params: {
   clientPhone: string; platform: string; email: string; targetAccountId: number; wholesalerId: number | null;
   // Perfil libre concreto de la cuenta destino (si no, el primero libre).
   profileId?: number;
+  // Perfil exacto que se mueve (arrastrar en Accesos); si no, se busca por celular y correo.
+  sourceProfileId?: number;
   // Fecha nueva para el cliente (ej. una renovación pagada) — si no se
   // pasa, conserva la que ya tenía.
   expiresAt?: string;
 }): { accountId: number; email: string } => {
-  const source = findReplaceSource(params.clientPhone, params.platform, params.email, params.wholesalerId);
+  const source = params.sourceProfileId ? profileSource(params.sourceProfileId, params.clientPhone)
+    : findReplaceSource(params.clientPhone, params.platform, params.email, params.wholesalerId);
   if (!source) throw new Error(NO_SOURCE_MSG);
 
   let freeProfileId = findFreeProfileId(params.targetAccountId);
@@ -1698,9 +1711,10 @@ export const replaceClientAccount = db.transaction((params: {
   // La venta sigue siendo la misma (perfil, cuenta, cuenta completa): se
   // lleva su referencia al lugar nuevo. Sin esto, al mayorista una venta
   // normal de una plataforma sin perfiles le figuraba como «Cuenta completa».
-  const sourceRef = source.kind === "profile"
-    ? ((db.prepare(`SELECT order_ref AS ref FROM access_profiles WHERE id = ?`).get(source.profileId) as { ref: string } | undefined)?.ref || "")
-    : "";
+  const sourceRow = source.kind === "profile"
+    ? db.prepare(`SELECT order_ref AS ref, plan_months AS months FROM access_profiles WHERE id = ?`).get(source.profileId) as { ref: string; months: number | null } | undefined
+    : undefined;
+  const sourceRef = sourceRow?.ref || "";
 
   // Cuenta completa → la cuenta destino entera pasa a este cliente (como
   // «👤 Cuenta completa»): se quitan sus otros perfiles, todos libres.
@@ -1721,10 +1735,10 @@ export const replaceClientAccount = db.transaction((params: {
   assignProfileClient(freeProfileId, params.clientPhone);
   db.prepare(`
     UPDATE access_profiles
-    SET expires_override = ?, wholesaler_id = ?, seen_by_wholesaler = ?, order_ref = ?,
+    SET expires_override = ?, wholesaler_id = ?, seen_by_wholesaler = ?, order_ref = ?, plan_months = ?,
         replaced_from = ?, replaced_at = datetime('now'), replaced_by = 'reemplazo'
     WHERE id = ?
-  `).run(params.expiresAt ?? source.preservedExpiresAt, params.wholesalerId, params.wholesalerId === null ? 1 : 0, sourceRef, from || null, freeProfileId);
+  `).run(params.expiresAt ?? source.preservedExpiresAt, params.wholesalerId, params.wholesalerId === null ? 1 : 0, sourceRef, sourceRow?.months ?? null, from || null, freeProfileId);
   // Cuenta de un solo lugar (cuenta completa, o plataforma sin perfiles): es
   // toda del cliente, así que su vencimiento ES el del cliente — se guarda en
   // la cuenta (lo ven Accesos, Códigos, renovaciones y avisos), no aparte.
