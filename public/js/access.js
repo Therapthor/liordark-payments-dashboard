@@ -878,7 +878,7 @@
           alert(`No hay WhatsApp guardado para "${account.provider}". Agrégalo en Configuración > Proveedores.`);
           return;
         }
-        const msg = `Hola! Necesito soporte con una cuenta de *${account.platform}*.\n📧 Correo: ${account.email}`;
+        const msg = providerSupportText(account);
         window.open(waLink(phone, msg), "_blank");
       });
     });
@@ -1342,6 +1342,15 @@
 
   function accountDataText(account) {
     return `🛒 *${account.platform}*\n📧 Correo: ${account.email}\n🔑 Contraseña: ${account.password}\n⏳ Vencimiento: ${fmtDateLong(account.expiresAt)}`;
+  }
+
+  /** Mensaje de «🔑 Soporte» al proveedor: correo, contraseña y desde cuándo se tiene la cuenta. */
+  function providerSupportText(account) {
+    const t = Date.parse(String(account.enteredAt || account.createdAt || "").replace(" ", "T") + "Z");
+    const since = Number.isFinite(t) ? new Date(t - 5 * 3600e3).toISOString().slice(0, 10) : ""; // hora de Lima
+    return `Hola! Necesito soporte con una cuenta de *${account.platform}*.\n📧 Correo: ${account.email}`
+      + (account.password ? `\n🔑 Contraseña: ${account.password}` : "")
+      + (since ? `\n📅 Fecha de ingreso: ${fmtDateLong(since)}` : "");
   }
 
   // Solo correo:contraseña — para pegar directo donde haga falta ese
@@ -2677,7 +2686,7 @@
         const isRenew = !!e.target.closest(".provider-renewal-renew-btn");
         const msg = isRenew
           ? `Hola! Necesito que renueves esta cuenta de *${account.platform}*.\n📧 Correo: ${account.email}\n🔑 Contraseña: ${account.password}`
-          : `Hola! Necesito soporte con una cuenta de *${account.platform}*.\n📧 Correo: ${account.email}`;
+          : providerSupportText(account);
         window.open(waLink(phone, msg), "_blank");
         return;
       }

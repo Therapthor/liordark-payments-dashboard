@@ -74,6 +74,7 @@ export type AccessAccount = {
   renewalCleanupDueAt:   string | null;
   passwordChangePending: boolean;
   createdAt:   string;
+  enteredAt:   string;          // fecha de ingreso: se mantiene aunque el proveedor reemplace el correo
   updatedAt:   string;
   // Cerebro (ver services/brain.service.ts).
   pinMode:        boolean;
@@ -281,8 +282,8 @@ export function duplicateAccount(id: number, hasProfiles: boolean): AccessAccoun
   });
   db.prepare(`
     UPDATE access_accounts
-    SET (link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url, code_source_secret) =
-        (SELECT link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url, code_source_secret
+    SET (link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url, code_source_secret, entered_at) =
+        (SELECT link, notes, plan_months, codes_enabled, codes_unfiltered, code_source, totp_secret, code_inbox_url, code_source_secret, COALESCE(entered_at, created_at)
          FROM access_accounts WHERE id = ?)
     WHERE id = ?
   `).run(id, copy!.id);
@@ -2233,6 +2234,7 @@ function toAccount(row: any): AccessAccount {
     renewalCleanupDueAt:   row.renewal_cleanup_due_at ?? null,
     passwordChangePending: row.password_change_pending === 1,
     createdAt:   row.created_at,
+    enteredAt:   row.entered_at || row.created_at,
     updatedAt:   row.updated_at,
     pinMode:        row.pin_mode === 1,
     salePaused:     row.sale_paused === 1,

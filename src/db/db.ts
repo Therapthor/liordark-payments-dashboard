@@ -660,6 +660,9 @@ ensureColumn("access_accounts", "sale_paused",       "sale_paused INTEGER NOT NU
 // ✕ Perfiles quitados: la cuenta es de menor categoría y no permite tantos. La fila sale
 // de access_profiles (así nadie la vende ni cuenta como lugar) y su copia queda aquí por si se devuelve.
 ensureColumn("access_accounts", "removed_profiles",  "removed_profiles TEXT NOT NULL DEFAULT '[]'");
+// 📥 Fecha de ingreso (para pedir soporte al proveedor). NULL = la de creación de la fila; las duplicadas copian
+// la de su original. Cambiar el correo NO la mueve: es un reemplazo del proveedor y corre la misma garantía.
+ensureColumn("access_accounts", "entered_at",        "entered_at TEXT");
 // Decisión del cerebro para el vencimiento actual con el proveedor:
 // 'renew' (hay que renovarla) | 'drop' (dejarla vencer) | '' (sin decidir).
 ensureColumn("access_accounts", "brain_action",      "brain_action TEXT NOT NULL DEFAULT ''");
