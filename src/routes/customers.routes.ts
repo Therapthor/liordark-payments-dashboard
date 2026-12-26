@@ -12,6 +12,7 @@ import {
   dailyRegistrationsThisMonth,
   resetCustomerPin,
   findCustomerByPhone,
+  findCustomerByEmail,
   createCustomer,
 } from "../db/customer.repository";
 import { listAccessClientStats } from "../db/access.repository";
@@ -19,6 +20,7 @@ import { generatePassword, hashPassword } from "../services/customer-auth.servic
 import { limaTodayISO } from "../services/access.service";
 import { checkLockout } from "../services/login-lockout.service";
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
+import { listStuckLogins, clearCodeLimits, allowSend, issueCode } from "../services/email-login.service";
 import { blockPhone, unblockPhone, unblockIp, listBlockedPhones, isPhoneBlocked } from "../db/security.repository";
 import crypto from "crypto";
 import { revokeCustomerSessions, listSecurityEvents, listBlockedIps, setIpLoginFailures, customerIpLocks, listIpFailureLocks } from "../db/security.repository";
@@ -27,7 +29,7 @@ import { unlockCustomerLogin, unlockWholesalerLogin, unlockAllTemporaryBlocks, a
 import { listUnlockRequests } from "../db/login-unlock-requests.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { findWholesalerById, listLockedWholesalers } from "../db/wholesaler.repository";
-import { mergePair, mergeCustomers, mergeSummary } from "../services/customer-merge.service";
+import { mergePair, mergeCustomers, mergeSummary, emailIsDead } from "../services/customer-merge.service";
 import { isInternalPhone } from "../utils/phone.util";
 import { listBadEmails } from "../services/bad-emails.service";
 import { fixEmailAndResend } from "../services/email-fix.service";
@@ -343,8 +345,40 @@ router.post("/blocked/:phone/unblock", async (req, res) => {
 // temporal, de una vez. Los números baneados siguen baneados.
 router.post("/unlock-all", (_req, res) => {
   const result = unlockAllTemporaryBlocks();
-  console.log(`🔓 Desbloquear a todos: ${result.customers} cliente(s), ${result.wholesalers} mayorista(s), ${result.ips} IP(s)`);
+  console.log(`🔓 Desbloquear a todos: ${result.customers} cliente(s), ${result.wholesalers} mayorista(s), ${result.ips} IP(s), ${result.codes} correo(s)`);
   res.json({ ok: true, ...result });
+});
+
+// Correos que pidieron código para entrar y no entraron (Bloqueados › Códigos para entrar).
+router.get("/login-codes/list", (_req, res) => {
+  const codes = listStuckLogins().slice(0, 150).map(({ ticket: _t, phone: _p, purpose: _u, customerId, ...s }) => {
+    const c = (customerId ? findCustomerById(customerId) : null) ?? findCustomerByEmail(s.email);
+    return { ...s, phone: c?.phone ?? "", isCustomer: !!c, dead: emailIsDead(s.email) };
+  });
+  res.json({ codes });
+});
+
+// «Dejarlo pedir otro»: pone en cero su límite.
+router.post("/login-codes/:id/free", (req, res) => {
+  const s = listStuckLogins().find(x => x.id === Number(req.params.id));
+  if (!s) return res.status(404).json({ message: "Ese correo ya entró o ya pidió otro código. Actualiza la lista." });
+  clearCodeLimits(s.email);
+  res.json({ ok: true });
+});
+
+// «Enviarle código nuevo»: sirve en la misma pantalla donde se quedó.
+router.post("/login-codes/:id/send", async (req, res) => {
+  const s = listStuckLogins().find(x => x.id === Number(req.params.id));
+  if (!s) return res.status(404).json({ message: "Ese correo ya entró o ya pidió otro código. Actualiza la lista." });
+  const c = (s.customerId ? findCustomerById(s.customerId) : null) ?? findCustomerByEmail(s.email);
+  if (c && isPhoneBlocked(c.phone)) return res.status(409).json({ message: "Ese cliente está en «Números bloqueados». Primero desbloquéalo ahí." });
+  if (emailIsDead(s.email)) return res.status(409).json({ message: "Ese correo no recibe mensajes. Pídele otro correo." });
+  if (Date.now() - s.requestedAt < 30_000) return res.status(429).json({ message: "Se le acaba de enviar uno. Espera unos segundos." });
+  clearCodeLimits(s.email);
+  allowSend(s.email, ""); // cuenta como un pedido más
+  const sent = await issueCode({ purpose: s.purpose, email: s.email, phone: s.phone, customerId: s.customerId ?? undefined, ticket: s.ticket });
+  if (!sent) return res.status(502).json({ message: "No se pudo enviar el correo ahora. Intenta en un momento." });
+  res.json({ ok: true });
 });
 
 // Mayoristas que no pueden entrar a mayorista.liordark.com por intentos fallidos.

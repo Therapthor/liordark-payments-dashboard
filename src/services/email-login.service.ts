@@ -187,7 +187,7 @@ export function verifyCode(scope: CodeScope, input: string): VerifyResult {
   const match = /^\d{4}$/.test(code) && sameHash(stored, salt, code);
   if (match) {
     // Un solo uso, también si llegan dos pedidos a la vez.
-    if (db.prepare(`UPDATE email_codes SET used_at = ? WHERE id = ? AND used_at IS NULL`).run(Date.now(), row.id).changes !== 1) {
+    if (db.prepare(`UPDATE email_codes SET used_at = @now, ok_at = @now WHERE id = @id AND used_at IS NULL`).run({ now: Date.now(), id: row.id }).changes !== 1) {
       return { ok: false, reason: "invalid" };
     }
     return { ok: true, row: { email: row.email, phone: row.phone, customerId: row.customer_id } };
@@ -197,4 +197,71 @@ export function verifyCode(scope: CodeScope, input: string): VerifyResult {
     return { ok: false, reason: "locked" };
   }
   return { ok: false, reason: "invalid" };
+}
+
+// ── Panel › Clientes › Bloqueados: quién pidió código y todavía no pudo entrar ──
+
+/** Hasta cuándo sigue topado un límite por hora (null = no está topado). */
+function limitedUntil(bucket: string, max: number): number | null {
+  const r = db.prepare(`SELECT ts FROM auth_throttle WHERE bucket = ? AND ts > ? ORDER BY ts DESC LIMIT 1 OFFSET ?`)
+    .get(bucket, Date.now() - HOUR, max - 1) as { ts: number } | undefined;
+  return r ? r.ts + HOUR : null;
+}
+
+export type StuckLogin = {
+  id: number; email: string; customerId: number | null; ticket: string; purpose: CodePurpose; phone: string;
+  /** limit = no puede pedir otro; failed = lo falló 5 veces; expired = se le venció; waiting = aún vigente. */
+  state: "limit" | "failed" | "expired" | "waiting";
+  until: number | null; requestedAt: number; codes: number;
+};
+
+/** Un renglón por correo: los de las últimas 24 h que pidieron código para entrar y no entraron después. */
+export function listStuckLogins(): StuckLogin[] {
+  const now = Date.now();
+  const rows = db.prepare(`
+    SELECT * FROM email_codes WHERE purpose IN ('register', 'login') AND created_at > ? ORDER BY id ASC
+  `).all(now - 24 * HOUR) as (CodeRow & { ok_at: number | null })[];
+  const lastOfTicket = new Map<string, number>();
+  for (const r of rows) if (r.ticket) lastOfTicket.set(r.ticket, r.id);
+  const current = (r: CodeRow) => !r.ticket || lastOfTicket.get(r.ticket) === r.id; // si no, lo anuló uno más nuevo
+  const entered = (r: CodeRow & { ok_at: number | null }) =>
+    r.ok_at !== null || (r.used_at !== null && r.attempts > 0 && r.attempts < MAX_CODE_ATTEMPTS && current(r));
+  const byEmail = new Map<string, (typeof rows)>();
+  for (const r of rows) byEmail.set(r.email, [...(byEmail.get(r.email) ?? []), r]);
+  const out: StuckLogin[] = [];
+  for (const [email, list] of byEmail) {
+    const last = list[list.length - 1]!;
+    if (list.some(r => entered(r) && (r.used_at ?? 0) >= last.created_at)) continue; // ya entró
+    const failed = last.used_at !== null && last.attempts >= MAX_CODE_ATTEMPTS;
+    if (last.used_at !== null && (!failed || !current(last))) continue; // lo corrigió por otro correo
+    const until = Math.max(
+      limitedUntil("send-email:" + digest(email), MAX_SENDS_PER_EMAIL_HOUR) ?? 0,
+      last.ticket ? limitedUntil("verify-subject:" + digest(("ticket:" + last.ticket).toLowerCase()), MAX_VERIFY_PER_EMAIL_HOUR) ?? 0 : 0,
+    );
+    const alive = last.used_at === null && last.expires_at > now;
+    out.push({
+      id: last.id, email, customerId: last.customer_id, ticket: last.ticket, purpose: last.purpose, phone: last.phone,
+      state: alive ? "waiting" : until > now ? "limit" : failed ? "failed" : "expired",
+      until: alive ? last.expires_at : until > now ? until : null, requestedAt: last.created_at, codes: list.length,
+    });
+  }
+  const order = { limit: 0, failed: 1, expired: 2, waiting: 3 };
+  return out.sort((a, b) => order[a.state] - order[b.state] || b.requestedAt - a.requestedAt);
+}
+
+/** Pone en cero los límites de pedir y de escribir códigos de un correo. */
+export function clearCodeLimits(email: string): void {
+  const mail = email.trim().toLowerCase();
+  if (!mail) return;
+  const del = db.prepare(`DELETE FROM auth_throttle WHERE bucket = ?`);
+  del.run("send-email:" + digest(mail));
+  const tickets = db.prepare(`SELECT DISTINCT ticket FROM email_codes WHERE email = ? AND ticket != ''`).all(mail) as { ticket: string }[];
+  for (const t of tickets) del.run("verify-subject:" + digest(("ticket:" + t.ticket).toLowerCase()));
+}
+
+/** «Desbloquear a todos»: límites de códigos de todos, también los de la conexión. Devuelve cuántos correos estaban topados. */
+export function clearAllCodeLimits(): number {
+  const n = listStuckLogins().filter(s => s.state === "limit").length;
+  db.prepare(`DELETE FROM auth_throttle WHERE bucket LIKE 'send-%' OR bucket LIKE 'verify-%' OR bucket LIKE 'phone-lookup-%'`).run();
+  return n;
 }

@@ -427,6 +427,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_auth_throttle ON auth_throttle(bucket, ts);
 `);
+// Cuándo se ACERTÓ el código (used_at también se llena al anularlo): lo usa Clientes › Bloqueados.
+ensureColumn("email_codes", "ok_at", "ok_at INTEGER");
 
 // Recordatorio de vencimiento por CORREO — separado del de la campanita
 // (expiry_notified_at) y del SMS/WhatsApp: una cuenta puede avisar por

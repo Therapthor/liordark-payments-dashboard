@@ -10,6 +10,7 @@ import {
   listIpFailureLocks,
 } from "../db/security.repository";
 import { checkLockout } from "./login-lockout.service";
+import { clearCodeLimits, clearAllCodeLimits } from "./email-login.service";
 import { getUnlockRequest, decideUnlockRequest } from "../db/login-unlock-requests.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 
@@ -27,6 +28,7 @@ import { createCustomerNotification } from "../db/customer-notifications.reposit
 export function unlockCustomerLogin(phone: string, extraIps: string[] = []): void {
   const customer = findCustomerByPhone(phone);
   if (customer) clearCustomerLockout(customer.id);
+  if (customer?.email) clearCodeLimits(customer.email); // también puede volver a pedir su código
   for (const ip of loginFailureIps("cliente", phone)) resetIpLoginFailures(ip);
   for (const ip of extraIps) {
     if (!ip) continue;
@@ -72,12 +74,13 @@ export function unlockWholesalerLogin(w: { id: number; phone: string }): void {
 // a propósito y se quita uno por uno.
 // ─────────────────────────────────────────────────────────────
 
-export type UnlockAllResult = { customers: number; wholesalers: number; ips: number };
+export type UnlockAllResult = { customers: number; wholesalers: number; ips: number; codes: number };
 
 export function unlockAllTemporaryBlocks(): UnlockAllResult {
   // Foto de lo bloqueado ANTES de tocar nada: al liberar a un cliente también
   // se limpian sus conexiones, y la cuenta de IPs saldría corta.
   const ips = new Set([...listBlockedIps().map(b => b.ip), ...listIpFailureLocks().map(f => f.ip)]);
+  const codes = clearAllCodeLimits();
   const ipLocks = customerIpLocks();
   let customers = 0;
   for (const c of listAllCustomers()) {
@@ -96,5 +99,5 @@ export function unlockAllTemporaryBlocks(): UnlockAllResult {
     resetIpLoginFailures(ip);
   }
 
-  return { customers, wholesalers: lockedWholesalers.length, ips: ips.size };
+  return { customers, wholesalers: lockedWholesalers.length, ips: ips.size, codes };
 }

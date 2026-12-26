@@ -479,6 +479,7 @@
     loadBlocked();
     loadSecurity();
     loadLockedWholesalers();
+    loadLoginCodes();
   }
 
   // ─── 🔗 Unir con otro registro ───
@@ -578,9 +579,9 @@
   });
 
   // ─── Bloqueo temporal por intentos fallidos de PIN ───
-  let blockedCounts = { locked: 0, phones: 0, ips: 0, wholesalers: 0 };
+  let blockedCounts = { codes: 0, locked: 0, phones: 0, ips: 0, wholesalers: 0 };
   function paintBlockedCount() {
-    const n = blockedCounts.locked + blockedCounts.phones + blockedCounts.ips + blockedCounts.wholesalers;
+    const n = blockedCounts.codes + blockedCounts.locked + blockedCounts.phones + blockedCounts.ips + blockedCounts.wholesalers;
     const el = document.getElementById("customers-blocked-count");
     if (el) el.textContent = n ? `(${n})` : "";
   }
@@ -599,6 +600,7 @@
       row.innerHTML = `
         <div class="web-customer-main">
           <span class="web-customer-phone">${escapeHtml(localPhone(c.phone))}</span>
+          ${c.email ? `<span class="web-customer-email">📧 ${escapeHtml(c.email)}</span>` : ""}
           <span class="web-customer-status web-customer-status-locked">🔒 Hasta ${escapeHtml(formatDate(c.lockedUntil))}</span>
         </div>
         <div class="web-customer-actions">
@@ -608,6 +610,57 @@
     });
   }
 
+  // ─── 📧 Códigos para entrar: quién pidió código y no entró ───
+  const hhmm = ms => new Date(ms).toLocaleTimeString("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" });
+  const agoMin = ms => { const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? "hace un momento" : m < 60 ? `hace ${m} min` : `hace ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+  function codeState(c) {
+    if (c.dead) return "📭 Su correo no recibe mensajes: pídele otro correo";
+    if (c.state === "limit") return `🔒 Llegó al límite: no puede pedir otro hasta las ${hhmm(c.until)}`;
+    if (c.state === "failed") return "❌ Falló el código 5 veces: necesita pedir otro";
+    if (c.state === "expired") return "⌛ Se le venció el código: necesita pedir otro";
+    return `⏳ Código vigente hasta las ${hhmm(c.until)}`;
+  }
+  async function loadLoginCodes() {
+    const list = document.getElementById("login-codes-list");
+    if (!list) return;
+    try {
+      const { codes } = await api("/login-codes/list");
+      blockedCounts.codes = codes.filter(c => c.state === "limit").length; // solo los que de verdad no pueden pedir otro
+      paintBlockedCount();
+      list.innerHTML = codes.length ? "" : `<p class="feed-empty">Todos los que pidieron código ya entraron.</p>`;
+      codes.forEach(c => {
+        const row = document.createElement("div");
+        row.className = "web-customer-row";
+        row.innerHTML = `
+          <div class="web-customer-main">
+            <span class="web-customer-phone">📧 ${escapeHtml(c.email)}</span>
+            <span class="web-customer-status${c.state === "waiting" && !c.dead ? "" : " web-customer-status-locked"}">${escapeHtml(codeState(c))}</span>
+            ${c.isCustomer ? "" : `<span class="web-customer-badge">Sin cuenta: es nuevo o escribió mal su correo</span>`}
+          </div>
+          <div class="web-customer-sub">${c.phone && !isInternal(c.phone) ? escapeHtml(localPhone(c.phone)) + " · " : ""}Lo pidió ${agoMin(c.requestedAt)}${c.codes > 1 ? ` · ${c.codes} códigos en 24 h` : ""}</div>
+          <div class="web-customer-actions">
+            ${c.dead || c.state === "waiting" ? "" : `<button class="btn-primary btn-sm" data-code-send="${Number(c.id)}" type="button">📧 Enviarle código</button>`}
+            ${c.state === "limit" ? `<button class="btn-secondary btn-sm" data-code-free="${Number(c.id)}" type="button">🔓 Dejarlo pedir otro</button>` : ""}
+          </div>`;
+        list.appendChild(row);
+      });
+    } catch (err) {
+      list.innerHTML = `<p class="feed-empty">${escapeHtml(err.message)}</p>`;
+    }
+  }
+  document.getElementById("login-codes-refresh")?.addEventListener("click", loadLoginCodes);
+  document.getElementById("login-codes-list")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-code-send], [data-code-free]");
+    if (!btn) return;
+    const send = !!btn.dataset.codeSend;
+    btn.disabled = true;
+    try {
+      await api(`/login-codes/${btn.dataset.codeSend || btn.dataset.codeFree}/${send ? "send" : "free"}`, { method: "POST" });
+      if (window.MP && MP.toast) MP.toast(send ? "📧 Código enviado: le dura 10 minutos" : "🔓 Listo: ya puede pedir otro código");
+    } catch (err) { alert(err.message); }
+    loadLoginCodes();
+  });
+
   // ─── Desbloquear a todos: bloqueos temporales de una vez (los baneados no) ───
   function countText(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 
@@ -616,16 +669,16 @@
     if (!confirm(
       "¿Desbloquear a todos?\n\n" +
       "Se quitan TODOS los bloqueos temporales: clientes y mayoristas bloqueados por intentos fallidos, " +
-      "y las IPs bloqueadas (con sus intentos en cero). Entran al instante.\n\n" +
+      "correos que llegaron al límite de códigos y las IPs bloqueadas (con sus intentos en cero). Entran al instante.\n\n" +
       "Los «🚫 Números bloqueados» NO se desbloquean: esos bloqueos son a propósito."
     )) return;
     const out = document.getElementById("unlock-all-result");
     btn.disabled = true;
     try {
       const r = await api("/unlock-all", { method: "POST" });
-      const total = r.customers + r.wholesalers + r.ips;
+      const total = r.customers + r.wholesalers + r.ips + (r.codes || 0);
       out.textContent = total
-        ? `✅ Desbloqueados: ${countText(r.customers, "cliente", "clientes")}, ${countText(r.wholesalers, "mayorista", "mayoristas")} y ${countText(r.ips, "IP", "IPs")}. Los números bloqueados siguen igual.`
+        ? `✅ Desbloqueados: ${countText(r.customers, "cliente", "clientes")}, ${countText(r.wholesalers, "mayorista", "mayoristas")}, ${countText(r.codes || 0, "correo", "correos")} y ${countText(r.ips, "IP", "IPs")}. Los números bloqueados siguen igual.`
         : "✅ No había nadie con bloqueo temporal.";
       out.hidden = false;
       await load();
