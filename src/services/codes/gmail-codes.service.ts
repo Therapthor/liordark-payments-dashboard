@@ -1,7 +1,7 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { env } from "../../config/env";
-import { findCodesEnabledAccountByEmailInText, saveIncomingCode } from "../../db/codes.repository";
+import { findCodesEnabledAccountByEmailInText, listCodesEnabledAccounts, saveIncomingCode } from "../../db/codes.repository";
 
 // ─────────────────────────────────────────────────────────────
 // CÓDIGOS POR GMAIL — lee una bandeja Gmail DEDICADA (solo para esto,
@@ -31,6 +31,9 @@ let isPolling = false;
 
 export async function pollGmailForCodes(): Promise<void> {
   if (!env.CODES_GMAIL_USER || !env.CODES_GMAIL_APP_PASSWORD) return;
+  // Solo para cuentas SIN fuente elegida: las demás ya tienen su lector, y este toma
+  // cualquier número del correo (metía números de correos ajenos como «código»).
+  if (!listCodesEnabledAccounts().some(a => !a.codeSource)) return;
   if (isPolling) return; // evita solapar corridas si una tarda más que el intervalo
   isPolling = true;
 
@@ -66,7 +69,7 @@ export async function pollGmailForCodes(): Promise<void> {
         const account = findCodesEnabledAccountByEmailInText(text);
         const codeMatch = text.match(CODE_REGEX);
 
-        if (account && codeMatch) {
+        if (account && !account.codeSource && codeMatch) {
           saveIncomingCode({
             accountId: account.id,
             code:      codeMatch[1]!,

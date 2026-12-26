@@ -73,6 +73,12 @@ const CHECK_EVERY_MS = 8_000;
 const FAST_SOURCES = new Set(["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "correo_conectado"]);
 const FAST_CHECK_EVERY_MS = 4_000;
 const FAST_WINDOW_MS = 60_000;
+// Correo conectado: es nuestro buzón y la conexión queda abierta, se mira cada 2 s.
+const MAIL_CHECK_EVERY_MS = 2_000;
+// Un código que ya tenía más de 90 s cuando el cliente lo pidió puede no ser el
+// suyo: se espera 25 s por si entra uno más nuevo antes de entregarlo.
+const MAIL_STALE_MS = 90_000;
+const MAIL_HOLD_MS = 25_000;
 const BRAKED_CHECK_EVERY_MS = 20_000;
 const fastSince = new Map<string, number>();
 
@@ -84,7 +90,7 @@ function checkEveryMs(req: CodeRequestRow): number {
   if (!FAST_SOURCES.has(req.sourceId)) return CHECK_EVERY_MS;
   if (laneIsSlow(req.sourceId)) return BRAKED_CHECK_EVERY_MS;
   const since = fastSince.get(req.token) ?? sqliteDate(req.createdAt)?.getTime() ?? 0;
-  return Date.now() - since < FAST_WINDOW_MS ? FAST_CHECK_EVERY_MS : CHECK_EVERY_MS;
+  return Date.now() - since < FAST_WINDOW_MS ? (req.sourceId === "correo_conectado" ? MAIL_CHECK_EVERY_MS : FAST_CHECK_EVERY_MS) : CHECK_EVERY_MS;
 }
 
 // Si el cliente sigue mirando y no llegó nada, el link se alarga solo.
@@ -242,6 +248,10 @@ function evaluate(req: CodeRequestRow, result: CodeLookupResult, problem: { mess
   const value = result.kind === "link" ? (loginLinkOf(result) ?? result.value) : result.value;
   if (req.baselineValue && sameCodeValue(value, req.baselineValue) && (!req.baselineReceivedAt || !result.providerReceivedAt || req.baselineReceivedAt === result.providerReceivedAt)) {
     return { state: "not_found", note: "", message: "Sigue el mismo de antes; esperando uno nuevo." };
+  }
+  if (req.sourceId === "correo_conectado" && when && created
+    && when.getTime() < created.getTime() - MAIL_STALE_MS && Date.now() - created.getTime() < MAIL_HOLD_MS) {
+    return { state: "not_found", note: "", message: `Hay un ${what} de hace unos minutos; se espera por si llega uno más nuevo.` };
   }
   // «Mayorista ve todos los códigos» (por cuenta, decisión del dueño): al
   // panel mayorista se le entrega lo que llegue, sin los filtros de abajo.

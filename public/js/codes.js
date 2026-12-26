@@ -113,16 +113,16 @@
   }
 
   // Bandejas rápidas (Juanpa, correos conectados): el servidor revisa una vez
-  // y avisa con `retry`; aquí se repite cada 4 s hasta 15 veces (1 minuto)
+  // y avisa con `retry`; aquí se repite cada 4 s (correo conectado: 2 s) hasta 1 minuto
   // y se corta apenas aparece el código. onTick(segundos) pinta «Buscando… (Ns)».
   async function lookupNowPolling(id, body, isCancelled, onTick) {
     const started = Date.now();
     let res;
-    for (let i = 0; i < 15; i++) {
+    for (;;) {
       res = await api("/codes/" + id + "/lookup-now", { method: "POST", body: JSON.stringify(body || {}) });
       if (!res.retry || (isCancelled && isCancelled())) return res;
-      if (i === 14) break;
-      for (let w = 0; w < 4; w++) {
+      if (Date.now() - started > 58000) break;
+      for (let w = 0; w < (res.retryEverySeconds || 4); w++) {
         if (onTick) onTick(Math.floor((Date.now() - started) / 1000));
         await new Promise(r => setTimeout(r, 1000));
         if (isCancelled && isCancelled()) return res;

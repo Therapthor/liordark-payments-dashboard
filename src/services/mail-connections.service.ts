@@ -4,6 +4,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { db } from "../db/db";
 import { env } from "../config/env";
+import { normalizeAddress, sameMailbox, textHasAddress } from "./mail-rules";
 
 // ─────────────────────────────────────────────────────────────
 // CORREOS CONECTADOS — buzones propios (Outlook/Hotmail y Gmail) de
@@ -60,6 +61,7 @@ function getRow(id: number): any | undefined {
 
 export function deleteMailConnection(id: number): boolean {
   accessTokens.delete(id);
+  closeGmail(id);
   return db.prepare(`DELETE FROM mail_connections WHERE id = ?`).run(id).changes > 0;
 }
 
@@ -72,7 +74,9 @@ function saveConnection(provider: MailProvider, email: string, secret: string): 
       secret_enc = excluded.secret_enc, status = 'ok', last_error = '',
       last_ok_at = datetime('now'), updated_at = datetime('now')
   `).run(provider, e, seal(secret));
-  return toConn(db.prepare(`SELECT * FROM mail_connections WHERE provider = ? AND email = ?`).get(provider, e));
+  const saved = db.prepare(`SELECT * FROM mail_connections WHERE provider = ? AND email = ?`).get(provider, e) as any;
+  closeGmail(saved.id); // con la contraseña nueva se entra de nuevo
+  return toConn(saved);
 }
 
 function markOk(id: number): void {
@@ -262,9 +266,9 @@ const WINDOW_MS = 3 * 60 * 60 * 1000; // últimas 3 horas
 // bloquea si se entra demasiadas veces. Una consulta que llega dentro de
 // esos 20 s usa la misma lista.
 // Cuando un cliente o el panel esperan un código (`fresh`), solo se reusa lo
-// de hace ≤3 s: el correo nuevo aparece en el siguiente intento (cada 4 s).
+// de hace ≤1 s: el correo nuevo aparece en el siguiente intento (cada 2 s).
 const RECENT_TTL_MS = 20_000;
-const RECENT_TTL_FRESH_MS = 3_000;
+const RECENT_TTL_FRESH_MS = 1_000;
 const recentCache = new Map<number, { at: number; list: Promise<ConnectedMail[]> }>();
 function recentFor(row: any, fresh = false): Promise<ConnectedMail[]> {
   const hit = recentCache.get(row.id);
@@ -329,99 +333,154 @@ async function gmailFolders(client: ImapFlow): Promise<string[]> {
   return [all ?? "INBOX", ...junk];
 }
 
-/** Gmail ignora los puntos y lo que va después de «+»: j.uan+x@gmail.com
- *  es juan@gmail.com. Así un correo reenviado calza con la cuenta aunque se
- *  haya escrito distinto al registrarla. */
-export function sameMailbox(a: string, b: string): boolean {
-  return normalizeAddress(a) === normalizeAddress(b);
+export { sameMailbox };
+
+// ── Conexión viva ──
+// Entrar a Gmail tarda ~1–2 s y antes se hacía en CADA búsqueda. Ahora la
+// conexión queda abierta (se cierra a los 5 min sin uso) y solo se bajan los
+// correos nuevos: encontrar un código recién llegado toma décimas de segundo.
+type GmailSession = {
+  client: ImapFlow; folders: string[]; mails: Map<string, ConnectedMail>; other: Set<string>; spamAt: number;
+  idle: ReturnType<typeof setTimeout> | null; dead: boolean;
+};
+const sessions = new Map<number, Promise<GmailSession>>();
+const SESSION_IDLE_MS = 5 * 60_000;
+const SPAM_EVERY_MS = 12_000; // cambiar de carpeta cuesta: Spam se mira menos seguido
+
+function dropSession(id: number, s?: GmailSession, broken = false): void {
+  sessions.delete(id);
+  if (!s || s.dead) return;
+  s.dead = true;
+  if (s.idle) clearTimeout(s.idle);
+  if (broken) s.client.close();
+  else s.client.logout().catch(() => s.client.close());
 }
-function normalizeAddress(raw: string): string {
-  const s = String(raw ?? "").trim().toLowerCase();
-  const at = s.lastIndexOf("@");
-  if (at < 0) return s;
-  let local = s.slice(0, at);
-  let domain = s.slice(at + 1);
-  if (domain === "googlemail.com") domain = "gmail.com";
-  if (domain === "gmail.com") local = local.split("+")[0]!.replace(/\./g, "");
-  return local + "@" + domain;
+
+function closeGmail(id: number): void {
+  recentCache.delete(id);
+  sessions.get(id)?.then(s => dropSession(id, s), () => {});
+}
+
+async function gmailSession(row: any): Promise<GmailSession> {
+  const open = sessions.get(row.id);
+  if (open) { const s = await open; if (!s.dead && s.client.usable) return s; dropSession(row.id, s); }
+  const p = (async () => {
+    const client = gmailClient(row.email, unseal(row.secret_enc));
+    const s: GmailSession = { client, folders: [], mails: new Map(), other: new Set(), spamAt: 0, idle: null, dead: false };
+    const gone = () => { s.dead = true; if (s.idle) clearTimeout(s.idle); };
+    client.on("error", gone); // sin esto, un corte de Gmail tumbaría el proceso
+    client.on("close", gone);
+    try { await client.connect(); s.folders = await gmailFolders(client); }
+    catch (err) { client.close(); throw err; }
+    return s;
+  })();
+  sessions.set(row.id, p);
+  p.catch(() => { if (sessions.get(row.id) === p) sessions.delete(row.id); });
+  return p;
+}
+
+const READ_TIMEOUT_MS = 15_000;
+/** Una conexión que quedó muda no puede dejar esperando al cliente. */
+function inTime<T>(p: Promise<T>): Promise<T> {
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<T>((_, no) => { t = setTimeout(() => no(new Error("Gmail tardó demasiado en responder.")), READ_TIMEOUT_MS); })]).finally(() => clearTimeout(t));
+}
+
+/** Usa la conexión abierta; si se había cortado, entra de nuevo una vez. */
+async function withGmail<T>(row: any, fn: (s: GmailSession) => Promise<T>): Promise<T> {
+  const reused = sessions.has(row.id);
+  const s = await gmailSession(row);
+  if (s.idle) clearTimeout(s.idle);
+  try { return await inTime(fn(s)); }
+  catch (err) {
+    dropSession(row.id, s, true);
+    if (!reused) throw err;
+    const again = await gmailSession(row);
+    try { return await inTime(fn(again)); } catch (e) { dropSession(row.id, again, true); throw e; }
+  } finally {
+    const cur = await sessions.get(row.id)?.catch(() => null);
+    if (cur && !cur.dead) {
+      if (cur.idle) clearTimeout(cur.idle);
+      cur.idle = setTimeout(() => dropSession(row.id, cur), SESSION_IDLE_MS);
+      cur.idle.unref?.();
+    }
+  }
 }
 
 async function gmailRecent(row: any): Promise<ConnectedMail[]> {
-  const client = gmailClient(row.email, unseal(row.secret_enc));
-  const out: ConnectedMail[] = [];
   try {
-    await client.connect();
-    for (const folder of await gmailFolders(client)) {
-      const lock = await client.getMailboxLock(folder);
-      try {
-        const uids = (await client.search({ since: new Date(Date.now() - WINDOW_MS) }, { uid: true })) || [];
-        const last = uids.slice(-60);
-        if (!last.length) continue;
-        const found: ConnectedMail[] = [];
-        const uidOf = new Map<string, number>();
-        for await (const msg of client.fetch(last, {
-          envelope: true, internalDate: true, uid: true,
-          headers: ["delivered-to", "x-original-to", "x-forwarded-to", "x-forwarded-for"],
-        }, { uid: true })) {
-          const env2 = msg.envelope;
-          const date = msg.internalDate ? new Date(msg.internalDate as any) : env2?.date ? new Date(env2.date) : null;
-          if (!date || Date.now() - date.getTime() > WINDOW_MS) continue;
-          // Redirigido: la dirección original queda en «Para» o en estos encabezados.
-          const extra = (String(msg.headers ?? "").match(ADDR_RE) || []).map(x => x.toLowerCase());
-          const m: ConnectedMail = {
-            ref: `${row.id}:${folder}|${msg.uid}`,
-            subject: String(env2?.subject ?? ""),
-            from: (env2?.from || []).map((a: any) => [a.name, a.address].filter(Boolean).join(" ")).join(", "),
-            to: [...new Set([...(env2?.to || []).map((a: any) => String(a.address ?? "").toLowerCase()).filter(Boolean), ...extra])],
-            receivedAt: date.toISOString(),
-            mailbox: row.email,
-          };
-          found.push(m);
-          uidOf.set(m.ref, Number(msg.uid));
-        }
-        // Reenviado («RV:»/«FW:»): la dirección original va citada en el cuerpo.
-        // Solo se bajan los de código (los más nuevos), nunca los demás.
-        const codeish = found.filter(isCodeish).slice(-8);
-        const need = codeish.filter(m => !bodyCache.has(m.ref)).map(m => uidOf.get(m.ref)!).filter(Boolean);
-        if (need.length) {
-          for await (const msg of client.fetch(need, { source: true, uid: true }, { uid: true })) {
-            if (!msg.source) continue;
-            try {
-              const parsed = await simpleParser(msg.source as Buffer);
-              remember(`${row.id}:${folder}|${msg.uid}`, String(parsed.html || parsed.textAsHtml || ""));
-            } catch { /* correo raro: se lee después, al pedir su cuerpo */ }
-          }
-        }
-        for (const m of codeish) {
-          const html = bodyCache.get(m.ref);
-          if (html) m.text = html.replace(/<[^>]+>/g, " ").toLowerCase();
-        }
-        out.push(...found);
-      } finally { lock.release(); }
+    return await withGmail(row, async s => {
+      for (const [i, folder] of s.folders.entries()) {
+        if (i > 0) { if (Date.now() - s.spamAt < SPAM_EVERY_MS) continue; }
+        await readNewMail(row, s, folder);
+      }
+      if (Date.now() - s.spamAt >= SPAM_EVERY_MS) s.spamAt = Date.now();
+      for (const [k, m] of s.mails) if (Date.now() - Date.parse(m.receivedAt) > WINDOW_MS) s.mails.delete(k);
+      if (s.other.size > 2000) s.other.clear();
+      return [...s.mails.values()];
+    });
+  } catch (err: any) { throw new Error(gmailErrorText(err)); }
+}
+
+async function readNewMail(row: any, s: GmailSession, folder: string): Promise<void> {
+  const { client } = s;
+  const lock = await client.getMailboxLock(folder);
+  try {
+    await client.noop(); // que Gmail anuncie lo recién llegado
+    const uids = (await client.search({ since: new Date(Date.now() - WINDOW_MS) }, { uid: true })) || [];
+    const key = (uid: number) => `${row.id}:${folder}|${uid}`;
+    const fresh = uids.slice(-60).filter(u => !s.mails.has(key(u)) && !s.other.has(key(u)));
+    if (!fresh.length) return;
+    const found: { uid: number; m: ConnectedMail }[] = [];
+    for await (const msg of client.fetch(fresh, {
+      envelope: true, internalDate: true, uid: true,
+      headers: ["delivered-to", "x-original-to", "x-forwarded-to", "x-forwarded-for"],
+    }, { uid: true })) {
+      const env2 = msg.envelope;
+      const date = msg.internalDate ? new Date(msg.internalDate as any) : env2?.date ? new Date(env2.date) : null;
+      if (!date || Date.now() - date.getTime() > WINDOW_MS) { s.other.add(key(msg.uid)); continue; }
+      // Redirigido: la dirección original queda en «Para» o en estos encabezados.
+      const extra = (String(msg.headers ?? "").match(ADDR_RE) || []).map(x => x.toLowerCase());
+      found.push({ uid: msg.uid, m: {
+        ref: key(msg.uid),
+        subject: String(env2?.subject ?? ""),
+        from: (env2?.from || []).map((a: any) => [a.name, a.address].filter(Boolean).join(" ")).join(", "),
+        to: [...new Set([...(env2?.to || []).map((a: any) => String(a.address ?? "").toLowerCase()).filter(Boolean), ...extra])],
+        receivedAt: date.toISOString(),
+        mailbox: row.email,
+      } });
     }
-  } catch (err: any) {
-    throw new Error(gmailErrorText(err));
-  } finally {
-    await client.logout().catch(() => {});
-  }
-  return out;
+    // Reenviado («RV:»/«FW:»): la dirección original va citada en el cuerpo.
+    // Solo se bajan los de código (los más nuevos), nunca los demás.
+    const need = found.filter(x => isCodeish(x.m)).slice(-8);
+    if (need.length) {
+      for await (const msg of client.fetch(need.map(x => x.uid), { source: true, uid: true }, { uid: true })) {
+        if (!msg.source) continue;
+        try {
+          const parsed = await simpleParser(msg.source as Buffer);
+          remember(key(msg.uid), String(parsed.html || parsed.textAsHtml || ""));
+        } catch { /* correo raro: se lee después, al pedir su cuerpo */ }
+      }
+    }
+    for (const { m } of need) {
+      const html = bodyCache.get(m.ref);
+      if (html) m.text = html.replace(/<[^>]+>/g, " ").replace(/&lt;|&gt;/gi, " ").toLowerCase();
+    }
+    for (const { m } of found) s.mails.set(m.ref, m);
+  } finally { lock.release(); }
 }
 
 async function gmailBody(row: any, ref: string): Promise<string> {
   const [folder, uid] = ref.split("|");
-  const client = gmailClient(row.email, unseal(row.secret_enc));
-  try {
-    await client.connect();
-    const lock = await client.getMailboxLock(folder!);
+  return withGmail(row, async s => {
+    const lock = await s.client.getMailboxLock(folder!);
     try {
-      const msg = await client.fetchOne(uid!, { source: true }, { uid: true });
+      const msg = await s.client.fetchOne(uid!, { source: true }, { uid: true });
       if (!msg || !msg.source) return "";
       const parsed = await simpleParser(msg.source as Buffer);
       return String(parsed.html || parsed.textAsHtml || "");
     } finally { lock.release(); }
-  } finally {
-    await client.logout().catch(() => {});
-  }
+  });
 }
 
 function gmailErrorText(err: any): string {
@@ -459,13 +518,19 @@ export async function recentCodeMailFor(address: string, fresh = false): Promise
   const targets = own.length ? own : rows;
   const errors: string[] = [];
   const mails: ConnectedMail[] = [];
+  const boxes = new Set(rows.map(r => normalizeAddress(r.email)));
+  const others = new Set((db.prepare(`SELECT DISTINCT email FROM access_accounts WHERE email != ''`).all() as { email: string }[])
+    .map(r => normalizeAddress(r.email)).filter(x => x !== normalizeAddress(a) && !boxes.has(x)));
   for (const row of targets) {
     try {
       const list = await recentFor(row, fresh);
       markOk(row.id);
       for (const m of list) {
         if (!isCodeish(m)) continue;
-        if (!own.length && !m.to.some(t => sameMailbox(t, a)) && !(m.text && m.text.includes(a))) continue;
+        const direct = m.to.some(t => sameMailbox(t, a));
+        // Iba para OTRA cuenta registrada (reenviado al mismo buzón): no es de esta.
+        const forOther = m.to.some(t => others.has(normalizeAddress(t)));
+        if (own.length ? forOther : !direct && (forOther || !(m.text && textHasAddress(m.text, a)))) continue;
         mails.push(m);
       }
     } catch (err: any) {

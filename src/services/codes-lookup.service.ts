@@ -3,7 +3,8 @@ import { createHash } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
 import { env } from "../config/env";
 import { laneFor, laneIsSlow } from "./codes-lanes";
-import { recentCodeMailFor, connectedMailBody } from "./mail-connections.service";
+import { recentCodeMailFor, connectedMailBody, type ConnectedMail } from "./mail-connections.service";
+import { mailIsFrom, newestPart } from "./mail-rules";
 import { db } from "../db/db";
 import { OZARK_ID, lookupOzark, ozarkPlatformOf } from "./ozark.service";
 import { ozarkInMaintenance, OZARK_MAINT_MESSAGE } from "./ozark-maintenance.service";
@@ -514,9 +515,23 @@ function isClaudeMailResult(r: CodeLookupResult): boolean {
   return /anthropic|claude/i.test(String(r.subject ?? "")) || /anthropic/i.test(String(r.emailHtml ?? "").slice(0, 20000));
 }
 
+const mailText = (r: CodeLookupResult) => String(r.subject ?? "") + "\n" + (r.emailHtml ? emailHtmlToText(r.emailHtml) : "");
+const AMAZON_LOGIN_RE = /verific|\botp\b|one[- ]time|un solo uso|inici(ar|o de) sesi[oó]n|sign[- ]?in|log[- ]?in/i;
+function isAmazonMailResult(r: CodeLookupResult): boolean {
+  if (r.kind === "link" && /^https?:\/\/([\w-]+\.)*(amazon\.[a-z.]{2,6}|primevideo\.com)(\/|$)/i.test(r.value ?? "")) return true;
+  return /\bamazon\b|prime ?video/i.test(mailText(r).slice(0, 2000));
+}
+
 export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): boolean {
   if (!result.found) return false;
-  if (sourceId === "correo_conectado" && isClaudeMailResult(result)) return !CLAUDE_LINK_SUBJECT_RE.test(String(result.subject ?? ""));
+  if (sourceId === "correo_conectado") {
+    if (isClaudeMailResult(result)) return !CLAUDE_LINK_SUBJECT_RE.test(String(result.subject ?? ""));
+    // Cambiar o recuperar contraseña, correo o teléfono: solo el admin, en cualquier plataforma.
+    if (isAccountChangeResult(result)) return true;
+    // Amazon / Prime Video: al cliente solo el código de 6 dígitos para entrar; ni enlaces ni otros avisos.
+    if (isAmazonMailResult(result)) return !(result.kind === "code" && /^\d{6}$/.test(result.value ?? "") && AMAZON_LOGIN_RE.test(mailText(result)));
+    return false;
+  }
   // Netflix (Pally, José, Juanpa): al cliente se le entrega el código de
   // inicio de sesión de 4 dígitos, el link de inicio de sesión y el de
   // «Hogar». Los códigos de 6 dígitos y los cambios de datos, nunca.
@@ -2195,13 +2210,32 @@ export function platformMailHint(platform: string | null | undefined): RegExp | 
   return word ? new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
 }
 
-/** ¿Otras plataformas usan este mismo correo con «Correo conectado»? */
-function connectedMailShared(email: string, platform: string): boolean {
-  const rows = db.prepare(`
+/** Plataformas que usan este correo con «Correo conectado». */
+function connectedPlatforms(email: string): string[] {
+  return (db.prepare(`
     SELECT DISTINCT UPPER(TRIM(platform)) AS p FROM access_accounts
     WHERE codes_enabled = 1 AND code_source = 'correo_conectado' AND LOWER(TRIM(email)) = LOWER(TRIM(?))
-  `).all(email) as { p: string }[];
-  return rows.some(r => r.p !== String(platform).trim().toUpperCase());
+  `).all(email) as { p: string }[]).map(r => r.p);
+}
+
+/** Solo los correos que de verdad mandó alguna de esas plataformas (ver mail-rules.ts). */
+async function onlyFrom(platforms: string[], mails: ConnectedMail[]): Promise<ConnectedMail[]> {
+  const rules = platforms.map(p => ({ p, hint: platformMailHint(p) })).filter((r): r is { p: string; hint: RegExp } => !!r.hint);
+  if (!rules.length) return mails;
+  const out: ConnectedMail[] = [];
+  for (const m of mails) {
+    // Outlook no trae el cuerpo: al reenviado a mano se le mira el asunto.
+    const html = m.text !== undefined ? await connectedMailBody(m.ref) : "";
+    if (rules.some(r => mailIsFrom(r.p, r.hint, m, html))) out.push(m);
+  }
+  return out;
+}
+
+/** Cuerpo de un correo conectado; si trae varios encadenados, solo el más reciente de esa cuenta. */
+const connectedKey = (email: string, ref: string) => "mail|" + email.trim().toLowerCase() + "|" + ref;
+function connectedBody(email: string, ref: string): Promise<string> {
+  return cachedBody(connectedKey(email, ref), async () => newestPart(await connectedMailBody(ref), email,
+    part => extractCodeFromEmailHtml(part, undefined, { anyButtonFallback: false }).found));
 }
 
 function accountPlatform(accountId: number | null | undefined): string | null {
@@ -2212,35 +2246,30 @@ function accountPlatform(accountId: number | null | undefined): string | null {
 
 // Correo conectado (Configuración › Correos): buzones propios de Outlook /
 // Gmail. El más nuevo de código o inicio de sesión de las últimas horas.
-// Con plataforma (consulta de una cuenta): solo los correos de esa
-// plataforma; si nadie más usa ese correo y ninguno calza, todos (por si
-// el remitente no se reconoce).
+// Solo los que mandó la plataforma de esa cuenta: a este buzón también se
+// reenvían correos ajenos y nunca se muestran. Sin plataforma (buscador del
+// panel): los de las plataformas que usan ese correo.
 async function lookupConnectedMail(email: string, platform?: string | null): Promise<CodeLookupResult> {
   const origin = lookupContext.getStore()?.origin;
   const { mails: all, connected, errors } = await recentCodeMailFor(email, origin === "cliente" || origin === "panel" || origin === "asistente");
   if (!connected) {
     return { found: false, kind: null, value: null, items: [], providerMessage: "No hay ningún correo conectado (Configuración › Correos)." };
   }
-  const hint = platformMailHint(platform);
-  let mails = all;
-  if (hint) {
-    const own = all.filter(m => hint.test(m.subject + " " + m.from));
-    if (own.length || connectedMailShared(email, platform!)) mails = own;
-    if (!mails.length && all.length) {
-      return { found: false, kind: null, value: null, items: [], providerMessage: `Todavía no llegó ningún correo de ${platform} a ${email} (últimas 3 horas).` };
-    }
+  const mails = await onlyFrom(platform ? [platform] : connectedPlatforms(email), all);
+  if (platform && !mails.length && all.length) {
+    return { found: false, kind: null, value: null, items: [], providerMessage: `Todavía no llegó ningún correo de ${platform} a ${email} (últimas 3 horas).` };
   }
   if (!mails.length) {
     if (errors.length) throw new ProviderError("provider", "Correo conectado: " + errors[0]);
     return { found: false, kind: null, value: null, items: [], providerMessage: `Todavía no llegó ningún correo de código a ${email} (últimas 3 horas).` };
   }
   const items: ListedEmail[] = mails.map(m => ({ ref: m.ref, subject: m.subject, receivedAt: m.receivedAt }));
-  // Los más nuevos (hasta 4) con su contenido: el admin ve el más nuevo; el
+  // Los más nuevos (hasta 6) con su contenido: el admin ve el más nuevo; el
   // cliente, el más nuevo que le corresponde (ej. Claude: solo «Tu enlace
   // seguro…»). Quedan en memoria para la fila de correos del panel.
   const results: CodeLookupResult[] = [];
-  for (const item of items.slice(0, 4)) {
-    const body = await cachedBody("mail|" + item.ref, () => connectedMailBody(item.ref));
+  for (const item of items.slice(0, 6)) {
+    const body = await connectedBody(email, item.ref);
     results.push(withFallbackExtraction(listedEmailResult(item, body, items)));
   }
   const newest = results[0]!;
@@ -2257,7 +2286,7 @@ async function lookupConnectedMail(email: string, platform?: string | null): Pro
  *  recientes de la misma dirección, no solo el más nuevo). */
 export async function fetchListedEmail(sourceId: string, email: string, item: ListedEmail): Promise<CodeLookupResult | null> {
   if (sourceId === "correo_conectado") {
-    return withFallbackExtraction(listedEmailResult(item, await cachedBody("mail|" + item.ref, () => connectedMailBody(item.ref)), []));
+    return withFallbackExtraction(listedEmailResult(item, await connectedBody(email, item.ref), []));
   }
   if (sourceId === "latinocol_outlook") return listedEmailResult(item, await lcOutlookBody(email, item.ref), []);
   if (sourceId === "latinocol_yurama") return listedEmailResult(item, await lcYuramaBody(item.ref, email), []);
@@ -2288,7 +2317,7 @@ export function recentInboxMails(sourceId: string, email: string, result: CodeLo
   const connected = sourceId === "correo_conectado";
   if ((!INBOX_LINK_SOURCES.includes(sourceId) && sourceId !== TIOJ_ID && !connected) || !result.items?.length) return [];
   return result.items.slice(0, n).map(item => {
-    const body = lcBodyCache.get(connected ? "mail|" + item.ref : "juanpa|" + email.toLowerCase() + "|" + item.ref);
+    const body = lcBodyCache.get(connected ? connectedKey(email, item.ref) : "juanpa|" + email.toLowerCase() + "|" + item.ref);
     const r = body !== undefined ? listedEmailResult(item, body, []) : null;
     const approval = r ? loginApprovalOf(r) : null;
     const value = r && r.found ? (approval?.approveUrl ?? loginLinkOf(r) ?? r.value) : null;
@@ -2574,7 +2603,8 @@ const OTP_PHRASES_RE = /one[- ]time pass(word|code)|contrase[nñ]a (de un solo u
 // de las solicitudes para aprobar una TV de Netflix): tampoco es un cambio
 // de contraseña. Antes esa frase hacía descartar el correo como «cambio de
 // datos» y al cliente le llegaba el código viejo.
-const NO_PASSWORD_RE = /no se (requiere|necesita) (tu |una |ninguna )?contrase[nñ]a|sin (necesidad de )?(usar |poner )?(tu |una )?contrase[nñ]a|no (necesitas|requieres|hace falta) (tu |una |ninguna )?contrase[nñ]a|no password (is )?(needed|required)|without (a |your |any )?password|n[aã]o (é )?(necess[aá]ri[ao]|precisa)[^.]{0,20}senha/gi;
+// Igual «Alguien que conoce tu contraseña intenta iniciar sesión» (código de Amazon para entrar).
+const NO_PASSWORD_RE = /(?:alguien|una persona|someone|anyone|a person)\s+(?:que\s+|who\s+|that\s+)?(?:conoce|sabe|tiene|knows|has)\s+(?:tu|su|your)\s+(?:contrase[nñ]a|password)|no se (requiere|necesita) (tu |una |ninguna )?contrase[nñ]a|sin (necesidad de )?(usar |poner )?(tu |una )?contrase[nñ]a|no (necesitas|requieres|hace falta) (tu |una |ninguna )?contrase[nñ]a|no password (is )?(needed|required)|without (a |your |any )?password|n[aã]o (é )?(necess[aá]ri[ao]|precisa)[^.]{0,20}senha/gi;
 
 /** true = el correo es para cambiar/recuperar datos de la cuenta (o el
  *  enlace lleva a eso): al cliente nunca se le muestra. */

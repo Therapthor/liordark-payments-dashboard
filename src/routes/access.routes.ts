@@ -963,7 +963,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   if (quickRetry) {
     const key = accountId + "|" + (actionId ?? "");
     const hit = quickLookups.get(key);
-    if (hit && (hit.pending || Date.now() - hit.at < 3_000)) result = await hit.p;
+    if (hit && (hit.pending || Date.now() - hit.at < (account.codeSource === "correo_conectado" ? 1_000 : 3_000))) result = await hit.p;
     else {
       const entry: { at: number; pending: boolean; p: Promise<Awaited<ReturnType<typeof doLookup>>> } = { at: Date.now(), pending: true, p: doLookup() };
       quickLookups.set(key, entry);
@@ -980,7 +980,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   }
   res.json({
     found: result.found, kind: result.kind, value: result.value, sourceLabel: codeSourceLabel(account.codeSource),
-    ...(quickRetry && (!result.found || result.repeated) ? { retry: true } : {}),
+    ...(quickRetry && (!result.found || result.repeated) ? { retry: true, ...(account.codeSource === "correo_conectado" ? { retryEverySeconds: 2 } : {}) } : {}),
     ...(await lookupExtras(account.codeSource, account.email, result)),
   });
 });

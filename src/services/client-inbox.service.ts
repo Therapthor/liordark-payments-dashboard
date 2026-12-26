@@ -62,7 +62,9 @@ function resultOf(r: Row): CodeLookupResult {
 function rowsFor(a: InboxAccount, sourceId: string): Row[] {
   const since = new Date(Date.now() - 24 * 3600_000).toISOString();
   return (selectRows.all(sourceId, a.email.trim().toLowerCase(), since) as Row[])
-    .filter(r => samePlatform(r.platform, a.platform) && !clientBlockReason(sourceId, resultOf(r)));
+    .filter(r => samePlatform(r.platform, a.platform) && !clientBlockReason(sourceId, resultOf(r)))
+    // Buzón compartido: además debe nombrar a su plataforma (nunca un correo ajeno).
+    .filter(r => sourceId !== "correo_conectado" || (platformMailHint(a.platform)?.test(r.subject + " " + (r.email_html ?? "")) ?? true));
 }
 
 function linkLabel(url: string, approval: boolean, subject = ""): string {
@@ -102,6 +104,8 @@ function listItems(a: InboxAccount, sourceId: string): ClientInboxItem[] {
     const key = item.kind + "|" + item.value;
     if (seen.has(key)) continue;
     seen.add(key);
+    // Varios seguidos en el mismo buzón: solo vale el más reciente.
+    if (sourceId === "correo_conectado" && out.length) item.expired = true;
     out.push(item);
   }
   return out;
@@ -122,12 +126,12 @@ const jobKey = (a: InboxAccount, sourceId: string) => sourceId + "|" + a.email.t
 function minGapMs(sourceId: string): number {
   if (sourceId === OZARK_ID) return 8_000; // al tocar otra opción; si no, cada 20 s (everyMs)
   if (sourceId === SPOTPRE_ID || sourceId === MAILREADER_ID) return SP_MIN_GAP_MS;
-  return 4_000;
+  return sourceId === "correo_conectado" ? 2_000 : 4_000;
 }
 function everyMs(sourceId: string): number {
   if (sourceId === OZARK_ID) return ozarkEveryMs();
   if (laneIsSlow(sourceId)) return 20_000;
-  return Math.max(minGapMs(sourceId), QUICK_RETRY_SOURCES.includes(sourceId) ? 4_000 : 8_000);
+  return Math.max(minGapMs(sourceId), sourceId === "correo_conectado" ? 2_000 : QUICK_RETRY_SOURCES.includes(sourceId) ? 4_000 : 8_000);
 }
 
 function sleep(job: Job, ms: number): Promise<void> {
@@ -163,7 +167,7 @@ async function runJob(key: string, a: InboxAccount, job: Job): Promise<void> {
       job.passes++;
       lastCheck.set(key, { at: Date.now(), problem });
       // Llegó uno de ahora: listo. Uno viejo que recién se ve se lista, pero se sigue buscando.
-      const fresh = new Date(job.startedAt - 10 * 60_000).toISOString();
+      const fresh = new Date(job.startedAt - (job.sourceId === "correo_conectado" ? 90_000 : 10 * 60_000)).toISOString();
       if (rowsFor(a, job.sourceId).some(r => !job.known.has(r.id) && (r.received_iso ?? fresh) >= fresh)) break;
       if (Date.now() >= job.until || Date.now() - job.seenAt > SEEN_MS || recentBrokenSource(job.sourceId, a.email)) break;
     }
