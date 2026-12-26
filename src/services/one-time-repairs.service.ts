@@ -125,6 +125,11 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
   // 24-dic-2026 — Ozark cambió su sistema de códigos: el dueño pidió ponerlo en mantenimiento.
   once("2026-12-24-ozark-mantenimiento", () => `Ozark en mantenimiento: ${setOzarkMaintenance(true)} cuenta(s) con la venta en pausa`);
+  // 26-dic-2026 — costos reales que dio el dueño (la cuenta, al mes).
+  once("2026-12-26-costos-capcut-netflix", () => {
+    const set = db.prepare(`UPDATE catalog_products SET provider_cost = ? WHERE UPPER(TRIM(platform)) = ?`);
+    return `CapCut 2.5: ${set.run("2.5", "CAPCUT PRO").changes} · Netflix 13: ${set.run("13", "NETFLIX PREMIUN").changes}`;
+  });
   // 22-dic-2026 — VIX cuesta 1 USDT la cuenta de 5 (antes figuraba 0.8).
   once("2026-12-22-vix-costo-1", () => {
     const n = db.prepare(`UPDATE catalog_products SET provider_cost = '1' WHERE UPPER(TRIM(platform)) = 'VIX' AND provider_cost IN ('', '0.8')`).run().changes;
