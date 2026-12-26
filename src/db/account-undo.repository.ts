@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { releaseProfile, assignProfileClient, type ReplaceSnapshot } from "./access.repository";
+import { releaseProfile, startLongSeat, assignProfileClient, type ReplaceSnapshot } from "./access.repository";
 import { createManualOverride, deleteManualOverride } from "./manual-overrides.repository";
 
 // ─────────────────────────────────────────────────────────────
@@ -160,6 +160,12 @@ export const undoAccountChange = db.transaction((id: number): UndoResult => {
       snap.expires_override ?? null, snap.plan_months ?? null, snap.moved_at ?? null,
       u.fromProfileId, snap.pin_reset_pending ?? 0, restoreProfileId
     );
+    // Tenía un plan largo en una cuenta individual: vuelve con su fecha (y el aviso mensual del proveedor).
+    const now = db.prepare(`SELECT expires_at AS e FROM access_accounts WHERE id = ?`).get(u.fromAccountId) as { e: string | null };
+    if (fullAccount && !snap.expires_override && u.fromExpiresAt && now.e && u.fromExpiresAt > now.e) {
+      const left = (Date.parse(u.fromExpiresAt) - Date.now()) / 86400e3;
+      startLongSeat(u.fromAccountId!, u.fromExpiresAt, left > 190 ? 12 : left > 95 ? 6 : 3);
+    }
   } else {
     createManualOverride({
       clientPhone: u.clientPhone, wholesalerId: u.wholesalerId, platform: u.platform, email: snap.email ?? u.fromAccountEmail,

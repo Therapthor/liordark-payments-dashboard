@@ -40,9 +40,9 @@ const GEMINI_PLANS: PlanOption[] = [plan(1, 6), plan(3, 15), plan(6, 25), plan(1
 const CANVA_PLANS:  PlanOption[] = [plan(1, 5), plan(3, 10), plan(6, 15), plan(12, 25)];
 // Perfiles: 1 mes al mismo precio de siempre; los paquetes salen más baratos por mes.
 const CRUNCHYROLL_PLANS: PlanOption[] = [plan(1, 4, 3), plan(3, 8, false), plan(6, 14, false), plan(12, 25, 20)];
-const NETFLIX_PLANS:     PlanOption[] = [plan(1, 16, null), plan(3, 45, false), plan(6, 85, false)];
-const CHATGPT_PLANS:     PlanOption[] = [plan(1, 15, null), plan(3, 40, false)];
-const CAPCUT_PLANS:      PlanOption[] = [plan(1, 15, null), plan(3, 40, false)];
+const NETFLIX_PLANS:     PlanOption[] = [plan(1, 16, null), plan(3, 45, false), plan(6, 85, false), plan(12, 160, false)];
+const CHATGPT_PLANS:     PlanOption[] = [plan(1, 15, null), plan(3, 40, false), plan(6, 75, false), plan(12, 140, false)];
+const CAPCUT_PLANS:      PlanOption[] = [plan(1, 15, null), plan(3, 40, false), plan(6, 75, false), plan(12, 140, false)];
 const PRIME_PLANS:       PlanOption[] = [plan(1, 4, null), plan(3, 10, false), plan(6, 18, false), plan(12, 32, false)];
 const HBO_PLANS:         PlanOption[] = [plan(1, 4, null), plan(3, 10, false), plan(6, 18, false), plan(12, 32, false)];
 const PARAMOUNT_PLANS:   PlanOption[] = [plan(1, 5, null), plan(3, 13, false), plan(6, 24, false), plan(12, 48, false)];
@@ -59,6 +59,12 @@ const VIX_PLANS:         PlanOption[] = [plan(1, 3, null), plan(3, 7.5, false), 
 const SPOTIFY_PLANS:     PlanOption[] = [plan(1, 12, null), plan(3, 33, false), plan(6, 63, false), plan(12, 120, false)];
 // Adobe (1 dispositivo, cuenta individual): −13 / −20 / −30 % por mes.
 const ADOBE_PLANS:       PlanOption[] = [plan(1, 25, null), plan(3, 65, false), plan(6, 120, false), plan(12, 210, false)];
+// dic-2026: todo lo activo tiene hasta 12 meses. Donde no hay costo anotado, el
+// anual nunca baja por mes del precio mayorista (Claude 16, Apple TV 4, Movistar 20, Viki 2).
+const CLAUDE_PLANS:      PlanOption[] = [plan(1, 20, null), plan(3, 55, false), plan(6, 105, false), plan(12, 200, false)];
+const APPLE_TV_PLANS:    PlanOption[] = [plan(1, 6, null), plan(3, 16, false), plan(6, 30, false), plan(12, 54, false)];
+const MOVISTAR_PLANS:    PlanOption[] = [plan(1, 25, null), plan(3, 70, false), plan(6, 135, false), plan(12, 250, false)];
+const VIKI_PLANS:        PlanOption[] = [plan(1, 5, null), plan(3, 13, false), plan(6, 24, false), plan(12, 45, false)];
 
 function basePlansFor(platform: string | null | undefined): PlanOption[] | null {
   const p = String(platform ?? "");
@@ -76,6 +82,10 @@ function basePlansFor(platform: string | null | undefined): PlanOption[] | null 
   if (/spotify/i.test(p))     return SPOTIFY_PLANS;
   if (/adobe/i.test(p))       return ADOBE_PLANS;
   if (/\bvix\b/i.test(p))     return VIX_PLANS;
+  if (/^\s*claude\b/i.test(p)) return CLAUDE_PLANS;
+  if (/apple\s*tv/i.test(p))   return APPLE_TV_PLANS;
+  if (/movistar/i.test(p))     return MOVISTAR_PLANS;
+  if (/\bviki\b/i.test(p))    return VIKI_PLANS;
   return null;
 }
 

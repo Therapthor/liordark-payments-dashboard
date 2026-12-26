@@ -271,11 +271,14 @@ function addOneMonth(dateISO: string): string {
 export function duplicateAccount(id: number, hasProfiles: boolean): AccessAccountWithProfiles | null {
   const src = getAccountById(id);
   if (!src) return null;
+  // Copia de una cuenta con plan largo: vale lo pagado al proveedor, no la fecha de ese cliente.
+  const srcMonths = (db.prepare(`SELECT plan_months AS m FROM access_accounts WHERE id = ?`).get(id) as { m: number | null }).m ?? 0;
+  const long = !src.hasProfiles && srcMonths > 1 && src.providerRenewalEnabled && !!src.providerRenewalNextDate && !isBrainPlatform(src.platform);
   const [copy] = createAccountsBulk({
     platform: src.platform, provider: src.provider, hasProfiles,
-    expiresAt: src.expiresAt,
+    expiresAt: long ? src.providerRenewalNextDate : src.expiresAt,
     pairs: [{ email: src.email, password: src.password }],
-    providerRenewalEnabled:  src.providerRenewalEnabled,
+    providerRenewalEnabled:  src.providerRenewalEnabled && !long,
     providerRenewalCost:     src.providerRenewalCost,
     providerRenewalCurrency: src.providerRenewalCurrency,
     providerRenewalNextDate: src.providerRenewalNextDate,
@@ -287,6 +290,7 @@ export function duplicateAccount(id: number, hasProfiles: boolean): AccessAccoun
          FROM access_accounts WHERE id = ?)
     WHERE id = ?
   `).run(id, copy!.id);
+  if (long) setAccountPlanMonths(copy!.id, null);
   // La copia es de la misma categoría: también va con menos perfiles.
   if (src.hasProfiles && hasProfiles) {
     for (const p of copy!.profiles.slice(1).reverse().slice(0, src.removedProfiles)) removeFreeProfile(p.id);
@@ -631,7 +635,37 @@ export function releaseProfile(id: number, origin = ""): AccessProfile | null {
     WHERE id = ?
   `).run(id);
   if (result.changes === 0) return null;
-  return getProfileById(id);
+  const freed = getProfileById(id);
+  if (freed) endLongSeat(freed.accountId);
+  return freed;
+}
+
+// ── Cuenta individual fuera del cerebro (Adobe, Claude, Apple TV) vendida por
+// varios meses: vence cuando vence el cliente, pero al proveedor se le paga mes
+// a mes. La fecha pagada queda en «Pagos › Renovaciones con proveedor» para que
+// el panel la recuerde cada mes. ──
+export function startLongSeat(accountId: number, clientDate: string, months: number): void {
+  const a = db.prepare(`SELECT platform, has_profiles AS hp, expires_at AS paid, provider_renewal_enabled AS on_ FROM access_accounts WHERE id = ?`)
+    .get(accountId) as { platform: string; hp: number; paid: string | null; on_: number } | undefined;
+  if (!a || a.hp || isBrainPlatform(a.platform)) return;
+  db.prepare(`UPDATE access_accounts SET expires_at = ?, plan_months = ?, updated_at = datetime('now') WHERE id = ?`).run(clientDate, months, accountId);
+  if (a.on_ || !a.paid || a.paid >= clientDate) return;
+  db.prepare(`
+    UPDATE access_accounts SET provider_renewal_enabled = 1, provider_renewal_next_date = ?,
+      provider_renewal_cost = CASE WHEN provider_renewal_cost != '' THEN provider_renewal_cost ELSE
+        COALESCE((SELECT provider_cost FROM catalog_products WHERE UPPER(TRIM(platform)) = UPPER(TRIM(access_accounts.platform)) LIMIT 1), '') END
+    WHERE id = ?
+  `).run(a.paid, accountId);
+}
+
+/** Se fue el cliente del plan largo: la cuenta vuelve a valer lo pagado al proveedor (no se revende como si durara el año). */
+function endLongSeat(accountId: number): void {
+  db.prepare(`
+    UPDATE access_accounts SET expires_at = provider_renewal_next_date, plan_months = NULL,
+      provider_renewal_enabled = 0, provider_renewal_next_date = NULL, updated_at = datetime('now')
+    WHERE id = ? AND has_profiles = 0 AND plan_months > 1 AND provider_renewal_enabled = 1 AND provider_renewal_next_date < expires_at
+      AND NOT EXISTS (SELECT 1 FROM access_profiles p WHERE p.account_id = access_accounts.id AND p.client_phone != '')
+  `).run(accountId);
 }
 
 /** Marca si el cliente de un perfil confirmó que renueva o no (o lo deja sin marcar). */
@@ -884,8 +918,7 @@ export const sellProfile = db.transaction((platform: string, clientPhone: string
     const acc = db.prepare(`SELECT has_profiles FROM access_accounts WHERE id = ?`).get(row.accountId) as { has_profiles: number } | undefined;
     if (acc && !acc.has_profiles) {
       const exp = addDaysISOLocal(limaTodayISOLocal(), opts.days);
-      db.prepare(`UPDATE access_accounts SET expires_at = ?, plan_months = ?, updated_at = datetime('now') WHERE id = ?`)
-        .run(exp, opts.months ?? Math.round(opts.days / 30), row.accountId);
+      startLongSeat(row.accountId, exp, opts.months ?? Math.round(opts.days / 30));
       row.expiresAt = exp;
     }
   }
@@ -1233,12 +1266,14 @@ export function releaseProfilesByPhone(platform: string, clientPhone: string): n
   const digits = clientPhone.replace(/\D/g, "");
   if (!digits) return 0;
 
+  const seats = db.prepare(`SELECT p.account_id AS id FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE substr(p.client_phone, -9) = substr(?, -9) AND a.platform = ?`).all(digits, plat) as { id: number }[];
   const result = db.prepare(`
     UPDATE access_profiles
     SET client_phone = '', renewal_status = '', order_ref = '', updated_at = datetime('now')
     WHERE substr(client_phone, -9) = substr(?, -9)
       AND account_id IN (SELECT id FROM access_accounts WHERE platform = ?)
   `).run(digits, plat);
+  for (const s of seats) endLongSeat(s.id);
 
   return result.changes;
 }
@@ -1249,11 +1284,13 @@ export function releaseProfilesByPhone(platform: string, clientPhone: string): n
  *  combo parcial (algunos ítems vendidos, otro sin stock). */
 export function releaseProfilesByOrderRef(orderRef: string): number {
   if (!orderRef.trim()) return 0;
+  const seats = db.prepare(`SELECT account_id AS id FROM access_profiles WHERE order_ref = ?`).all(orderRef) as { id: number }[];
   const result = db.prepare(`
     UPDATE access_profiles
     SET client_phone = '', renewal_status = '', order_ref = '', updated_at = datetime('now')
     WHERE order_ref = ?
   `).run(orderRef);
+  for (const s of seats) endLongSeat(s.id);
   return result.changes;
 }
 
@@ -1713,7 +1750,7 @@ export const replaceClientAccount = db.transaction((params: {
   // lleva su referencia al lugar nuevo. Sin esto, al mayorista una venta
   // normal de una plataforma sin perfiles le figuraba como «Cuenta completa».
   const sourceRow = source.kind === "profile"
-    ? db.prepare(`SELECT order_ref AS ref, plan_months AS months FROM access_profiles WHERE id = ?`).get(source.profileId) as { ref: string; months: number | null } | undefined
+    ? db.prepare(`SELECT p.order_ref AS ref, p.plan_months AS months, a.plan_months AS seatMonths FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?`).get(source.profileId) as { ref: string; months: number | null; seatMonths: number | null } | undefined
     : undefined;
   const sourceRef = sourceRow?.ref || "";
 
@@ -1746,7 +1783,8 @@ export const replaceClientAccount = db.transaction((params: {
   const keepDate = params.expiresAt ?? source.preservedExpiresAt;
   const single = db.prepare(`SELECT has_profiles AS hasProfiles, platform FROM access_accounts WHERE id = ?`).get(params.targetAccountId) as { hasProfiles: number; platform: string } | undefined;
   if (keepDate && single && !single.hasProfiles && !isBrainPlatform(single.platform)) {
-    db.prepare(`UPDATE access_accounts SET expires_at = ?, updated_at = datetime('now') WHERE id = ?`).run(keepDate, params.targetAccountId);
+    if ((sourceRow?.seatMonths ?? 0) > 1) startLongSeat(params.targetAccountId, keepDate, sourceRow!.seatMonths!);
+    else db.prepare(`UPDATE access_accounts SET expires_at = ?, updated_at = datetime('now') WHERE id = ?`).run(keepDate, params.targetAccountId);
     db.prepare(`UPDATE access_profiles SET expires_override = NULL WHERE id = ?`).run(freeProfileId);
   }
 

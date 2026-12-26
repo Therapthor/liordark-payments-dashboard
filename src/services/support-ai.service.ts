@@ -95,8 +95,8 @@ PLATAFORMAS
 - NETFLIX: perfil personal. Si la TV pide «código de acceso temporal», «Hogar de Netflix» o dice «algo salió mal», lo atiende una persona.
 - YOUTUBE PREMIUM: se activa en el correo del propio cliente (pide su correo y contraseña al comprar); no es renovable.
 - CANVA y GEMINI: se activan en el correo del cliente (lo pide al comprar).
-- CHATGPT y CAPCUT: acceso compartido por 1 o 3 meses.
-- CRUNCHYROLL, PRIME VIDEO, HBO MAX, PARAMOUNT+ y SPOTIFY: planes de varios meses (precios en el catálogo).`;
+- CHATGPT y CAPCUT: acceso compartido por 1, 3, 6 o 12 meses.
+- CRUNCHYROLL, PRIME VIDEO, HBO MAX, PARAMOUNT+, NETFLIX, CLAUDE y SPOTIFY: planes de varios meses (precios en el catálogo).`;
 
 // ── Configuración y claves (propias, con el mismo formato que las de Manguito Pro) ──
 
@@ -109,7 +109,7 @@ export function supportConfig(): SupportConfig {
     model: SUPPORT_MODELS.some(m => m.id === model) ? model : DEFAULT_MODEL,
     extra: getAdminSetting(K.extra) || "",
     // Texto guardado por el dueño antes de quitar el límite de códigos: se corrige esa línea.
-    knowledge: (getAdminSetting(K.knowledge) ?? DEFAULT_KNOWLEDGE).replace(/; 3 consultas por cuenta al día\.( Si se acaban, se pueden pedir más intentos \(lo aprueba el equipo\)\.)?/, ", sin límite: en «Códigos» ve los de las últimas 24 horas y toca «Actualizar»."),
+    knowledge: (getAdminSetting(K.knowledge) ?? DEFAULT_KNOWLEDGE).replace("acceso compartido por 1 o 3 meses", "acceso compartido por 1, 3, 6 o 12 meses").replace(/; 3 consultas por cuenta al día\.( Si se acaban, se pueden pedir más intentos \(lo aprueba el equipo\)\.)?/, ", sin límite: en «Códigos» ve los de las últimas 24 horas y toca «Actualizar»."),
     dailyCap: getAdminSetting(K.dailyCap) !== null && Number.isFinite(cap) && cap >= 0 ? cap : DEFAULT_DAILY_CAP,
   };
 }

@@ -2634,7 +2634,7 @@
       <div class="catalog-main">
         <div class="catalog-name">${escapeHtml(a.platform)} — ${escapeHtml(a.email)}</div>
         <div class="catalog-desc">
-          💰 ${escapeHtml(a.providerRenewalCost)} ${escapeHtml(a.providerRenewalCurrency)} ·
+          ${a.providerRenewalCost ? `💰 ${escapeHtml(a.providerRenewalCost)} ${escapeHtml(a.providerRenewalCurrency)} ·` : ""}
           📅 Próxima renovación: ${a.providerRenewalNextDate ? fmtDateLong(a.providerRenewalNextDate) : "—"}
           ${daysInfo.text ? ` · <span class="feed-status ${daysInfo.cls}">${escapeHtml(daysInfo.text)}</span>` : ""}
         </div>
