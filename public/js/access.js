@@ -1350,7 +1350,7 @@
     const since = Number.isFinite(t) ? new Date(t - 5 * 3600e3).toISOString().slice(0, 10) : ""; // hora de Lima
     return `Hola! Necesito soporte con una cuenta de *${account.platform}*.\n📧 Correo: ${account.email}`
       + (account.password ? `\n🔑 Contraseña: ${account.password}` : "")
-      + (since ? `\n📅 Fecha de ingreso: ${fmtDateLong(since)}` : "");
+      + (since ? `\n📅 Fecha de compra: ${fmtDateLong(since)}` : "");
   }
 
   // Solo correo:contraseña — para pegar directo donde haga falta ese
