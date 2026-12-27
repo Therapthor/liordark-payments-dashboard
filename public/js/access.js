@@ -641,6 +641,10 @@
       </div>`;
   }
 
+  /** Clientes de la tienda en esta cuenta (los de mayoristas los atiende su mayorista). */
+  const msgPeople = (account) => account.profiles.filter(p => p.clientPhone && p.wholesalerId == null)
+    .map(p => ({ phone: p.clientPhone, profile: account.hasProfiles ? p.profileName || "Perfil " + p.slotNumber : "" }));
+
   function renderAccountCard(account, opts) {
     const open = !!(opts && opts.open);
     // 🔗 Las filas compartidas (pocos días) van debajo de su perfil anfitrión y no cuentan en «N/M ocupado(s)».
@@ -693,6 +697,7 @@
               </div>
             </div>
             <div class="access-account-actions">
+              ${msgPeople(account).length ? `<button class="btn-secondary btn-sm access-message" data-msg="${escapeHtml(JSON.stringify({ platform: account.platform, people: msgPeople(account) }))}" title="Escribirles por correo o WhatsApp a los clientes de esta cuenta">📣 Mensaje a sus clientes</button>` : ""}
               <button class="btn-secondary btn-sm access-copy-account" data-account="${accountAttr}">📋 Copiar datos</button>
               <button class="btn-secondary btn-sm access-copy-credentials" data-account="${accountAttr}">📋 Copiar cuenta</button>
               ${renderRenewControls(account)}
@@ -752,6 +757,7 @@
       actions = `
         ${pinBtn}
         <button class="row-action" data-act="send" data-ctx="${ctx}" title="Enviar cuenta">📧</button>
+        ${wholesaleOwned ? "" : `<button class="row-action" data-act="message" data-ctx="${ctx}" title="Mensaje o advertencia">📣</button>`}
         ${account.codeSource && !wholesaleOwned ? `<button class="row-action" data-act="codes-link" data-ctx="${ctx}" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢</button>` : ""}
         <button class="row-action" data-act="renew-manual" data-ctx="${ctx}" title="Reno-manual — armar mensaje de renovación por WhatsApp">💬</button>
         <button class="row-action" data-act="replace" data-ctx="${ctx}" title="Cambiar a otra cuenta (nueva o en uso)">🔄</button>
@@ -854,6 +860,8 @@
         copyToClipboard(btn, btn.dataset.email, "✅");
       });
     });
+
+    target.querySelectorAll(".access-message").forEach(btn => btn.addEventListener("click", () => window.LiordarkMessage.open(JSON.parse(btn.dataset.msg))));
 
     target.querySelectorAll(".access-open-code").forEach(btn => {
       btn.addEventListener("click", (e) => {
@@ -1053,6 +1061,7 @@
 
   function handleRowAction(act, ctx) {
     if (act === "codes-link")   return window.LiordarkCodeViewer.share({ id: ctx.accountId, platform: ctx.platform, email: ctx.email, clientPhone: ctx.clientPhone });
+    if (act === "message")      return window.LiordarkMessage.open({ platform: ctx.platform, people: [{ phone: ctx.clientPhone, profile: ctx.profileName }] });
     if (act === "send")         return sendEntrega(ctx.clientPhone, ctx, { profileId: ctx.id });
     if (act === "renew-manual") return sendRenewalManual(ctx);
     if (act === "edit")         return openProfileModal(ctx);
@@ -2099,6 +2108,7 @@
           <div class="access-client-item-actions">
             <button class="btn-secondary btn-sm client-view-account" data-idx="${idx}">👁 Ver cuenta</button>
             <button class="btn-secondary btn-sm client-send-account" data-idx="${idx}">📧 Enviar cuenta</button>
+            ${p.wholesalerId != null ? "" : `<button class="btn-secondary btn-sm client-message" data-idx="${idx}" data-kind="p" title="Escribirle por correo o WhatsApp">📣 Mensaje</button>`}
             ${p.codesLink ? `<button class="btn-secondary btn-sm client-codes-link" data-idx="${idx}" data-kind="p" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢 Enviar bandeja</button>` : ""}
             <button class="btn-secondary btn-sm client-fix-time" data-idx="${idx}" title="Corregir sus meses o su fecha (si le pusiste de más o de menos)">📅 Corregir tiempo</button>
             <button class="btn-secondary btn-sm client-replace-account" data-idx="${idx}">🔄 Cambiar cuenta</button>
@@ -2127,6 +2137,7 @@
           <div class="access-client-item-actions">
             ${o.accountId ? `<button class="btn-secondary btn-sm client-ov-view" data-idx="${idx}">👁 Ver cuenta</button>` : ""}
             <button class="btn-secondary btn-sm client-ov-send" data-idx="${idx}">📧 Enviar cuenta</button>
+            ${o.wholesalerId != null ? "" : `<button class="btn-secondary btn-sm client-message" data-idx="${idx}" data-kind="o" title="Escribirle por correo o WhatsApp">📣 Mensaje</button>`}
             ${o.codesLink ? `<button class="btn-secondary btn-sm client-codes-link" data-idx="${idx}" data-kind="o" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢 Enviar bandeja</button>` : ""}
             <button class="btn-secondary btn-sm client-ov-replace" data-idx="${idx}">🔄 Cambiar cuenta</button>
             ${o.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="o" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
@@ -2247,6 +2258,12 @@
         if (item && item.undoId && window.LiordarkReplace) {
           window.LiordarkReplace.undo(item.undoId, String(item.clientPhone || "").replace(/\D/g, "").slice(-9), () => runSearch(activeQuery));
         }
+        return;
+      }
+      const msgBtn = e.target.closest(".client-message");
+      if (msgBtn) {
+        const c = (msgBtn.dataset.kind === "o" ? lastClientOverrides : lastClientProfiles)[Number(msgBtn.dataset.idx)];
+        if (c) window.LiordarkMessage.open({ platform: c.platform, people: [{ phone: c.clientPhone, profile: c.profileName }] });
         return;
       }
       const codesBtn = e.target.closest(".client-codes-link");

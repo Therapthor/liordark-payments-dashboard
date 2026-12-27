@@ -17,7 +17,7 @@
   MP.collapse.register(".soporte-actions", { keep: 2, prefer: ["a[href*='wa.me'], a[href*='whatsapp']", "[data-act='solved']"] });
 
   // ── Clientes: 2 acciones a la vista; Banear / Fraude / resto en «⋯» ──
-  MP.collapse.register(".web-customer-actions", { keep: 2 });
+  MP.collapse.register(".web-customer-actions", { keep: 3, prefer: [".web-customer-message-btn"] });
 
   // ── Mayoristas: «Ajustar saldo» y «Asignar cuenta» a la vista ──
   MP.collapse.register("#wholesalers-tbody .table-actions", { keep: 2, prefer: [".ws-adjust-btn", ".ws-assign-btn"] });
@@ -28,7 +28,7 @@
 
   // ── Accesos ──
   MP.collapse.register(".access-account-summary-actions", { keep: 3, prefer: [".access-open-code", ".access-provider-support", ".access-reset-expiry"] });
-  MP.collapse.register(".access-account-actions", { keep: 2, prefer: [".access-replace-all", ".access-copy-credentials", ".access-renew-account", ".access-provider-renewed"] });
-  MP.collapse.register(".access-row-actions", { keep: 3 });
+  MP.collapse.register(".access-account-actions", { keep: 3, prefer: [".access-replace-all", ".access-copy-credentials", ".access-message", ".access-renew-account", ".access-provider-renewed"] });
+  MP.collapse.register(".access-row-actions", { keep: 4 });
   MP.collapse.register(".access-client-item-actions", { keep: 3 });
 })();

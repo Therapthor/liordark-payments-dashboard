@@ -76,6 +76,7 @@
         </div>
         <div class="web-customer-sub">${formatDate(c.createdAt)} · ${purchaseLabel}</div>
         <div class="web-customer-actions">
+          <button class="btn-secondary btn-sm web-customer-message-btn" type="button" title="Escribirle por correo o WhatsApp">📣 Mensaje</button>
           <button class="btn-secondary btn-sm web-customer-access-btn" type="button">🔑 Dar acceso web (link por WhatsApp)</button>
           <button class="btn-danger btn-sm web-customer-fraud-btn" type="button">🚨 Fraude</button>
         </div>`;
@@ -138,6 +139,7 @@
       <div class="web-customer-actions">
         ${unlockBtn}
         ${passwordArea}
+        <button class="btn-secondary btn-sm web-customer-message-btn" type="button" title="Escribirle por correo o WhatsApp">📣 Mensaje</button>
         <button class="btn-secondary btn-sm web-customer-pinlink-btn" type="button">🔑 Link cambio de PIN</button>
         <button class="btn-secondary btn-sm web-customer-resetpin-btn" type="button">♻️ Resetear PIN y cerrar sesión</button>
         ${emailArea}
@@ -329,6 +331,7 @@
       const row = e.target.closest(".web-customer-row");
       if (!row) return;
       const id = Number(row.dataset.id);
+      if (e.target.closest(".web-customer-message-btn")) window.LiordarkMessage.open({ people: [{ phone: row.dataset.phone }] });
       if (e.target.closest(".web-customer-suspend-btn")) suspend(id, row);
       if (e.target.closest(".web-customer-reset-btn")) resetPassword(id);
       if (e.target.closest(".web-customer-email-btn")) setEmail(id, row.dataset.email);
