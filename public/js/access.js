@@ -697,13 +697,14 @@
               </div>
             </div>
             <div class="access-account-actions">
-              ${msgPeople(account).length ? `<button class="btn-secondary btn-sm access-message" data-msg="${escapeHtml(JSON.stringify({ platform: account.platform, people: msgPeople(account) }))}" title="Escribirles por correo o WhatsApp a los clientes de esta cuenta">📣 Mensaje a sus clientes</button>` : ""}
+              ${msgPeople(account).length ? `<button class="btn-secondary btn-sm access-message" data-msg="${escapeHtml(JSON.stringify({ platform: account.platform, people: msgPeople(account) }))}" title="Escribirles por correo o WhatsApp a los clientes de esta cuenta" aria-label="Mensaje a sus clientes">📣</button>` : ""}
               <button class="btn-secondary btn-sm access-copy-account" data-account="${accountAttr}">📋 Copiar datos</button>
               <button class="btn-secondary btn-sm access-copy-credentials" data-account="${accountAttr}">📋 Copiar cuenta</button>
               ${renderRenewControls(account)}
               ${canGiveFullAccount(account) ? `<button class="btn-secondary btn-sm access-full-client" data-account-id="${account.id}" title="Dar la cuenta entera (todos los perfiles) a un cliente">👤 Cuenta completa</button>` : ""}
               ${account.hasProfiles ? `<button class="btn-secondary btn-sm access-pin-mode" data-account-id="${account.id}" data-on="${account.pinMode ? 1 : 0}" title="Cada perfil con su PIN: el cliente solo entra al suyo">${account.pinMode ? "🔓 Quitar PIN" : "🔒 Perfiles con PIN"}</button>` : ""}
               ${account.chatgptGroup ? `<button class="btn-secondary btn-sm access-replace-all" data-account-id="${account.id}" title="La cuenta cayó: cambia el correo y la contraseña de todas las cuentas con este mismo correo">🔁 Reemplazar en todas (${account.chatgptGroup})</button>` : ""}
+              ${account.profiles.some(p => p.clientPhone) || (account.overrides || []).length ? `<button class="btn-secondary btn-sm access-transfer" data-account-id="${account.id}" title="La cuenta cayó: pasa a todos sus clientes a otra cuenta libre">🚚 Traspasar cuenta</button>` : ""}
               <button class="btn-secondary btn-sm access-edit-account" data-account-id="${account.id}">✏️ Editar cuenta</button>
               <button class="btn-secondary btn-sm access-delete-account" data-account-id="${account.id}">🗑 Eliminar cuenta</button>
             </div>
@@ -861,6 +862,7 @@
       });
     });
 
+    target.querySelectorAll(".access-transfer").forEach(btn => btn.addEventListener("click", () => window.LiordarkTransfer.open(Number(btn.dataset.accountId))));
     target.querySelectorAll(".access-message").forEach(btn => btn.addEventListener("click", () => window.LiordarkMessage.open(JSON.parse(btn.dataset.msg))));
 
     target.querySelectorAll(".access-open-code").forEach(btn => {

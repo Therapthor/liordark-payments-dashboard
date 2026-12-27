@@ -70,7 +70,7 @@ function whyNotUndoable(u: UndoRow): string | null {
   const recent = db.prepare(`SELECT 1 FROM account_change_undo WHERE id = ? AND created_at >= datetime('now', ?)`).get(u.id, `-${UNDO_DAYS} days`);
   if (!recent) return `Pasaron más de ${UNDO_DAYS} días: ya no se puede regresar.`;
   const later = db.prepare(`
-    SELECT 1 FROM account_change_undo WHERE id > ? AND platform = ? AND substr(client_phone, -9) = ? LIMIT 1
+    SELECT 1 FROM account_change_undo WHERE id > ? AND platform = ? AND substr(client_phone, -9) = ? AND undone_at IS NULL LIMIT 1
   `).get(u.id, u.platform, last9(u.clientPhone));
   if (later) return "Después de este cambio hubo otro para este cliente: solo se puede regresar el último.";
   return null;

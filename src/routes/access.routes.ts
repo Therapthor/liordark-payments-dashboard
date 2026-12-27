@@ -9,6 +9,7 @@ import { emitDashboardEvent } from "../utils/live-events.util";
 import { db } from "../db/db";
 import { completeProviderRenewalPending, replaceOptionsFor, replaceClientTo, undoReplacement, type ReplaceSubject } from "../services/support-reports.service";
 import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.repository";
+import { transferInfo, transferAccount, undoTransfer } from "../services/account-transfer.service";
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
 import { clientTimeView, correctClientTime, logClientTime, undoClientTime } from "../services/client-time.service";
@@ -684,6 +685,21 @@ router.post("/overrides/:id/replace", (req, res) => {
   const result = replaceClientTo(subject, mode, targetAccountId, String(req.body?.profileName ?? ""));
   if (!result.ok) return res.status(400).json({ message: result.message });
   res.json(result);
+});
+
+// 🚚 Traspasar cuenta: todos sus clientes a otra cuenta entera libre (se cayó).
+const transferError = (res: import("express").Response, err: any) => {
+  res.status(err instanceof BulkError ? err.status : 500).json({ message: err instanceof BulkError ? err.message : "No se pudo traspasar. No se movió a nadie." });
+};
+router.get("/accounts/:id/transfer", (req, res) => {
+  try { res.json(transferInfo(Number(req.params.id))); } catch (err) { transferError(res, err); }
+});
+router.post("/accounts/:id/transfer", (req, res) => {
+  try { res.json(transferAccount(Number(req.params.id), Number(req.body?.targetAccountId), req.body?.pauseSource === true)); } catch (err) { transferError(res, err); }
+});
+router.post("/accounts/:id/transfer/undo", (req, res) => {
+  const ids = (Array.isArray(req.body?.undoIds) ? req.body.undoIds : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 50);
+  try { res.json(undoTransfer(Number(req.params.id), ids, req.body?.resumeSale === true)); } catch (err) { transferError(res, err); }
 });
 
 // ↩️ Reversa: deshace un cambio de cuenta (el último del cliente, hasta 7 días).
