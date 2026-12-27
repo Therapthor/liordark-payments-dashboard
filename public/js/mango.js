@@ -814,7 +814,10 @@
     const prefer = opts.prefer || [];
     const rank = (b) => { const i = prefer.findIndex((sel) => b.matches(sel)); return i === -1 ? prefer.length : i; };
     const ranked = visible.map((b, i) => ({ b, i })).sort((x, y) => rank(x.b) - rank(y.b) || x.i - y.i).map((x) => x.b);
+    const is = (b, list) => (list || []).some((sel) => b.matches(sel));
     for (const b of ranked) {
+      if (is(b, opts.always)) continue;                      // siempre a la vista, no ocupa lugar
+      if (is(b, opts.menu)) { toMenu.push(b); continue; }    // siempre en «⋯»
       if (isDanger(b) && opts.danger !== "keep" && !b.hasAttribute("data-mp-stay")) { toMenu.push(b); continue; }
       const isPrimary = b.matches(".btn-primary, .activation-done-btn, [data-mp-main]");
       if (isPrimary && !primaryKept && opts.primary !== false) { primaryKept = true; b.classList.add("mp-act-primary"); continue; }
