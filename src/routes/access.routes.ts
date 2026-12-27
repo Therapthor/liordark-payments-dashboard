@@ -78,7 +78,7 @@ import {
   inheritCodeConfigFromSiblings,
   countCodeSiblings,
 } from "../db/codes.repository";
-import { QUICK_RETRY_SOURCES, lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, TIOJ_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
+import { QUICK_RETRY_SOURCES, isOldResult, lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, TIOJ_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
 import { listInbox, getInboxHtml, listActivity, sourcesHealth, runCodeWatch, watcherInfo, inboxInfoFor } from "../services/codes-brain.service";
 import { listCodeRequests, rushRequest, typicalArrivalSeconds } from "../services/code-requests.service";
 import { lanesStatus, laneIdOf } from "../services/codes-lanes";
@@ -970,7 +970,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   // nginx espera al panel (6 intentos pasaban de 60 s y salía error 504).
   // Bandejas rápidas (Juanpa, correos conectados): UNA revisión por llamada;
   // el panel repite cada 4 s hasta 1 minuto (la respuesta trae `retry`).
-  const quickRetry = QUICK_RETRY_SOURCES.includes(account.codeSource);
+  const quickRetry = QUICK_RETRY_SOURCES.includes(account.codeSource) || account.codeSource === "vegamig_web";
   const attempts = quickRetry ? 1 : laneIdOf(account.codeSource) === "pally" ? 1 : (account.codeSource === "mailreader_bandeja" || account.codeSource === "spotpre_bandeja") ? 2 : LIST_SOURCES.includes(account.codeSource) ? 4 : undefined;
   const doLookup = () => withLookupContext({ origin: "panel", accountId },
     () => lookupCodeActionWithRetries(account.codeSource!, account.email, actionId, exclude, attempts));
@@ -990,13 +990,15 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   } else result = await doLookup();
   // El admin ve TODO lo que llega (6 dígitos, cambio de datos…); en la
   // respuesta va marcado «adminOnly» si al cliente no se le entrega.
-  if (result.found && result.value && !result.repeated) {
+  // El último que hay es de hace rato: se muestra, pero se sigue buscando el nuevo.
+  const old = quickRetry && !result.repeated && isOldResult(result);
+  if (result.found && result.value && !result.repeated && !old) {
     const snippet = result.providerReceivedAt ? `Recibido: ${result.providerReceivedAt}` : "";
     saveIncomingCode({ accountId, code: result.value, snippet, source: "external" });
   }
   res.json({
     found: result.found, kind: result.kind, value: result.value, sourceLabel: codeSourceLabel(account.codeSource),
-    ...(quickRetry && (!result.found || result.repeated) ? { retry: true, ...(account.codeSource === "correo_conectado" ? { retryEverySeconds: 2 } : {}) } : {}),
+    ...(quickRetry && (!result.found || result.repeated || old) ? { retry: true, ...(account.codeSource === "correo_conectado" ? { retryEverySeconds: 2 } : account.codeSource === "vegamig_web" ? { retryEverySeconds: 5 } : {}) } : {}),
     ...(await lookupExtras(account.codeSource, account.email, result)),
   });
 });

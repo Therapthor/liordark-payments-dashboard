@@ -1,3 +1,4 @@
+import { zoneOffsetMinutes } from "../utils/zone-names";
 import axios from "axios";
 import { createHash } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
@@ -914,7 +915,9 @@ export function parseVegamigPage(page: string): CodeLookupResult {
   if (!srcdoc) return VG_NOT_FOUND;
 
   const emailHtml = decodeHtmlEntities(srcdoc);
-  const received = emailHtmlToText(emailHtml).match(/(?:When|Cu[aá]ndo|Fecha)\s*:\s*([^\n]+)/i)?.[1]?.trim();
+  const said = emailHtmlToText(emailHtml).match(/(?:When|Cu[aá]ndo|Fecha)\s*:\s*([^\n]+)/i)?.[1]?.trim();
+  const at = parseProviderDate(said);
+  const received = at ? at.toISOString() : said; // con zona clara: así se ordena y se sabe si es viejo
   // Lo que muestra esta página es para el cliente, sin restricciones.
   const r = extractCodeFromEmailHtml(emailHtml, received, { anyButtonFallback: true });
   return { ...r, emailHtml, ...(received && !r.providerReceivedAt ? { providerReceivedAt: received } : {}) };
@@ -1358,7 +1361,8 @@ function juanpaDate(raw: string): string | undefined {
   if (!m) return undefined;
   let t = Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0));
   const ahead = t - Date.now();
-  if (ahead > 5 * 60_000) t -= Math.ceil(ahead / 3_600_000) * 3_600_000;
+  // Con el mismo margen: si su reloj va un minuto adelantado, no se le resta una hora de más.
+  if (ahead > 5 * 60_000) t -= Math.ceil((ahead - 5 * 60_000) / 3_600_000) * 3_600_000;
   return new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -2487,24 +2491,36 @@ function isSameCode(result: CodeLookupResult, seen: SeenCode | null): boolean {
 
 const NOT_FOUND: CodeLookupResult = { found: false, kind: null, value: null };
 
+/** ¿El correo llegó hace más de 10 min? (los códigos duran eso). Al buscar uno
+ *  recién pedido, ese es el de antes: se sigue esperando el nuevo. */
+const OLD_RESULT_MS = 10 * 60_000;
+export function isOldResult(r: CodeLookupResult, now = Date.now()): boolean {
+  const at = r.found ? parseProviderDate(r.providerReceivedAt) : null;
+  return !!at && at.getTime() < now - OLD_RESULT_MS;
+}
+
 async function retryUntilNewCode(
   attemptLookup: () => Promise<CodeLookupResult>,
   exclude: SeenCode | null,
   attempts: number,
-  delayMs: number
+  delayMs: number,
+  skipOld = false
 ): Promise<CodeLookupResult> {
-  let lastRepeat: CodeLookupResult | null = null;
+  const started = Date.now();
+  let lastRepeat: CodeLookupResult | null = null, lastOld: CodeLookupResult | null = null;
   for (let i = 0; i < attempts; i++) {
     let result = NOT_FOUND;
     try {
       result = await attemptLookup();
     } catch { /* se reintenta igual */ }
-    if (result.found && !isSameCode(result, exclude)) return result;
-    if (result.found) lastRepeat = result;
+    if (result.found && !isSameCode(result, exclude)) {
+      if (!skipOld || !isOldResult(result, started)) return result;
+      lastOld = result;
+    } else if (result.found) lastRepeat = result;
     if (i < attempts - 1) await new Promise(resolve => setTimeout(resolve, delayMs));
   }
   // No llegó uno nuevo: se muestra el último que hay (ya entregado), no «nada».
-  return lastRepeat ? { ...lastRepeat, repeated: true } : NOT_FOUND;
+  return lastOld ?? (lastRepeat ? { ...lastRepeat, repeated: true } : NOT_FOUND);
 }
 
 /** `exclude`: último código ya entregado — si vuelve a salir el mismo, se
@@ -2519,7 +2535,7 @@ export async function lookupCodeWithRetries(
   if (sourceId === TIOJ_ID && attempts === RETRY_ATTEMPTS && delayMs === RETRY_DELAY_MS) {
     attempts = TIOJ_RETRY_ATTEMPTS; delayMs = TIOJ_RETRY_DELAY_MS;
   }
-  return retryUntilNewCode(() => lookupCode(sourceId, email), exclude, attempts, delayMs);
+  return retryUntilNewCode(() => lookupCode(sourceId, email), exclude, attempts, delayMs, sourceId === "vegamig_web");
 }
 
 /** Igual que lookupCodeWithRetries, pero para una sub-acción puntual
@@ -2648,6 +2664,7 @@ export function sanitizeEmailHtml(html: string, forClient: boolean): string {
 }
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+const MONTHS_ES: Record<string, number> = { ene: 0, abr: 3, ago: 7, set: 8, dic: 11 }; // los demás se escriben igual
 
 /**
  * Hora de llegada del correo tal como la da cada proveedor → Date.
@@ -2681,6 +2698,18 @@ export function parseProviderDate(raw: string | undefined | null): Date | null {
   if (ymd) {
     const [, y, m, d, hh, mm, ss] = ymd;
     return new Date(Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh) + 5, Number(mm), Number(ss ?? 0)));
+  }
+  // Amazon: «Dec 26, 2026 08:19 PM Peru Standard Time» (mes, día, año y el nombre de la zona).
+  const named = s.match(/^([a-záéíóú]{3})[a-záéíóú]*\.?\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m\.?)?\s+([a-záéíóúñ][a-záéíóúñ .'()-]+)$/i)
+    ?? s.match(/^()(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3})[a-záéíóú]*\.?\s+(?:de\s+)?(\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m\.?)?\s+([a-záéíóúñ][a-záéíóúñ .'()-]+)$/i);
+  if (named) {
+    const dmy = named[1] === "";
+    const [mon, d, y, hh, mm, ss, ap, zone] = dmy ? [named[3], named[2], ...named.slice(4)] : named.slice(1);
+    const month = MONTHS[String(mon).toLowerCase()] ?? MONTHS_ES[String(mon).toLowerCase()];
+    const offset = zoneOffsetMinutes(String(zone));
+    if (month === undefined || offset === null) return null;
+    const h = ap ? (Number(hh) % 12) + (/p/i.test(ap) ? 12 : 0) : Number(hh);
+    return new Date(Date.UTC(Number(y), month, Number(d), h, Number(mm) - offset, Number(ss ?? 0)));
   }
   if (/[a-z]{3}/i.test(s) && !(s.toLowerCase().slice(0, 3) in MONTHS) && Number.isNaN(Date.parse(s))) return null;
   const t = Date.parse(s);

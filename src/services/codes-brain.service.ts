@@ -381,6 +381,21 @@ export function getInboxHtml(id: number): { item: InboxItem; html: string | null
   return { item: rowToItem(row), html: row.email_html ? sanitizeEmailHtml(row.email_html, false) : null };
 }
 
+// Correos guardados antes de entender la hora de Amazon («… 08:19 PM Peru
+// Standard Time»): se les pone su hora de verdad. Solo toca los que no la tienen.
+try {
+  const fixInbox = db.prepare(`UPDATE OR IGNORE code_inbox SET provider_received_at = @iso, received_iso = @iso WHERE id = @id`);
+  const fixCode = db.prepare(`UPDATE account_codes SET snippet = 'Recibido: ' || @iso WHERE id = @id`);
+  db.transaction(() => {
+    for (const r of db.prepare(`SELECT id, provider_received_at AS raw FROM code_inbox WHERE received_iso IS NULL AND source_id = 'vegamig_web' AND provider_received_at <> ''`).all() as { id: number; raw: string }[]) {
+      const at = parseProviderDate(r.raw); if (at) fixInbox.run({ id: r.id, iso: at.toISOString() });
+    }
+    for (const r of db.prepare(`SELECT id, snippet AS raw FROM account_codes WHERE snippet LIKE 'Recibido: % Time'`).all() as { id: number; raw: string }[]) {
+      const at = parseProviderDate(r.raw.replace(/^Recibido:\s*/, "")); if (at) fixCode.run({ id: r.id, iso: at.toISOString() });
+    }
+  })();
+} catch (err: any) { console.error("⚠️ hora de los códigos guardados:", err?.message); }
+
 // Búsqueda rápida del panel: el correo de la bandeja que trajo un resultado
 // (lo guarda el observador de arriba antes de que la consulta responda), para
 // «Ver correo» y para saber cuándo llegó aunque el proveedor no dé la hora.

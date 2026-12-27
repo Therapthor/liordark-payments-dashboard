@@ -115,13 +115,14 @@
   // Bandejas rápidas (Juanpa, correos conectados): el servidor revisa una vez
   // y avisa con `retry`; aquí se repite cada 4 s (correo conectado: 2 s) hasta 1 minuto
   // y se corta apenas aparece el código. onTick(segundos) pinta «Buscando… (Ns)».
-  async function lookupNowPolling(id, body, isCancelled, onTick) {
+  async function lookupNowPolling(id, body, isCancelled, onTick, onOld) {
     const started = Date.now();
     let res;
     for (;;) {
       res = await api("/codes/" + id + "/lookup-now", { method: "POST", body: JSON.stringify(body || {}) });
       if (!res.retry || (isCancelled && isCancelled())) return res;
       if (Date.now() - started > 58000) break;
+      if (onOld && res.found) onOld(res); // el de antes, mientras llega el nuevo
       for (let w = 0; w < (res.retryEverySeconds || 4); w++) {
         if (onTick) onTick(Math.floor((Date.now() - started) / 1000));
         await new Promise(r => setTimeout(r, 1000));
@@ -769,7 +770,7 @@
     quickTimer = setInterval(paintElapsed, 1000);
     try {
       const res = target.account
-        ? await lookupNowPolling(target.account.id, target.actionId ? { actionId: target.actionId } : {}, () => seq !== quickSeq)
+        ? await lookupNowPolling(target.account.id, target.actionId ? { actionId: target.actionId } : {}, () => seq !== quickSeq, null, r => { quick.old = r; renderQuick(); paintElapsed(); })
         : await api("/codes/lookup", { method: "POST", body: JSON.stringify({ email: target.email }) });
       if (seq !== quickSeq) return;
       quick.result = res;
@@ -998,6 +999,10 @@
     } else if (q.state === "searching") {
       body = statusHtml("spin", a ? (wantsLink ? "Buscando el enlace…" : "Buscando el código…") : "Buscando en todas las fuentes…",
         `<b data-q-elapsed aria-hidden="true">0 s</b> · la página del proveedor puede tardar hasta 1 minuto`);
+      const o = q.old, od = o && receivedDate(o);
+      if (o && o.kind === "code" && od) {
+        meta = `El último es de ${agoText(Date.now() - od.getTime())} (${escapeHtml(od.toLocaleTimeString("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" }))}): <b>${escapeHtml(o.value)}</b> · esperando uno nuevo…`;
+      }
     } else if (q.state === "totp") {
       const left = totpLeft();
       pill = `<span class="cx-pill new">2FA en vivo</span>`;
