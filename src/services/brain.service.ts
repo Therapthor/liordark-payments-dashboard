@@ -9,6 +9,7 @@ import { pickBestFit, fitInfo } from "../db/best-fit";
 import { SHARE_MAX_DAYS, SHORT_MAX_EXTRA_DAYS } from "../db/share-host";
 import { refreshAutoFloors, planFloorDays, listFloorInfos, usesSellFloor, type FloorInfo } from "../db/sell-floor";
 import { listPlatforms } from "../db/access.repository";
+import { providerRenewalQueued } from "../db/renewal-pay-links.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { createWholesalerNotification } from "../db/wholesaler-notifications.repository";
 import { createPendingAssignment } from "../db/pending-assignments.repository";
@@ -372,7 +373,8 @@ export function runBrain(origin: "auto" | "manual" = "auto"): BrainPlan {
     let expiredCount = 0;
     for (const u of units) for (const p of [...u.profiles, ...u.shared]) {
       // Solo clientes de verdad: el stock reservado a un mayorista sigue a la cuenta.
-      if (p.clientPhone && p.date && p.date < today) { freeExpired(p, u); expiredCount++; }
+      // Ya pagó y falta que el dueño la renueve con el proveedor (Spotify): conserva su cuenta.
+      if (p.clientPhone && p.date && p.date < today && !providerRenewalQueued(p.id)) { freeExpired(p, u); expiredCount++; }
     }
     if (expiredCount) plan.expired.push({ platform, count: expiredCount });
 

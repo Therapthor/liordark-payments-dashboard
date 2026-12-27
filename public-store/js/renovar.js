@@ -377,7 +377,10 @@
   function packSuccess() {
     packStop();
     const n = packItems.filter(it => packSelected.has(it.key) || it.paid).length;
-    document.getElementById("renew-success-text").textContent = n > 1
+    const combo = packItems.some(it => it.kind === "combo" && (packSelected.has(it.key) || it.paid));
+    document.getElementById("renew-success-text").textContent = combo
+      ? "Tu combo quedó renovado y conservas tus cuentas. Lo nuevo ya está en «Mis cuentas». Si trae Spotify, lo activamos en tu misma cuenta y te avisamos. 🙌"
+      : n > 1
       ? `Se renovaron tus ${n} cuentas con las mismas que ya tenías. 🙌`
       : "Se renovó con la misma cuenta que ya tenías. 🙌";
     showState("renew-success");
@@ -395,7 +398,7 @@
   function packRenderSummary() {
     const p = packLocalPricing();
     document.getElementById("renew-pack-count").textContent =
-      p.count === 1 ? "1 cuenta" : p.count + " cuentas";
+      p.count === 1 ? (p.singles ? "1 cuenta" : "tu combo") : p.count + " cuentas";
     document.getElementById("renew-pack-total").textContent = "S/ " + p.total.toFixed(2);
     const dRow = document.getElementById("renew-pack-discount-row");
     dRow.hidden = !(p.discount > 0);
@@ -409,6 +412,8 @@
       : (singlesAvailable >= packDiscountMin && missing > 0
           ? `🎁 Marca ${missing} más y te descontamos ${packDiscountPct}%`
           : `🎁 Renueva ${packDiscountMin} o más plataformas juntas y te descontamos ${packDiscountPct}%`);
+    // Solo un combo en el link: ya trae su descuento, no hay nada más que juntar.
+    promo.hidden = !packItems.some(i => i.kind === "single");
     const none = p.count === 0;
     ["renew-pack-amount-label", "renew-pack-timer-row", "renew-pack-pay", "renew-pack-waiting"].forEach(id => {
       document.getElementById(id).hidden = none;
@@ -420,7 +425,7 @@
     const list = document.getElementById("renew-pack-list");
     list.innerHTML = packItems.map((it, idx) => {
       const days = it.daysLeft === 1 ? "Vence mañana" : "Vence en " + it.daysLeft + " días";
-      const sub = it.paid ? "✅ Ya renovada" : (it.kind === "combo" ? "Combo completo · " + days : days);
+      const sub = it.paid ? "✅ Ya renovada" : (it.kind === "combo" ? (it.adds ? "Incluye cuenta nueva de " + it.adds.join(" y ") : "Combo completo") + " · " + days : days);
       const on = packSelected.has(it.key);
       return `
       <label class="renew-picker-item renew-pack-item ${it.paid ? "is-paid" : (on ? "" : "is-off")}">

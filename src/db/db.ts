@@ -59,6 +59,12 @@ db.exec(`
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (order_ref, platform)
   );
+  -- Combo que el cliente cambió al renovar: lo que cuesta desde entonces.
+  CREATE TABLE IF NOT EXISTS combo_prices (
+    order_ref  TEXT PRIMARY KEY,
+    price      TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
   CREATE INDEX IF NOT EXISTS idx_combo_members_phone ON combo_members(phone_last9);
   CREATE TRIGGER IF NOT EXISTS trg_combo_members_ins AFTER INSERT ON access_profiles
   WHEN NEW.order_ref LIKE 'combo:%' AND NEW.client_phone != ''

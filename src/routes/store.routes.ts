@@ -57,7 +57,7 @@ import {
 } from "../db/customer-notifications.repository";
 import { verifyRenewalToken } from "../utils/renewal-token.util";
 import { findSmsRenewalLink } from "../db/sms-renewal-links.repository";
-import { findPayLink, isPayLinkExpired, itemStates, setPayLinkOrder, isPayLinkOrderPaid, priceSelection, MULTI_DISCOUNT_MIN, MULTI_DISCOUNT_PCT, listPayLinkCandidates, findOrCreateSelfPayLink, cleanOldPayLinks } from "../db/renewal-pay-links.repository";
+import { RENEW_AHEAD_DAYS, PAID_REASON, changeCombo, findPayLink, isPayLinkExpired, itemStates, setPayLinkOrder, isPayLinkOrderPaid, priceSelection, MULTI_DISCOUNT_MIN, MULTI_DISCOUNT_PCT, listPayLinkCandidates, findOrCreateSelfPayLink, cleanOldPayLinks } from "../db/renewal-pay-links.repository";
 import { loginRateLimit } from "../utils/rate-limit.util";
 import { accountInMaintenance } from "../services/ozark-maintenance.service";
 import { canSelfFixEmail, fixEmailAndResend } from "../services/email-fix.service";
@@ -316,7 +316,7 @@ router.post("/renewals/checkout", requireCustomerSession, async (req, res) => {
   if (!target) {
     // Cuenta de un combo: se renueva el combo completo el día que vence.
     const inCombo = listAccountsByClientPhone(phone, { retailOnly: true }).some(a => a.platform.trim().toUpperCase() === platform.trim().toUpperCase() && (a.orderRef ?? "").startsWith("combo:"));
-    if (inCombo) return res.status(409).json({ message: "Esta cuenta es parte de un combo: el combo se renueva completo el día que vence (botón «Renovar combo» en Mis cuentas) y recibes credenciales nuevas." });
+    if (inCombo) return res.status(409).json({ message: "Esta cuenta es parte de un combo: el combo se renueva completo con el botón «Renovar combo» de Mis cuentas, desde 10 días antes de que venza." });
     return res.status(404).json({ message: "No encontramos esa cuenta para este celular." });
   }
 
@@ -555,6 +555,7 @@ function publicPayLinkBody(view: Extract<PayLinkView, { link: unknown }>, extra:
       // del perfil va tapado, por si alguien prueba un número ajeno.
       key: s.key, kind: s.kind, label: s.label, profileName: link.origin === "self" ? maskName(s.profileName) : s.profileName,
       price: s.price, daysLeft: daysLeft(s.expiresAt), paid: s.paid,
+      ...(s.change?.add.length ? { adds: s.change.add.map(a => a.label) } : {}),
     })),
     ...extra,
   };
@@ -574,7 +575,7 @@ function maskName(name: string): string {
 // 💬 Reno-manual). Solo se muestra plataforma, días y precio — nunca
 // correos ni contraseñas — y con límite de intentos por conexión.
 // ─────────────────────────────────────────────────────────────
-const SELF_RENEW_WINDOW_DAYS = 10; // se puede renovar desde 10 días antes de vencer
+const SELF_RENEW_WINDOW_DAYS = RENEW_AHEAD_DAYS;
 const renewLookupLimit = loginRateLimit("renew-lookup", 10, 10 * 60 * 1000);
 
 router.post("/renew-lookup", renewLookupLimit, (req, res) => {
@@ -589,7 +590,7 @@ router.post("/renew-lookup", renewLookupLimit, (req, res) => {
     return c.eligible && left !== null && left <= SELF_RENEW_WINDOW_DAYS;
   });
   if (soon.length === 0) {
-    const alreadyPaid = all.some(c => c.reason === "Ya pagó su renovación");
+    const alreadyPaid = all.some(c => c.reason === PAID_REASON);
     const later = all
       .filter(c => c.eligible)
       .map(c => daysLeft(c.expiresAt))
@@ -606,6 +607,41 @@ router.post("/renew-lookup", renewLookupLimit, (req, res) => {
   cleanOldPayLinks();
   const link = findOrCreateSelfPayLink("51" + last9, soon);
   res.json({ code: link.code });
+});
+
+// «Renovar combo» de Mis cuentas, antes de que venza: el mismo link de pago, solo
+// con ese combo. Conserva sus cuentas (Spotify la renueva el dueño con el proveedor).
+router.post("/renewals/combo", requireCustomerSession, (req, res) => {
+  const customer = findCustomerById((req as RequestWithCustomer).customerId);
+  if (!customer) return res.status(401).json({ message: "Sesión inválida." });
+  if (!hasUsableEmail(customer)) return res.status(409).json({ message: NEED_EMAIL_MESSAGE, needEmail: true });
+  const key = "c:" + String(req.body?.key ?? "").slice(0, 120);
+  const combo = listPayLinkCandidates(customer.phone, daysLeft).find(c => c.kind === "combo" && c.key === key);
+  if (!combo) return res.status(404).json({ message: "No encontramos ese combo en tu cuenta." });
+  const left = daysLeft(combo.expiresAt);
+  if (combo.reason === PAID_REASON) return res.status(409).json({ message: "Ya pagaste la renovación de este combo. ¡Gracias! 🥭" });
+  if (!combo.eligible || left === null || left > SELF_RENEW_WINDOW_DAYS) {
+    return res.status(409).json({ message: left !== null && left > SELF_RENEW_WINDOW_DAYS
+      ? `Podrás renovar tu combo desde ${SELF_RENEW_WINDOW_DAYS} días antes de que venza.`
+      : "Este combo no se puede renovar por ahora: " + combo.reason.toLowerCase() + "." });
+  }
+  // Puede quitar o cambiar productos: el precio siempre lo calcula el servidor.
+  const list = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).slice(0, 12).map(x => String(x).trim().toUpperCase()).filter(Boolean))];
+  const stock = availabilityByPlatform(), promos = activePromoMap(), add = [];
+  for (const platform of list(req.body?.add)) {
+    const product = listCatalogProducts(true).find(p => p.platform.trim().toUpperCase() === platform);
+    if (!product || isManualActivationPlatform(platform)) return res.status(409).json({ message: "Ese producto no se puede agregar al renovar." });
+    if (availableFor(platform, stock) <= 0) return res.status(409).json({ message: noStockMessage(product.title), noStock: true });
+    add.push({ platform, label: product.title, price: promos.get(platform)?.promoPrice ?? parseFloat(product.price) });
+  }
+  const changed = changeCombo(combo, list(req.body?.remove), add);
+  if (!changed.ok) return res.status(409).json({ message: changed.message });
+  if (req.body?.quote === true) {
+    return res.json({ price: changed.combo.price, before: combo.price, sum: changed.sum.toFixed(2), pct: Math.round(changed.rate * 100), changed: changed.combo !== combo,
+      items: (combo.parts ?? []).map(p => ({ platform: p.platform, label: p.label, price: p.price.toFixed(2) })) });
+  }
+  cleanOldPayLinks();
+  res.json({ code: findOrCreateSelfPayLink(customer.phone, [changed.combo]).code });
 });
 
 // GET ?order=<orderName> → además dice si ESA orden ya se pagó (la página
@@ -629,6 +665,9 @@ router.post("/renew-pack/:code/order", async (req, res) => {
   const chosen = states.filter(s => !s.paid && requested.includes(s.key));
   if (chosen.length === 0) {
     return res.json(publicPayLinkBody(view, { order: null }));
+  }
+  for (const a of chosen.flatMap(s => s.change?.add ?? [])) {
+    if (availableFor(a.platform, availabilityByPlatform()) <= 0) return res.status(409).json({ message: noStockMessage(a.label), noStock: true });
   }
   const keys = chosen.map(s => s.key).sort();
   const pricing = priceSelection(chosen);
@@ -1064,6 +1103,14 @@ router.get("/dashboard", (req, res) => {
     }
     combos.set(ref, c);
   }
+  // «Renovar combo» antes de que venza (conserva sus cuentas): precio, o si ya lo pagó.
+  const early = new Map<string, { price?: string; paid?: boolean }>();
+  if (activeByRef.size) for (const c of listPayLinkCandidates(customer.phone, daysLeft)) {
+    if (c.kind !== "combo") continue;
+    const left = daysLeft(c.expiresAt);
+    if (c.reason === PAID_REASON) early.set("combo:" + c.key.slice(2), { paid: true });
+    else if (c.eligible && left !== null && left <= SELF_RENEW_WINDOW_DAYS) early.set("combo:" + c.key.slice(2), { price: c.price });
+  }
   const accounts = all.map(({ orderRef, ...a }) => {
     const open = findOpenTicketForAccount(customer.phone, a.platform, a.email);
     const combo = orderRef ? combos.get(orderRef) : undefined;
@@ -1071,7 +1118,7 @@ router.get("/dashboard", (req, res) => {
       ...a,
       daysLeft: daysLeft(a.expiresAt),
       support: open ? { id: open.id, status: open.status, problem: open.problem } : null,
-      ...(combo && combo.platforms.length > 1 ? { combo: { key: orderRef!.slice(6), platforms: combo.platforms, expired: combo.expired, daysLeft: combo.daysLeft } } : {}),
+      ...(combo && combo.platforms.length > 1 ? { combo: { key: orderRef!.slice(6), platforms: combo.platforms, expired: combo.expired, daysLeft: combo.daysLeft, renew: early.get(orderRef!) ?? null } } : {}),
     };
   });
   // Combos con TODOS sus productos vencidos: salen en «Vencidas» con «Renovar combo».

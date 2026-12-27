@@ -1882,6 +1882,21 @@
     if (el) el.hidden = !(storeCredit > 0);
   }
 
+  // Combo que vence hoy o ya venció: cuentas nuevas. Se abre el armador con sus
+  // productos ya puestos, para que quite, cambie o agregue antes de pagar.
+  function renewComboNew(platforms) {
+    const norm = x => String(x).trim().toUpperCase();
+    const mine = platforms.map(x => cachedProducts.find(p => norm(p.platform) === x)).filter(Boolean);
+    const ready = mine.filter(p => !isOutOfStock(p, "platform"));
+    openComboBuilder(ready.map(p => p.platform));
+    const out = mine.filter(p => !ready.includes(p)).map(p => p.title);
+    if (out.length) {
+      const e = document.getElementById("build-combo-error");
+      e.textContent = "Por ahora sin stock: " + out.join(", ") + ". Puedes elegir otro.";
+      e.hidden = false;
+    }
+  }
+
   function closeComboBuilder() {
     afterModalClose();
     document.getElementById("build-combo-modal").hidden = true;
@@ -2167,7 +2182,7 @@
       const c = cachedExpiredCombos[Number(expComboBtn.dataset.cidx)];
       if (!c) return;
       const platforms = [...new Set(c.platforms.map(p => String(p).trim().toUpperCase()))];
-      withEmail(() => startCustomComboCheckout(platforms));
+      renewComboNew(platforms);
     });
     btn.addEventListener("click", () => {
       list.hidden = !list.hidden;
@@ -3175,8 +3190,11 @@
     // el día que vence (compra nueva del mismo combo, credenciales nuevas).
     const combo = a.combo && Array.isArray(a.combo.platforms) && a.combo.platforms.length > 1 ? a.combo : null;
     // Algún producto vence hoy o ya venció → se renueva el combo completo.
-    const comboToday = !!combo && combo.daysLeft !== null && combo.daysLeft <= 0;
-    const comboSoon = !!combo && !comboToday && combo.daysLeft !== null && combo.daysLeft > 0 && combo.daysLeft <= RENEW_WINDOW_DAYS;
+    // Ya pagó la renovación (falta activarla): no se le ofrece pagar otra vez.
+    const comboPaid = !!combo && !!(combo.renew && combo.renew.paid);
+    const comboPrice = combo && combo.renew && combo.renew.price;
+    const comboToday = !!combo && !comboPaid && combo.daysLeft !== null && combo.daysLeft <= 0;
+    const comboSoon = !!combo && !comboPaid && !comboToday && combo.daysLeft !== null && combo.daysLeft > 0 && combo.daysLeft <= RENEW_WINDOW_DAYS;
     const comboLabels = combo ? combo.platforms.map(p => escapeHtml(p) + (Array.isArray(combo.expired) && combo.expired.includes(String(p).trim().toUpperCase()) ? " (vencido)" : "")) : [];
     const canRenew = !combo && renewOpen && !expired && !nonRenewable;
     const needsNewAccount = !combo && dueSoon && (expired || nonRenewable);
@@ -3230,7 +3248,18 @@
               <button class="btn-primary btn-sm success-renew-combo-btn" data-idx="${idx}" type="button">🎁 Renovar combo</button>
             </div>
           ` : ""}
-          ${comboSoon ? `
+          ${comboPaid ? `
+            <div class="success-account-renew-box">
+              <p class="muted" style="margin:0;">✅ <b>Ya renovaste este combo.</b> Si algún producto aún no muestra su nueva fecha, lo estamos activando y te avisamos.</p>
+            </div>
+          ` : ""}
+          ${comboSoon && comboPrice ? `
+            <div class="success-account-renew-box">
+              <p class="muted" style="margin:0;">Renueva tu combo completo por <b>S/ ${escapeHtml(comboPrice)}</b>: cada producto suma 30 días y <b>no pierdes ningún día</b>. También puedes quitar o cambiar productos.${combo.platforms.some(p => /spotify/i.test(p)) ? " Tu Spotify sigue siendo el mismo." : ""}</p>
+              <button class="btn-primary btn-sm success-renew-combo-early-btn" data-idx="${idx}" type="button">🎁 Renovar combo</button>
+            </div>
+          ` : ""}
+          ${comboSoon && !comboPrice ? `
             <div class="success-account-renew-box">
               <p class="muted" style="margin:0;">Este combo se renueva completo <b>el día que vence</b>: ese día te aparece «Renovar combo» y recibes credenciales nuevas.</p>
             </div>
@@ -3264,12 +3293,23 @@
         return;
       }
 
+      const earlyBtn = e.target.closest(".success-renew-combo-early-btn");
+      if (earlyBtn) {
+        const acc = cachedDashboard[Number(earlyBtn.dataset.idx)];
+        if (!acc || !acc.combo) return;
+        withEmail(() => MangoComboRenew.open({
+          combo: acc.combo, chip: p => platformChip(p, "sm"), api,
+          days: p => { const x = cachedDashboard.find(d => d.combo && d.combo.key === acc.combo.key && d.platform === p); return x ? x.daysLeft : null; },
+          products: cachedProducts.filter(p => !isOutOfStock(p, "platform") && !isManualActivationPlatform(p.platform)).map(p => ({ platform: p.platform, title: p.title, price: effPrice(p) })),
+        }));
+        return;
+      }
       const comboBtn = e.target.closest(".success-renew-combo-btn");
       if (comboBtn) {
         const acc = cachedDashboard[Number(comboBtn.dataset.idx)];
         if (!acc || !acc.combo) return;
         const platforms = [...new Set(acc.combo.platforms.map(p => String(p).trim().toUpperCase()))];
-        withEmail(() => startCustomComboCheckout(platforms));
+        renewComboNew(platforms);
         return;
       }
       const btn = e.target.closest(".success-renew-btn");

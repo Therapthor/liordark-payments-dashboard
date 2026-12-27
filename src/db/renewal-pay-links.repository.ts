@@ -1,10 +1,12 @@
 import crypto from "crypto";
 import { db } from "./db";
-import { getProfileById, setProfileRenewal, markProviderRenewalPending, limaTodayISOLocal, addDaysISOLocal } from "./access.repository";
+import { getProfileById, sellProfile, setProfileRenewal, markProviderRenewalPending, limaTodayISOLocal, addDaysISOLocal } from "./access.repository";
 import { isBrainPlatform, extendClientDate } from "./brain-platforms";
 import { createCustomerNotification } from "./customer-notifications.repository";
 import { createWholesalerNotification } from "./wholesaler-notifications.repository";
-import { createSupportTicket } from "./support-tickets.repository";
+import { listComboMembersByPhone } from "./access-history.repository";
+import { createPendingAssignment } from "./pending-assignments.repository";
+import { createSupportTicket, createSystemIncident } from "./support-tickets.repository";
 
 // Plataformas que el dueño renueva a mano con su proveedor (dic-2026): el pago
 // del cliente NO suma los días solo; queda un pendiente en Soportes con
@@ -12,6 +14,16 @@ import { createSupportTicket } from "./support-tickets.repository";
 const PROVIDER_RENEW_RE = /spotify|canva|gemini/i;
 export function renewsWithProvider(platform: string | null | undefined): boolean {
   return PROVIDER_RENEW_RE.test(String(platform ?? ""));
+}
+
+/** ¿Ya pagó su renovación y solo falta que el dueño la renueve con el proveedor? */
+export function providerRenewalQueued(profileId: number): boolean {
+  return !!db.prepare(`
+    SELECT 1 FROM access_accounts WHERE activation_pending = 1 AND renewal_profile_id = @id
+    UNION ALL
+    SELECT 1 FROM support_tickets WHERE kind = 'renewal' AND profile_id = @id AND status IN ('pending', 'seen')
+    LIMIT 1
+  `).get({ id: profileId });
 }
 
 /** Cuenta entera de un solo cliente (sin perfiles): suma 30 días a la cuenta
@@ -129,6 +141,8 @@ function paidKeysOf(code: string): Set<string> {
 // (los combos ya tienen su propio precio).
 // ─────────────────────────────────────────────────────────────
 
+export const RENEW_AHEAD_DAYS = 10; // se puede renovar desde 10 días antes de vencer
+export const PAID_REASON = "Ya pagó su renovación";
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH   = 8;
 export const MULTI_DISCOUNT_MIN = 2;
@@ -145,6 +159,9 @@ export type PayLinkItem = {
   expiresAt:   string | null;    // la fecha más próxima (en combos, la del ítem que vence antes)
   price:       string;           // "10.00"
   priceSource?: "catalog" | "paid" | "catalog_sum";
+  until?: string[]; // fecha de cada perfil al crear el link (para no cobrar algo ya renovado)
+  // El cliente cambió su combo al renovar (perfiles que quita y productos nuevos).
+  change?: { remove: number[]; add: { platform: string; label: string }[] };
 };
 
 export type PayLink = {
@@ -187,7 +204,9 @@ export type PayLinkCandidate = PayLinkItem & {
   renewalStatus: string;   // "yes" si ya está todo pagado
   eligible:      boolean;
   reason:        string;
+  parts?:        ComboPart[]; // combos: cada producto con su precio suelto
 };
+export type ComboPart = { profileId: number; platform: string; label: string; price: number };
 
 type ProfileRow = {
   profileId: number; profileName: string; renewalStatus: string; orderRef: string;
@@ -207,6 +226,67 @@ function paidAmountForOrder(orderName: string): number | null {
   `).get(orderName) as { amount: string } | undefined;
   const n = row ? parseFloat(String(row.amount).replace(",", ".")) : NaN;
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// Mismo descuento que «Arma tu combo» (store.routes.ts), para combos sin pago registrado.
+const comboRate = (n: number): number => (n >= 5 ? 0.2 : n >= 3 ? 0.15 : n === 2 ? 0.05 : 0);
+
+/**
+ * El cliente cambia su combo al renovar: quita productos y/o pone otros.
+ * Lo que deja conserva su cuenta; lo nuevo se entrega al pagar. Precio: los
+ * productos sueltos con el descuento por cantidad («Arma tu combo»); si solo
+ * quitó, nunca más de lo que pagaba por el combo entero.
+ */
+export function changeCombo(c: PayLinkCandidate, remove: string[], add: { platform: string; label: string; price: number }[]):
+  { ok: true; combo: PayLinkCandidate; sum: number; rate: number } | { ok: false; message: string } {
+  const up = (s: string) => s.trim().toUpperCase();
+  const parts = c.parts ?? [];
+  const gone = new Set(remove.map(up));
+  const kept = parts.filter(p => !gone.has(up(p.platform)));
+  const dropped = parts.filter(p => gone.has(up(p.platform)));
+  if (dropped.length !== gone.size) return { ok: false, message: "Ese producto ya no está en tu combo. Recarga la página." };
+  if (kept.length === 0) return { ok: false, message: "Deja al menos un producto de tu combo. Si los cambias todos, arma un combo nuevo." };
+  if (add.some(a => parts.some(p => up(p.platform) === up(a.platform)))) return { ok: false, message: "Ese producto ya es parte de tu combo." };
+  const all = [...kept, ...add];
+  if (all.some(p => !(p.price > 0))) return { ok: false, message: "Uno de los productos no tiene precio por ahora. Escríbenos por Soporte." };
+  const sum = Math.round(all.reduce((s, p) => s + p.price, 0) * 100) / 100;
+  const rate = comboRate(all.length);
+  if (!dropped.length && !add.length) return { ok: true, combo: c, sum, rate };
+  let price = Math.round(sum * (1 - rate) * 100) / 100;
+  if (!add.length) price = Math.min(price, parseFloat(c.price));
+  return { ok: true, sum, rate, combo: {
+    ...c,
+    key: c.key + "|" + all.map(p => up(p.platform)).sort().join(","),
+    label: (all.length > 1 ? "Combo " : "") + all.map(p => p.label).join(" + "),
+    platforms: all.map(p => p.platform), profileIds: kept.map(p => p.profileId), price: money(price), priceSource: "catalog_sum",
+    change: { remove: dropped.map(p => p.profileId), add: add.map(a => ({ platform: up(a.platform), label: a.label })) },
+  } };
+}
+
+/** Pagado: suelta lo que quitó (le dura hasta su fecha), entrega lo nuevo y deja el combo con su precio nuevo. */
+function applyComboChange(it: PayLinkItem, phone: string): void {
+  const change = it.change;
+  if (!change) return;
+  const orderName = it.key.slice(2).split("|")[0]!, ref = "combo:" + orderName;
+  const loose = (id: number) => {
+    const r = db.prepare(`SELECT UPPER(TRIM(a.platform)) AS platform FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ? AND p.order_ref = ?`).get(id, ref) as { platform: string } | undefined;
+    if (!r) return;
+    db.prepare(`UPDATE access_profiles SET order_ref = ? WHERE id = ?`).run(orderName, id);
+    db.prepare(`DELETE FROM combo_members WHERE order_ref = ? AND platform = ?`).run(ref, r.platform);
+  };
+  for (const id of change.remove) loose(id);
+  let added = 0;
+  for (const a of change.add) {
+    if (sellProfile(a.platform, phone, ref)) { added++; continue; }
+    // Se acabó justo antes de pagar: queda en «Pendientes de cuenta nueva» y avisa.
+    createPendingAssignment({ platform: a.platform, clientPhone: phone, wholesalerId: null, profileName: "", expiresAt: addDaysISOLocal(limaTodayISOLocal(), 30), fromEmail: "" });
+    try {
+      createSystemIncident("Combo renovado sin stock", `Un cliente (…${last9(phone).slice(-3)}) cambió un producto de su combo por ${a.label} y ya pagó, pero no hay cuenta libre. Queda en «Pendientes de cuenta nueva»: se le entrega sola apenas subas una.`, "RENOVACIONES");
+    } catch { /* el aviso no debe romper la entrega */ }
+  }
+  // Quedó un solo producto: ya no es combo, se renueva como cualquier cuenta.
+  if (it.profileIds.length + added < 2) for (const id of it.profileIds) loose(id);
+  else db.prepare(`INSERT INTO combo_prices (order_ref, price) VALUES (?, ?) ON CONFLICT(order_ref) DO UPDATE SET price = excluded.price, updated_at = datetime('now')`).run(ref, it.price);
 }
 
 /** Cuentas (perfiles sueltos y combos) del cliente que podrían ir en el link. */
@@ -229,6 +309,10 @@ export function listPayLinkCandidates(
     ORDER BY expiresAt ASC
   `).all(digits) as ProfileRow[];
 
+  // Ya pagado (marcado «Renueva» o esperando al proveedor): no se cobra otra vez.
+  const paidUp = (r: ProfileRow) => r.renewalStatus === "yes" || providerRenewalQueued(r.profileId);
+  const members = listComboMembersByPhone(clientPhone);
+
   const out: PayLinkCandidate[] = [];
   const combos = new Map<string, ProfileRow[]>();
 
@@ -244,7 +328,7 @@ export function listPayLinkCandidates(
     let reason = platformBlockReason(r.platform);
     if (!reason && (!Number.isFinite(priceNum) || priceNum <= 0)) reason = "Sin precio en el catálogo";
     if (!reason && (left === null || left <= 0))                 reason = "Vence hoy o ya venció";
-    if (!reason && r.renewalStatus === "yes")                     reason = "Ya pagó su renovación";
+    if (!reason && paidUp(r))                                     reason = "Ya pagó su renovación";
     out.push({
       key: "p" + r.profileId, kind: "single",
       label: r.platformTag || r.platform, platforms: [r.platform], profileIds: [r.profileId],
@@ -259,16 +343,23 @@ export function listPayLinkCandidates(
     const earliest = list.map(r => r.expiresAt).filter((d): d is string => !!d).sort()[0] ?? null;
     const left = daysLeftOf(earliest);
     const tags = list.map(r => r.platformTag || r.platform);
-    const paid = paidAmountForOrder(orderName);
+    const own = (db.prepare(`SELECT price FROM combo_prices WHERE order_ref = ?`).get(orderRef) as { price: string } | undefined)?.price;
+    const paid = own ? parseFloat(own) : paidAmountForOrder(orderName);
     const catalogSum = list.reduce((s, r) => s + (parseFloat(String(r.price || "").replace(",", ".")) || 0), 0);
-    const price = paid ?? catalogSum;
-    const allYes = list.every(r => r.renewalStatus === "yes");
+    const price = paid ?? Math.round(catalogSum * (1 - comboRate(list.length)) * 100) / 100;
+    // Combo ya pagado: unas esperan al proveedor o al corte y a las demás ya se les sumaron los días.
+    const waiting = list.filter(paidUp);
+    const allYes = waiting.length > 0 && list.every(r => waiting.includes(r) || (daysLeftOf(r.expiresAt) ?? 0) > RENEW_AHEAD_DAYS);
+    const has = new Set(list.map(r => r.platform.trim().toUpperCase()));
+    const missing = (members.get(orderRef) ?? []).some(p => !has.has(p.trim().toUpperCase()));
 
     let reason = list.map(r => platformBlockReason(r.platform)).find(Boolean) ?? "";
     if (reason) reason = "Incluye una plataforma que no se renueva así";
     if (!reason && !(price > 0))                  reason = "Sin precio";
+    if (!reason && allYes)                        reason = PAID_REASON;
+    if (!reason && waiting.length)                reason = "Una de sus cuentas ya se está renovando";
     if (!reason && (left === null || left <= 0))  reason = "Vence hoy o ya venció";
-    if (!reason && allYes)                        reason = "Ya pagó su renovación";
+    if (!reason && missing)                       reason = "Un producto del combo ya venció";
 
     out.push({
       key: "c:" + orderName, kind: "combo",
@@ -276,6 +367,7 @@ export function listPayLinkCandidates(
       profileName: "", email: [...new Set(list.map(r => r.email))].join(", "), expiresAt: earliest,
       price: money(price), priceSource: paid !== null ? "paid" : "catalog_sum",
       renewalStatus: allYes ? "yes" : "", eligible: reason === "", reason,
+      parts: list.map(r => ({ profileId: r.profileId, platform: r.platform, label: r.platformTag || r.platform, price: parseFloat(String(r.price || "").replace(",", ".")) || 0 })),
     });
   }
 
@@ -283,8 +375,8 @@ export function listPayLinkCandidates(
 }
 
 function toItem(c: PayLinkCandidate): PayLinkItem {
-  const { renewalStatus, eligible, reason, ...item } = c;
-  return item;
+  const { renewalStatus, eligible, reason, parts, ...item } = c;
+  return { ...item, until: item.profileIds.map(id => profileDate(id) ?? "") };
 }
 
 export function createPayLink(clientPhone: string, candidates: PayLinkCandidate[], origin: "admin" | "self" = "admin"): PayLink {
@@ -336,7 +428,8 @@ function toPayLink(row: any): PayLink {
 /** liordark.com/renovar: si el cliente ya abrió hoy su link con las mismas
  *  cuentas, se reutiliza (no se crea uno nuevo cada vez que entra). */
 export function findOrCreateSelfPayLink(clientPhone: string, candidates: PayLinkCandidate[]): PayLink {
-  const keys = candidates.map(c => c.key).sort().join("|");
+  const same = (l: { key: string; price: string }[]) => l.map(i => i.key + "=" + i.price).sort().join("|");
+  const keys = same(candidates);
   const rows = db.prepare(`
     SELECT * FROM renewal_pay_links
     WHERE origin = 'self' AND substr(client_phone, -9) = ? AND expires_at > ?
@@ -344,7 +437,7 @@ export function findOrCreateSelfPayLink(clientPhone: string, candidates: PayLink
   `).all(last9(clientPhone), new Date().toISOString()) as any[];
   for (const row of rows) {
     const link = toPayLink(row);
-    if (link.items.map(i => i.key).sort().join("|") === keys) return link;
+    if (same(link.items) === keys) return link;
   }
   return createPayLink(clientPhone, candidates, "self");
 }
@@ -360,6 +453,10 @@ export function isPayLinkExpired(link: PayLink): boolean {
 
 export type PayLinkItemState = PayLinkItem & { paid: boolean; valid: boolean };
 
+function profileDate(id: number): string | null {
+  return (db.prepare(`SELECT COALESCE(p.expires_override, a.expires_at) AS d FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id WHERE p.id = ?`).get(id) as { d: string | null } | undefined)?.d ?? null;
+}
+
 /**
  * Estado actual de cada ítem: paid = todos sus perfiles ya están "✅
  * Renueva"; valid = sus perfiles siguen siendo de ese celular (si el admin
@@ -372,7 +469,15 @@ export function itemStates(link: PayLink): PayLinkItemState[] {
   return link.items.map(it => {
     const profiles = it.profileIds.map(id => getProfileById(id));
     const valid = profiles.every(p => !!p && last9(p.clientPhone) === last9(link.clientPhone));
-    const paid  = valid && (paidKeys.has(it.key) || profiles.every(p => p!.renewalStatus === "yes"));
+    // También si ya se renovó por otro link (o lo renovó el dueño): su fecha
+    // avanzó. En un combo basta una cuenta: nunca se cobra dos veces.
+    const done = it.profileIds.map((id, i) => {
+      if (providerRenewalQueued(id)) return true;
+      const was = it.until?.[i], now = profileDate(id);
+      return !!was && !!now && now >= addDaysISOLocal(was, 25);
+    });
+    const paid  = valid && (paidKeys.has(it.key) || (it.kind === "combo" && done.some(Boolean))
+      || profiles.every((p, i) => p!.renewalStatus === "yes" || done[i]));
     return { ...it, paid, valid };
   });
 }
@@ -419,6 +524,7 @@ export function applyPayLinkPayment(orderName: string): { applied: boolean; prof
         if (!profile || last9(profile.clientPhone) !== last9(link.clientPhone)) continue;
         if (applyProfileRenewal(id)) count++;
       }
+      applyComboChange(it, link.clientPhone);
     }
     db.prepare(`UPDATE renewal_pay_link_orders SET paid_at = datetime('now') WHERE order_name = ?`).run(orderName);
   })();

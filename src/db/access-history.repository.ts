@@ -169,6 +169,12 @@ export function archiveExpiredAccounts(todayISO: string): number {
         SELECT 1 FROM access_profiles p
         WHERE p.account_id = access_accounts.id AND p.renewal_status = 'yes'
       )
+      -- Ya pagada, esperando que el dueño la renueve con el proveedor (Spotify).
+      AND NOT EXISTS (
+        SELECT 1 FROM access_profiles p
+        WHERE p.account_id = access_accounts.id AND access_accounts.activation_pending = 1
+          AND p.id = access_accounts.renewal_profile_id AND p.client_phone != ''
+      )
       -- Cerebro: nunca se archiva una cuenta con un cliente que todavía
       -- tiene días (su fecha propia sigue vigente) — el cerebro lo mueve antes.
       AND NOT EXISTS (
