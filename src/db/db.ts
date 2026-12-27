@@ -59,6 +59,14 @@ db.exec(`
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (order_ref, platform)
   );
+  -- Recordatorios de combos ya mandados (uno por combo, fecha y tipo).
+  CREATE TABLE IF NOT EXISTS combo_reminders (
+    order_ref  TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (order_ref, expires_at, kind)
+  );
   -- Combo que el cliente cambió al renovar: lo que cuesta desde entonces.
   CREATE TABLE IF NOT EXISTS combo_prices (
     order_ref  TEXT PRIMARY KEY,

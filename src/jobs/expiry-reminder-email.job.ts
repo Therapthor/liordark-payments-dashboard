@@ -4,6 +4,7 @@ import {
   markEmailReminder1dSent,
 } from "../db/access.repository";
 import { daysLeft } from "../services/access.service";
+import { sendComboReminderEmails } from "../services/combo-reminders.service";
 import { createRenewalToken } from "../utils/renewal-token.util";
 import { sendEmail } from "../services/email.service";
 import { buildExpiryReminderSubject, buildExpiryReminderHtml } from "../services/expiry-reminder-email-message.service";
@@ -17,6 +18,9 @@ import { buildExpiryReminderSubject, buildExpiryReminderHtml } from "../services
 // ─────────────────────────────────────────────────────────────
 
 export async function runExpiryReminderEmails(): Promise<void> {
+  // Combos primero (un correo por combo); si algo falla, las cuentas sueltas salen igual.
+  await sendComboReminderEmails().catch((err: any) => console.error("⚠️ Recordatorios de combos:", err?.message));
+
   const candidates = listEmailReminderCandidates(3);
 
   for (const c of candidates) {

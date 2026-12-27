@@ -60,3 +60,28 @@ export function buildExpiryReminderHtml(params: {
     footnote: "Si no reconoces esta cuenta, ignora este correo.",
   });
 }
+
+const comboWhen = (daysLeft: number) => daysLeft <= 1 ? "vence mañana" : `vence en ${daysLeft} días`;
+
+export function buildComboReminderSubject(daysLeft: number): string {
+  return `🥭 ¡Manguito! Tu combo ${comboWhen(daysLeft)}`;
+}
+
+/** Combo: un solo correo con todos sus productos. price null = todavía no se
+ *  puede renovar antes de que venza (trae un producto que se activa a mano). */
+export function buildComboReminderHtml(params: { products: string[]; price: string | null; daysLeft: number }): string {
+  const { products, price, daysLeft } = params;
+  const when = comboWhen(daysLeft), urgent = daysLeft <= 1;
+  return mangoEmail({
+    tone: urgent ? "coral" : "mango",
+    icon: urgent ? "⏰" : "🥭",
+    preheader: price ? `Renuévalo por S/ ${price} y conserva tus mismas cuentas.` : `Tu combo ${when}.`,
+    kicker: when.charAt(0).toUpperCase() + when.slice(1),
+    title: `Tu combo ${when}`,
+    intro: price ? "Renuévalo antes de esa fecha y conservas tus mismas cuentas, sin perder ningún día." : "Desde mañana podrás renovarlo en «Mis cuentas».",
+    body: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${infoRows([{ label: "Tu combo", value: products.join(" + ") }, { label: "Total a pagar", value: price ? `S/ ${price}` : "" }])}</table>`
+      + (price ? note("💡 ¿Quieres quitar o cambiar algún producto? Lo eliges al renovar y el precio se calcula de nuevo.") : ""),
+    cta: { label: price ? "Renovar mi combo" : "Ver mis cuentas", url: "https://liordark.com/#cuentas" },
+    footnote: "Si no reconoces este combo, ignora este correo.",
+  });
+}

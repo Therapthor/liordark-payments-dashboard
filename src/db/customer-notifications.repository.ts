@@ -75,6 +75,7 @@ export function createCustomerNotification(
     ? `🔑 Tu cuenta de ${platformTitle(platform)} tiene una contraseña nueva: ${customMessage}`
     : type === "account_replaced"
     ? `${buildSupportResolvedHeadline(platform, true)}\n\n${customMessage}`
+    : type === "expiring" && customMessage ? customMessage // combos: un solo aviso con todos sus productos
     : buildMessage(type, platform);
   const info = db.prepare(`
     INSERT INTO customer_notifications (client_phone, type, platform, account_email, message)

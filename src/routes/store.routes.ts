@@ -57,6 +57,7 @@ import {
 } from "../db/customer-notifications.repository";
 import { verifyRenewalToken } from "../utils/renewal-token.util";
 import { findSmsRenewalLink } from "../db/sms-renewal-links.repository";
+import { notifyExpiringCombos } from "../services/combo-reminders.service";
 import { RENEW_AHEAD_DAYS, PAID_REASON, changeCombo, findPayLink, isPayLinkExpired, itemStates, setPayLinkOrder, isPayLinkOrderPaid, priceSelection, MULTI_DISCOUNT_MIN, MULTI_DISCOUNT_PCT, listPayLinkCandidates, findOrCreateSelfPayLink, cleanOldPayLinks } from "../db/renewal-pay-links.repository";
 import { loginRateLimit } from "../utils/rate-limit.util";
 import { accountInMaintenance } from "../services/ozark-maintenance.service";
@@ -1170,6 +1171,7 @@ router.post("/account/email", (_req, res) => {
 const EXPIRY_NOTIFY_DAYS = 1;
 
 function generateExpiryNotificationsForCustomer(phone: string): void {
+  notifyExpiringCombos(EXPIRY_NOTIFY_DAYS, phone);
   const expiring = listUnnotifiedExpiringClientsForCustomer(phone, EXPIRY_NOTIFY_DAYS);
   for (const c of expiring) {
     createCustomerNotification(phone, "expiring", c.platform, c.email);
@@ -1181,6 +1183,7 @@ function generateExpiryNotificationsForCustomer(phone: string): void {
  *  (ver runGenerateExpiryNotifications en index.ts) para que la campanita
  *  no dependa de que el cliente entre a la web a pedirla. */
 export function generateExpiryNotificationsForAllCustomers(): void {
+  notifyExpiringCombos(EXPIRY_NOTIFY_DAYS);
   const expiring = listAllUnnotifiedExpiringRetailClients(EXPIRY_NOTIFY_DAYS);
   for (const c of expiring) {
     createCustomerNotification(c.clientPhone, "expiring", c.platform, c.email);

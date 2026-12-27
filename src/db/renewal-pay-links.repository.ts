@@ -143,6 +143,7 @@ function paidKeysOf(code: string): Set<string> {
 
 export const RENEW_AHEAD_DAYS = 10; // se puede renovar desde 10 días antes de vencer
 export const PAID_REASON = "Ya pagó su renovación";
+export const RENEWING_REASON = "Una de sus cuentas ya se está renovando";
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH   = 8;
 export const MULTI_DISCOUNT_MIN = 2;
@@ -357,7 +358,7 @@ export function listPayLinkCandidates(
     if (reason) reason = "Incluye una plataforma que no se renueva así";
     if (!reason && !(price > 0))                  reason = "Sin precio";
     if (!reason && allYes)                        reason = PAID_REASON;
-    if (!reason && waiting.length)                reason = "Una de sus cuentas ya se está renovando";
+    if (!reason && waiting.length)                reason = RENEWING_REASON;
     if (!reason && (left === null || left <= 0))  reason = "Vence hoy o ya venció";
     if (!reason && missing)                       reason = "Un producto del combo ya venció";
 

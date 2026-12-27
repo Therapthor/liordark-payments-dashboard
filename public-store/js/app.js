@@ -94,11 +94,16 @@
 
   // liordark.com/codigos y liordark.com/soporte (los links que el admin
   // copia para WhatsApp) llegan como #codigos / #soporte.
-  const LINK_PAGES = { "#codigos": "codes", "#soporte": "support" };
+  const LINK_PAGES = { "#codigos": "codes", "#soporte": "support", "#cuentas": "dashboard" };
   let pendingBuy = null;
   let pendingRemind = location.hash === "#recordar-directo";   // viene de la página /directo: «🔔 Recordarme»
   try { const m = /^#comprar=(.{1,120})$/.exec(location.hash); if (m) pendingBuy = decodeURIComponent(m[1]); } catch { /* hash raro */ }
   const LINK_LOGIN_TEXTS = {
+    dashboard: {
+      title: "Tus cuentas",
+      subtitle: "Ingresa para ver y renovar tus cuentas.",
+      button: "Ver mis cuentas",
+    },
     codes: {
       title: "Tus códigos",
       subtitle: "Ingresa para ver los códigos de tus cuentas.",
