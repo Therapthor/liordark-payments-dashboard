@@ -427,7 +427,10 @@ async function readNewMail(row: any, s: GmailSession, folder: string): Promise<v
   const lock = await client.getMailboxLock(folder);
   try {
     await client.noop(); // que Gmail anuncie lo recién llegado
-    const uids = (await client.search({ since: new Date(Date.now() - WINDOW_MS) }, { uid: true })) || [];
+    // Gmail busca por DÍA (no por hora) y la librería manda el día en UTC: de
+    // 10 p. m. a medianoche en Lima eso ya era «desde mañana» y no salía ningún
+    // correo nuevo. Se pide desde un día antes; la ventana exacta se mira abajo.
+    const uids = (await client.search({ since: new Date(Date.now() - WINDOW_MS - 24 * 60 * 60 * 1000) }, { uid: true })) || [];
     const key = (uid: number) => `${row.id}:${folder}|${uid}`;
     const fresh = uids.slice(-60).filter(u => !s.mails.has(key(u)) && !s.other.has(key(u)));
     if (!fresh.length) return;
