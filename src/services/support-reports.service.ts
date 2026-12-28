@@ -496,8 +496,9 @@ export function replaceTicketAccount(
  *  campanita (cliente o mayorista). Devuelve el mensaje para enviarle. */
 export function replaceClientTo(
   ticket: ReplaceSubject, mode: "fresh" | "shared", targetAccountId: number, profileName: string, ticketId: number | null = null,
-  // Arrastrar en Accesos: el perfil exacto que sale y el perfil libre exacto donde se soltó.
-  exact?: { sourceProfileId: number; targetProfileId: number }
+  // Accesos: el perfil exacto que sale (un mayorista puede tener varios en la misma
+  // cuenta con su mismo celular) y, al arrastrar, el perfil libre exacto donde se soltó.
+  exact?: { sourceProfileId: number; targetProfileId?: number }
 ): { ok: true; message: string; email: string; codesWarning: string; undoId: number | null } | { ok: false; message: string } {
   const target = getAccountById(targetAccountId);
   if (!target || target.platform.toUpperCase() !== ticket.platform.toUpperCase()) {
@@ -537,7 +538,7 @@ export function replaceClientTo(
       }
       if (mode === "fresh" || freeProfileId) {
         temporary = false;
-        replaceClientAccount({
+        const moved = replaceClientAccount({
           clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
           targetAccountId, wholesalerId: ticket.wholesalerId, ...(freeProfileId ? { profileId: freeProfileId } : {}),
           ...(exact ? { sourceProfileId: exact.sourceProfileId } : {}),
@@ -547,7 +548,7 @@ export function replaceClientTo(
                  CASE WHEN a.pin_mode = 1 THEN p.pin ELSE '' END AS pin
           FROM access_profiles p JOIN access_accounts a ON a.id = p.account_id
           WHERE p.account_id = ? AND substr(p.client_phone, -9) = ? ORDER BY (p.id = ?) DESC, p.id DESC LIMIT 1
-        `).get(targetAccountId, last9(ticket.clientPhone), freeProfileId) as { profileId: number; profileName: string; expiresAt: string | null; hasProfiles: number; pin: string } | undefined;
+        `).get(targetAccountId, last9(ticket.clientPhone), moved.profileId) as { profileId: number; profileName: string; expiresAt: string | null; hasProfiles: number; pin: string } | undefined;
         // Cuenta completa: no hay perfil que nombrar.
         fullAccount = !!row && !row.hasProfiles;
         newProfile = fullAccount ? "" : row?.profileName || "";
@@ -557,7 +558,7 @@ export function replaceClientTo(
       } else {
         replaceClientAccountManual({
           clientPhone: ticket.clientPhone, platform: ticket.platform, email: ticket.accountEmail,
-          wholesalerId: ticket.wholesalerId,
+          wholesalerId: ticket.wholesalerId, ...(exact ? { sourceProfileId: exact.sourceProfileId } : {}),
           newEmail: target.email, newPassword: target.password,
           newProfileName: sharedProfile.slice(0, 60), newProvider: target.provider || "",
         });

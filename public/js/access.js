@@ -2105,12 +2105,19 @@
       lastClientProfiles = result.profiles.filter(p => p.clientPhone);
       lastClientOverrides = result.overrides || [];
       lastManguito = result.manguito || null;
+      const sameWs = lastWholesaler && result.wholesaler && lastWholesaler.id === result.wholesaler.id;
+      lastWholesaler = result.wholesaler || null;
+      if (!sameWs) document.getElementById("access-client-filter").value = "";
       renderClientSummary(lastClientProfiles, lastClientOverrides, result.archived || []);
       // Buscado por el correo del cliente: se dice de quién son.
       const title = document.querySelector("#access-client-summary .panel-header h2");
       if (title) title.textContent = result.customer
         ? `Cuentas del cliente · ${result.customer.email}${String(result.customer.phone).replace(/\D/g, "") ? " · " + String(result.customer.phone).replace(/\D/g, "").slice(-9) : ""}`
-        : "Cuentas del cliente";
+        : lastWholesaler ? `🏪 Cuentas del mayorista · ${lastWholesaler.displayName} (${lastClientProfiles.length + lastClientOverrides.length})` : "Cuentas del cliente";
+      // De un mayorista son muchas y de varios clientes: con filtro y sin «Enviar resumen» (va a un solo cliente).
+      document.getElementById("access-client-tools").hidden = !lastWholesaler;
+      document.getElementById("access-summary-send-btn").hidden = !!lastWholesaler;
+      filterClientList();
       summaryBox.hidden = false;
       resultsBox.hidden = true;
       platformsBox.hidden = true;
@@ -2139,12 +2146,28 @@
     wireAccountCardEvents(resultsBox);
   }
 
+  // Buscado por el celular de un mayorista: { id, displayName, phone }.
+  let lastWholesaler = null;
+  const nine = v => String(v || "").replace(/\D/g, "").slice(-9);
+  const ownerLabel = p => lastWholesaler && p.wholesalerId === lastWholesaler.id
+    ? (nine(p.clientPhone) === nine(lastWholesaler.phone) ? "🧑‍💼 Cuenta propia del mayorista" : "Cliente: " + escapeHtml(p.clientPhone))
+    : escapeHtml(p.clientPhone) + (p.wholesalerId != null ? " 🏪" : "");
+  // Los datos de una cuenta de mayorista se le mandan a él, no a su cliente.
+  const sendTo = p => (lastWholesaler && p.wholesalerId === lastWholesaler.id ? lastWholesaler.phone : p.clientPhone);
+  function filterClientList() {
+    const q = lastWholesaler ? document.getElementById("access-client-filter").value.trim().toLowerCase() : "";
+    document.querySelectorAll("#access-client-list > .access-client-item").forEach(li => {
+      const info = li.firstElementChild;
+      li.hidden = !!q && !(info ? info.textContent : "").toLowerCase().includes(q);
+    });
+  }
+
   const profileItemHtml = (p, idx, cls) => `
       <li class="access-client-item${isFullAccountCard(p) ? " is-full-account" : ""}${cls}">
         <div>
           ${isFullAccountCard(p) ? `<span class="badge access-badge-full" title="Cuenta entera para un solo cliente">👤 Cuenta completa</span> ` : ""}<b>${escapeHtml(p.platform)}</b>${p.profileName ? " — " + escapeHtml(p.profileName) : ""}
           <div class="text-muted access-client-email">📧 ${escapeHtml(p.email)}</div>
-          <div class="text-muted">${escapeHtml(p.clientPhone)}${p.provider ? " · " + escapeHtml(p.provider) : ""}</div>
+          <div class="text-muted">${ownerLabel(p)}${p.provider ? " · " + escapeHtml(p.provider) : ""}</div>
         </div>
         <div class="access-client-item-right">
           <span class="badge access-badge-${STATUS_CLASS[p.status]}">${STATUS_LABEL[p.status]}</span>
@@ -2156,11 +2179,11 @@
             ${p.wholesalerId != null ? "" : `<button class="btn-secondary btn-sm client-message" data-idx="${idx}" data-kind="p" title="Escribirle por correo o WhatsApp">📣 Mensaje</button>`}
             ${p.codesLink ? `<button class="btn-secondary btn-sm client-codes-link" data-idx="${idx}" data-kind="p" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢 Enviar bandeja</button>` : ""}
             <button class="btn-secondary btn-sm client-fix-time" data-idx="${idx}" title="Corregir sus meses o su fecha (si le pusiste de más o de menos)">📅 Corregir tiempo</button>
-            <button class="btn-secondary btn-sm client-replace-account" data-idx="${idx}">🔄 Cambiar cuenta</button>
+            <button class="btn-secondary btn-sm client-replace-account${lastWholesaler ? " ws-main" : ""}" data-idx="${idx}">🔄 Cambiar cuenta</button>
             ${p.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="p" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
-            <button class="btn-secondary btn-sm client-renew-manual" data-idx="${idx}">💬 Reno-manual</button>
+            ${lastWholesaler && p.wholesalerId != null ? "" : `<button class="btn-secondary btn-sm client-renew-manual" data-idx="${idx}">💬 Reno-manual</button>
             ${renderRenewalButton(p)}
-            <button class="btn-secondary btn-sm client-release-profile" data-profile-id="${p.id}" data-idx="${idx}">🗑 Eliminar</button>
+            <button class="btn-secondary btn-sm client-release-profile" data-profile-id="${p.id}" data-idx="${idx}">🗑 Eliminar</button>`}
           </div>
         </div>
       </li>`;
@@ -2171,7 +2194,7 @@
           <span class="access-temp-tag">🔄 Temporal · cuenta en uso</span>
           <b>${escapeHtml(o.platform)}</b>${o.profileName ? " — " + escapeHtml(o.profileName) : ""}
           <div class="text-muted">📧 ${escapeHtml(o.email)}</div>
-          <div class="text-muted">${escapeHtml(o.clientPhone)}${o.wholesalerId != null ? " 🏪" : ""}${o.provider ? " · " + escapeHtml(o.provider) : ""}</div>
+          <div class="text-muted">${ownerLabel(o)}${o.provider ? " · " + escapeHtml(o.provider) : ""}</div>
           ${o.replacedFrom ? `<div class="access-replaced-main">antes: <b>${escapeHtml(o.replacedFrom)}</b>${o.createdAt ? " · " + ddmmFromSql(o.createdAt) : ""}</div>` : ""}
           <div>${seenText(o.seen)}</div>
         </div>
@@ -2184,7 +2207,7 @@
             <button class="btn-secondary btn-sm client-ov-send" data-idx="${idx}">📧 Enviar cuenta</button>
             ${o.wholesalerId != null ? "" : `<button class="btn-secondary btn-sm client-message" data-idx="${idx}" data-kind="o" title="Escribirle por correo o WhatsApp">📣 Mensaje</button>`}
             ${o.codesLink ? `<button class="btn-secondary btn-sm client-codes-link" data-idx="${idx}" data-kind="o" title="Enviarle su bandeja de códigos (dura toda su suscripción)">🔢 Enviar bandeja</button>` : ""}
-            <button class="btn-secondary btn-sm client-ov-replace" data-idx="${idx}">🔄 Cambiar cuenta</button>
+            <button class="btn-secondary btn-sm client-ov-replace${lastWholesaler ? " ws-main" : ""}" data-idx="${idx}">🔄 Cambiar cuenta</button>
             ${o.undoId ? `<button class="btn-secondary btn-sm client-undo-change" data-idx="${idx}" data-kind="o" title="Deshace el último cambio de cuenta de este cliente">↩️ Reversa</button>` : ""}
           </div>
         </div>
@@ -2227,7 +2250,7 @@
     archived = archived || [];
 
     if (profiles.length === 0 && overrides.length === 0 && archived.length === 0) {
-      list.innerHTML = manguitoCardHtml() + (lastManguito ? "" : `<li class="access-client-empty">No se encontraron cuentas para ese número.</li>`);
+      list.innerHTML = manguitoCardHtml() + (lastManguito ? "" : `<li class="access-client-empty">${lastWholesaler ? "Este mayorista todavía no tiene cuentas." : "No se encontraron cuentas para ese número."}</li>`);
       return;
     }
 
@@ -2290,6 +2313,7 @@
   // correr la misma búsqueda después de cada acción para reflejar el
   // cambio, en vez de tratar de actualizar la fila a mano.
   function initClientSummaryActions() {
+    document.getElementById("access-client-filter").addEventListener("input", filterClientList);
     document.getElementById("access-client-list").addEventListener("click", async (e) => {
       const viewBtn    = e.target.closest(".client-view-account");
       const sendBtn    = e.target.closest(".client-send-account");
@@ -2322,7 +2346,7 @@
         const o = lastClientOverrides[Number(ovBtn.dataset.idx)];
         if (!o) return;
         if (ovBtn.classList.contains("client-ov-view")) viewOverrideAccount(o);
-        else if (ovBtn.classList.contains("client-ov-send")) sendEntrega(o.clientPhone, { ...o, pin: "" }, { platform: o.platform, email: o.email, clientPhone: o.clientPhone });
+        else if (ovBtn.classList.contains("client-ov-send")) sendEntrega(sendTo(o), { ...o, pin: "" }, { platform: o.platform, email: o.email, clientPhone: o.clientPhone });
         else openReplaceFromOverride(o);
         return;
       }
@@ -2345,7 +2369,7 @@
       }
       if (sendBtn) {
         const p = lastClientProfiles[Number(sendBtn.dataset.idx)];
-        if (p) sendEntrega(p.clientPhone, p, { profileId: p.id });
+        if (p) sendEntrega(sendTo(p), p, { profileId: p.id });
         return;
       }
       if (renewBtn) {

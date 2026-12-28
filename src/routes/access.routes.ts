@@ -4,7 +4,8 @@ import { findCustomerByEmail, findCustomerByPhone } from "../db/customer.reposit
 import { manguitoPlanFor } from "../services/prorrateo.service";
 import { Router } from "express";
 import { autoApproveResult, autoApproveSettings, saveAutoApproveSettings, autoApproveSummary } from "../services/auto-approve.service";
-import { listManualOverridesForAccount, listManualOverridesByPhone, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
+import { listManualOverridesForAccount, listManualOverridesByPhone, listRecentOverridesOfWholesaler, getManualOverrideById, type ManualAccountOverride } from "../db/manual-overrides.repository";
+import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { db } from "../db/db";
 import { completeProviderRenewalPending, replaceOptionsFor, replaceClientTo, undoReplacement, type ReplaceSubject } from "../services/support-reports.service";
@@ -29,7 +30,7 @@ import {
   releaseProfile,
   setProfileRenewal,
   searchAccountsByEmail,
-  searchProfilesByPhone,
+  searchProfilesByPhone, listProfilesOfWholesaler,
   listProviderRenewalAccounts,
   markProviderRenewalRenewed,
   setRenewalPending,
@@ -629,9 +630,9 @@ router.post("/profiles/:id/replace", (req, res) => {
   const mode = req.body?.mode === "shared" ? "shared" : "fresh";
   const targetAccountId = Number(req.body?.targetAccountId);
   if (!targetAccountId) return res.status(400).json({ message: "Elige la cuenta nueva." });
-  const result = replaceClientTo(subject, mode, targetAccountId, String(req.body?.profileName ?? ""));
+  const result = replaceClientTo(subject, mode, targetAccountId, String(req.body?.profileName ?? ""), null, { sourceProfileId: Number(req.params.id) });
   if (!result.ok) return res.status(400).json({ message: result.message });
-  res.json(result);
+  res.json({ ...result, toWholesaler: subject.wholesalerId !== null });
 });
 
 // Arrastrar un perfil a otra cuenta (Accesos). move-info: a qué cuentas puede ir
@@ -1413,17 +1414,24 @@ router.get("/search", (req, res) => {
   const looksLikePhone = /^\+?[\d\s().-]{6,}$/.test(q) && q.replace(/\D/g, "").length >= 6;
 
   if (looksLikePhone) {
-    const profiles = withCodesLink(searchProfilesByPhone(q).map(profileWithStatus));
+    // Celular de un MAYORISTA: además de lo que esté a ese número, todo lo que
+    // tiene con sus clientes (cada perfil guarda el celular del cliente final).
+    const ws = q.replace(/\D/g, "").length >= 9 ? findWholesalerByPhone(q) : null;
+    const add = <T extends { id: number }>(list: T[], more: T[]) => list.concat(more.filter(x => !list.some(y => y.id === x.id)));
+    const found = ws ? add(searchProfilesByPhone(q), listProfilesOfWholesaler(ws.id)) : searchProfilesByPhone(q);
+    const profiles = withCodesLink(found.map(profileWithStatus));
     // Antes solo perfiles: al cambiar a un cliente a una cuenta «en uso»
     // (temporal) dejaba de salir aquí — la búsqueda decía que no tenía cuentas.
-    const overrides = withCodesLink(listManualOverridesByPhone(q).map(overrideWithStatus));
+    const temps = ws ? add(listManualOverridesByPhone(q), listRecentOverridesOfWholesaler(ws.id)) : listManualOverridesByPhone(q);
+    const overrides = withCodesLink(temps.map(overrideWithStatus));
     // Vencidas (historial): solo los perfiles de ESTE cliente, debajo de las activas.
     const wanted = phoneSearchDigits(q);
     const archived = searchArchivedAccounts(q).slice(0, 30).map(a => ({
       ...a, profiles: a.profiles.filter(p => phoneMatches(String(p.clientPhone || ""), wanted)),
     }));
     const mgCust = q.replace(/\D/g, "").length >= 9 ? findCustomerByPhone(q) : null;
-    res.json({ mode: "phone", profiles, overrides, archived, manguito: mgCust ? manguitoPlanFor(mgCust.id) : null });
+    res.json({ mode: "phone", profiles, overrides, archived, manguito: mgCust ? manguitoPlanFor(mgCust.id) : null,
+      ...(ws ? { wholesaler: { id: ws.id, displayName: ws.displayName, phone: ws.phone } } : {}) });
     return;
   }
 

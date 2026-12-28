@@ -1735,7 +1735,7 @@ export const replaceClientAccount = db.transaction((params: {
   // Fecha nueva para el cliente (ej. una renovación pagada) — si no se
   // pasa, conserva la que ya tenía.
   expiresAt?: string;
-}): { accountId: number; email: string } => {
+}): { accountId: number; email: string; profileId: number } => {
   const source = params.sourceProfileId ? profileSource(params.sourceProfileId, params.clientPhone)
     : findReplaceSource(params.clientPhone, params.platform, params.email, params.wholesalerId);
   if (!source) throw new Error(NO_SOURCE_MSG);
@@ -1790,7 +1790,7 @@ export const replaceClientAccount = db.transaction((params: {
   }
 
   const account = db.prepare(`SELECT email FROM access_accounts WHERE id = ?`).get(params.targetAccountId) as { email: string };
-  return { accountId: params.targetAccountId, email: account.email };
+  return { accountId: params.targetAccountId, email: account.email, profileId: freeProfileId };
 });
 
 /** Reemplazo manual: NO crea nada en Accesos — es solo una garantía para
@@ -1801,8 +1801,10 @@ export const replaceClientAccountManual = db.transaction((params: {
   clientPhone: string; platform: string; email: string; wholesalerId: number | null;
   newEmail: string; newPassword: string; newProfileName: string; newProvider: string;
   expiresAt?: string; // ver replaceClientAccount
+  sourceProfileId?: number; // ver replaceClientAccount
 }): { email: string } => {
-  const source = findReplaceSource(params.clientPhone, params.platform, params.email, params.wholesalerId);
+  const source = params.sourceProfileId ? profileSource(params.sourceProfileId, params.clientPhone)
+    : findReplaceSource(params.clientPhone, params.platform, params.email, params.wholesalerId);
   if (!source) throw new Error(NO_SOURCE_MSG);
 
   const from = describeReplaceSource(source);
@@ -2216,7 +2218,15 @@ export function searchAccountsByEmail(term: string): AccessAccountWithProfiles[]
 export function searchProfilesByPhone(term: string): ProfileWithAccount[] {
   const digits = phoneSearchDigits(term);
   if (!digits) return [];
+  return profilesWhere(`substr(${sqlCleanPhone("p.client_phone")}, -9) LIKE '%' || substr(?, -9) || '%'`, digits);
+}
 
+/** Todo lo que un mayorista tiene vendido o en uso (el stock sin cliente no). */
+export function listProfilesOfWholesaler(wholesalerId: number): ProfileWithAccount[] {
+  return profilesWhere(`p.wholesaler_id = ? AND p.client_phone != ''`, wholesalerId);
+}
+
+function profilesWhere(where: string, value: string | number): ProfileWithAccount[] {
   const rows = db.prepare(`
     SELECT p.*,
            a.platform AS platform, a.email AS email, a.password AS password,
@@ -2225,9 +2235,9 @@ export function searchProfilesByPhone(term: string): ProfileWithAccount[] {
            a.renewal_pending_at AS renewal_pending_at
     FROM access_profiles p
     JOIN access_accounts a ON a.id = p.account_id
-    WHERE substr(${sqlCleanPhone("p.client_phone")}, -9) LIKE '%' || substr(?, -9) || '%'
+    WHERE ${where}
     ORDER BY COALESCE(p.expires_override, a.expires_at) ASC
-  `).all(digits) as any[];
+  `).all(value) as any[];
 
   return rows.map(row => ({
     ...toProfile(row),

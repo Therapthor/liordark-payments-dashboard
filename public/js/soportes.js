@@ -244,7 +244,7 @@
       // Sin WhatsApp: el aviso con los datos nuevos le llega por la web
       // (campanita del cliente o del mayorista).
       $("soporte-replace-result").innerHTML = `
-        <p>✅ Listo. El cliente ya tiene su cuenta nueva y le llegó el aviso con sus datos a su campanita en la web.</p>
+        <p>✅ Listo. ${(data && data.toWholesaler) || replaceCtx.wholesaler || (current && current.wholesalerId) ? "El cliente ya tiene su cuenta nueva y al mayorista le llegó el aviso con los datos a la campanita de su panel." : "El cliente ya tiene su cuenta nueva y le llegó el aviso con sus datos a su campanita en la web."}</p>
         ${data && data.undoId ? `<p><button type="button" class="btn-secondary btn-sm" data-undo-change="${data.undoId}">↩️ Reversa</button></p>` : ""}
         ${data && data.codesWarning ? `<p class="form-error">⚠️ ${escapeHtml(data.codesWarning)}</p>` : ""}`;
       $("soporte-replace-result").hidden = false;

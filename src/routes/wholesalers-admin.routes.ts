@@ -1,3 +1,5 @@
+import { listRecentOverridesOfWholesaler } from "../db/manual-overrides.repository";
+import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.repository";
 import { linkFullAccountOrder } from "../services/full-account-link.service";
 import { Router } from "express";
 import {
@@ -258,7 +260,15 @@ router.post("/:id/assign-account", (req, res) => {
 // Cuentas/clientes asignados a este mayorista — para verlas y renovarlas
 // desde el admin sin pasar por el panel mayorista (ni tocar su saldo).
 router.get("/:id/clients", (req, res) => {
-  res.json({ clients: listWholesalerClients(Number(req.params.id)) });
+  const id = Number(req.params.id);
+  res.json({
+    clients: listWholesalerClients(id).map(c => ({ ...c, undoId: undoIdForProfile(c.id) })),
+    // Pasados a una cuenta «en uso» (temporal): no ocupan perfil, sin esto desaparecían de la lista.
+    overrides: listRecentOverridesOfWholesaler(id).map(o => ({
+      id: o.id, clientPhone: o.clientPhone, platform: o.platform, email: o.email, profileName: o.profileName,
+      expiresAt: o.expiresAt, undoId: undoIdForOverride(o.id),
+    })),
+  });
 });
 
 // Renueva la cuenta completa de un cliente de este mayorista — GRATIS,

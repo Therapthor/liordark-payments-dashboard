@@ -105,6 +105,15 @@ export function listManualOverridesForWholesaler(wholesalerId: number): ManualAc
   `).all(wholesalerId) as any[]).map(toOverride);
 }
 
+/** Igual, sin los vencidos hace más de 30 días (panel: Accesos y Mayoristas). */
+export function listRecentOverridesOfWholesaler(wholesalerId: number): ManualAccountOverride[] {
+  return (db.prepare(`
+    SELECT * FROM manual_account_overrides
+    WHERE wholesaler_id = ? AND (expires_at IS NULL OR expires_at >= date('now', '-5 hours', '-30 days'))
+    ORDER BY expires_at ASC
+  `).all(wholesalerId) as any[]).map(toOverride);
+}
+
 /** wholesalerId: null busca overrides retail, un id busca los de ESE mayorista. */
 export function findManualOverride(
   clientPhone: string, platform: string, email: string, wholesalerId: number | null

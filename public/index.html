@@ -251,6 +251,10 @@
             <h2>Cuentas del cliente</h2>
             <button id="access-summary-send-btn" class="btn-secondary">📋 Enviar resumen por WhatsApp</button>
           </div>
+          <div id="access-client-tools" hidden>
+            <input type="search" id="access-client-filter" class="acc-filter" placeholder="Filtrar por plataforma, correo o celular…" autocomplete="off" />
+            <p class="panel-hint">Para renovar, eliminar o reembolsar: Mayoristas › 👥 Ver cuentas.</p>
+          </div>
           <ul id="access-client-list" class="access-client-list"></ul>
         </div>
 
@@ -2703,10 +2707,11 @@
         <button type="button" class="modal-x" data-close-modal="wholesaler-clients-modal">✕</button>
       </div>
       <div class="modal-scroll-body">
+        <input type="search" id="wholesaler-clients-filter" class="acc-filter" placeholder="Filtrar por plataforma, correo o celular…" autocomplete="off" />
         <table class="history-table">
           <thead>
             <tr>
-              <th>Plataforma</th>
+              <th>Cuenta</th>
               <th>Celular</th>
               <th>Vence</th>
               <th></th>

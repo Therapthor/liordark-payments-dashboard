@@ -3179,3 +3179,10 @@ body.mv-on, body.mv-on * { cursor: grabbing !important; -webkit-user-select: non
   .access-account-summary { grid-template-columns: minmax(0, 1fr) 82px 142px 86px 70px 176px 344px; }
   .access-account-summary-actions { grid-area: 1 / 7 / 3; flex-wrap: nowrap; justify-content: flex-end; margin-top: 0; }
 }
+
+/* Cuentas de un mayorista (Accesos y Mayoristas › Ver cuentas): filtro */
+.acc-filter { width: 100%; max-width: 420px; margin: 0 0 12px; }
+.wc-mail { font-size: 12.5px; overflow-wrap: anywhere; }
+.access-client-item[hidden] { display: none; }
+/* «Cambiar cuenta» puede abrirse encima de otra ventana (Mayoristas › Ver cuentas) */
+#soporte-replace-modal { z-index: 110; }

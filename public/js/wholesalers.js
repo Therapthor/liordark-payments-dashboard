@@ -510,15 +510,18 @@
     const isOwn = normalizePeruPhoneClient(c.clientPhone) === normalizePeruPhoneClient(w.phone);
     const nonRenewable = /youtube/i.test(c.platform);
     const tr = document.createElement("tr");
-    tr.dataset.profileId = c.id;
+    if (c.temp) tr.dataset.overrideId = c.id; else tr.dataset.profileId = c.id;
     tr.innerHTML = `
-      <td>${escapeHtml(c.platform)}</td>
+      <td><b>${escapeHtml(c.platform)}</b>${c.profileName ? " — " + escapeHtml(c.profileName) : ""}${c.temp ? ` <span class="access-temp-tag">🔄 Temporal</span>` : ""}
+        <div class="text-muted wc-mail">${escapeHtml(c.email)}</div></td>
       <td>${isOwn ? `<span class="badge access-badge-matched">🧑‍💼 Cuenta propia</span>` : escapeHtml(c.clientPhone)}</td>
-      <td>${fmtDateTime(c.expiresAt)}</td>
+      <td>${/^\d{4}-\d{2}-\d{2}$/.test(c.expiresAt || "") ? c.expiresAt.split("-").reverse().join("/") : fmtDateTime(c.expiresAt)}</td>
       <td class="wc-actions">
-        ${nonRenewable ? "" : `<button class="btn-secondary btn-sm wc-renew-btn">🔄 Renovar</button>`}
+        <button class="btn-secondary btn-sm wc-change-btn" title="La cuenta falló: pásalo a otra cuenta. Conserva su fecha y le avisa al mayorista">🔁 Cambiar cuenta</button>
+        ${c.undoId ? `<button class="btn-secondary btn-sm wc-undo-btn" title="Deshace el último cambio de cuenta">↩️ Reversa</button>` : ""}
+        ${c.temp ? "" : `${nonRenewable ? "" : `<button class="btn-secondary btn-sm wc-renew-btn">🔄 Renovar</button>`}
         <button class="btn-secondary btn-sm wc-refund-btn" title="Quita la cuenta y devuelve su pago al saldo del mayorista">↩️ Eliminar + reembolso</button>
-        <button class="btn-danger btn-sm wc-remove-btn" title="Quita la cuenta sin devolver saldo">🗑️ Solo eliminar</button>
+        <button class="btn-danger btn-sm wc-remove-btn" title="Quita la cuenta sin devolver saldo">🗑️ Solo eliminar</button>`}
       </td>
     `;
     return tr;
@@ -532,13 +535,32 @@
     empty.hidden = true;
     clientsCache = clients;
     for (const c of clients) tbody.appendChild(renderClientsRow(clientsTarget, c));
+    filterClients();
+  }
+
+  function filterClients() {
+    const q = document.getElementById("wholesaler-clients-filter").value.trim().toLowerCase();
+    document.querySelectorAll("#wholesaler-clients-tbody tr").forEach(tr => { tr.hidden = !!q && !tr.textContent.toLowerCase().includes(q); });
+  }
+
+  // Misma ventana que «Cambiar cuenta» de Accesos: conserva la fecha y avisa a su campanita.
+  function changeClientAccount(tr) {
+    const w = clientsTarget, id = tr.dataset.profileId || tr.dataset.overrideId, temp = !!tr.dataset.overrideId;
+    const c = clientsCache.find(x => String(x.id) === id && !!x.temp === temp);
+    if (!w || !c || !window.LiordarkReplace) return;
+    const base = `/api/access/${temp ? "overrides" : "profiles"}/${c.id}/replace`;
+    window.LiordarkReplace.open({
+      info: `${c.platform} · ${c.email} · ${w.displayName} · cliente ${String(c.clientPhone || "").replace(/\D/g, "").slice(-9)}`,
+      phone: c.clientPhone, optionsUrl: base + "-options", replaceUrl: base, wholesaler: true,
+      after: () => openClientsModal(w),
+    });
   }
   let clientsCache = [];
 
   async function removeClientAccount(btn, refund) {
     const w = clientsTarget;
     const tr = btn.closest("tr");
-    const c = clientsCache.find(x => String(x.id) === tr.dataset.profileId);
+    const c = clientsCache.find(x => !x.temp && String(x.id) === tr.dataset.profileId);
     if (!w || !c) return;
     const who = `${c.platform} de ${c.clientPhone}`;
     tr.querySelectorAll("button").forEach(b => { b.disabled = true; });
@@ -566,6 +588,7 @@
   }
 
   async function openClientsModal(w) {
+    if (clientsTarget !== w) document.getElementById("wholesaler-clients-filter").value = "";
     clientsTarget = w;
     document.getElementById("wholesaler-clients-title").textContent = `Cuentas asignadas — ${w.displayName}`;
     const tbody = document.getElementById("wholesaler-clients-tbody");
@@ -575,15 +598,25 @@
     document.getElementById("wholesaler-clients-modal").hidden = false;
 
     try {
-      const { clients } = await api("/" + w.id + "/clients");
-      renderClientsList(clients);
+      const { clients, overrides } = await api("/" + w.id + "/clients");
+      renderClientsList(clients.concat((overrides || []).map(o => ({ ...o, temp: true }))));
     } catch (err) {
       alert(err.message || "No se pudo cargar las cuentas.");
     }
   }
 
   function initClientsModal() {
+    document.getElementById("wholesaler-clients-filter").addEventListener("input", filterClients);
     document.getElementById("wholesaler-clients-tbody").addEventListener("click", async (e) => {
+      const change = e.target.closest(".wc-change-btn");
+      if (change) { changeClientAccount(change.closest("tr")); return; }
+      const undo = e.target.closest(".wc-undo-btn");
+      if (undo) {
+        const row = undo.closest("tr"), w = clientsTarget;
+        const c = clientsCache.find(x => String(x.id) === (row.dataset.profileId || row.dataset.overrideId) && !!x.temp === !!row.dataset.overrideId);
+        if (c && window.LiordarkReplace) window.LiordarkReplace.undo(c.undoId, String(c.clientPhone || "").replace(/\D/g, "").slice(-9), () => openClientsModal(w));
+        return;
+      }
       const rm = e.target.closest(".wc-refund-btn, .wc-remove-btn");
       if (rm) { removeClientAccount(rm, rm.classList.contains("wc-refund-btn")); return; }
       const btn = e.target.closest(".wc-renew-btn");
