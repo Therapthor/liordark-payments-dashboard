@@ -25,15 +25,17 @@
   const FEW_CHARS = 200;                  // menos letras que esto: página escaneada o casi solo imagen
   const BIG_IMAGE_PIXELS = 250000;        // imagen «grande» (≈ 500×500)
   const MANY_PATHS = 600;                 // página con mucho dibujo vectorial (gráficos)
-  const MAX_PAGES = 600;                  // más páginas que esto: se lee solo el inicio
+  const LOOK_PAGES = 600;                 // más allá de esta página solo se lee el texto (no se buscan imágenes)
+  const BY_PARTS_BYTES = 20 * 1024 * 1024; // PDF pesado: se lee del disco por pedazos, no entero de una vez
+  const V = "?v=l57284";                  // cambia al actualizar pdf.js (si no, el navegador usa el guardado)
 
   let libPromise = null;
   function loadLib() {
     if (!libPromise) {
-      libPromise = import(BASE + "pdf.min.mjs").then(lib => {
-        lib.GlobalWorkerOptions.workerSrc = BASE + "pdf.worker.min.mjs";
+      libPromise = import(BASE + "pdf.min.mjs" + V).then(lib => {
+        lib.GlobalWorkerOptions.workerSrc = BASE + "pdf.worker.min.mjs" + V;
         return lib;
-      }).catch(err => { libPromise = null; throw err; });
+      }).catch(err => { libPromise = null; throw Object.assign(new Error("lector"), { reader: true, cause: err }); });
     }
     return libPromise;
   }
@@ -112,35 +114,44 @@
   async function read(file, onProgress) {
     const say = (phase, page, total) => { try { if (onProgress) onProgress({ phase, page, total }); } catch { /* solo avisos */ } };
     const lib = await loadLib();
-    const data = new Uint8Array(await file.arrayBuffer());
-    const task = lib.getDocument({
-      data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, enableXfa: false,
+    let task = null, source;
+    if (file.size > BY_PARTS_BYTES) {
+      const range = new lib.PDFDataRangeTransport(file.size, null);
+      range.requestDataRange = (begin, end) => {
+        file.slice(begin, end).arrayBuffer()
+          .then(b => range.onDataRange(begin, new Uint8Array(b)))
+          .catch(() => { try { task.destroy(); } catch { /* ya cerrado */ } }); // el archivo se movió o se borró
+      };
+      source = { range, disableAutoFetch: true, disableStream: true, rangeChunkSize: 512 * 1024 };
+    } else source = { data: new Uint8Array(await file.arrayBuffer()) };
+    task = lib.getDocument({
+      ...source, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, enableXfa: false,
       wasmUrl: BASE + "wasm/", verbosity: 0,
     });
     let doc;
     try { doc = await task.promise; } catch (err) { try { task.destroy(); } catch { /* ya cerrado */ } throw err; }
     try {
       const total = doc.numPages;
-      const limit = Math.min(total, MAX_PAGES);
       const name = (file.name || "documento.pdf").replace(/[«»]/g, "");
       const chunks = [`PDF «${name}» — ${total} página${total === 1 ? "" : "s"}.`];
       const room = MAX_TEXT_CHARS - NOTES_ROOM;
       let used = chunks[0].length;
-      let truncated = false, textPages = 0;
+      let truncated = false, cutAt = 0, textPages = 0;
       const infos = []; // por página: { n, chars, g }
-      for (let n = 1; n <= limit; n++) {
-        say("text", n, limit);
+      for (let n = 1; n <= total; n++) {
+        if (truncated && n > LOOK_PAGES) break; // ya no cabe más texto
+        say("text", n, total);
         const page = await doc.getPage(n);
         let t = "", g = { images: [], paths: 0 };
         try { t = await pageText(page); } catch { t = ""; }
-        try { g = await pageGraphics(page, lib.OPS); } catch { /* sin datos de imágenes */ }
+        if (n <= LOOK_PAGES) try { g = await pageGraphics(page, lib.OPS); } catch { /* sin datos de imágenes */ }
         if (!truncated) {
           const piece = `\n\n--- Página ${n} ---\n` + t;
-          if (used + piece.length > room) { chunks.push(piece.slice(0, Math.max(0, room - used))); used = room; truncated = true; }
+          if (used + piece.length > room) { chunks.push(piece.slice(0, Math.max(0, room - used))); used = room; truncated = true; cutAt = n; }
           else { chunks.push(piece); used += piece.length; }
         }
         if (t) textPages++;
-        infos.push({ n, chars: t.length, g });
+        if (n <= LOOK_PAGES) infos.push({ n, chars: t.length, g });
         page.cleanup();
         await tick();
       }
@@ -177,12 +188,12 @@
       const notes = [];
       if (shots.length) notes.push(`Las páginas ${shots.map(s => s.n).join(", ")} tienen imágenes o poco texto: van descritas aparte.`);
       if (missed.length) notes.push(`Las páginas ${missed.slice(0, 30).join(", ")}${missed.length > 30 ? "…" : ""} también tienen imágenes o poco texto, pero no se revisaron (máximo de ${cap} páginas con imágenes).`);
-      if (limit < total) notes.push(`Solo se leyeron las primeras ${limit} páginas de ${total}.`);
-      if (truncated) notes.push("El texto del PDF es muy largo: se incluye solo el inicio.");
+      if (truncated) notes.push(`El texto del PDF es muy largo: se incluye solo hasta la página ${cutAt} de ${total}.`);
+      else if (total > LOOK_PAGES) notes.push(`Desde la página ${LOOK_PAGES + 1} solo se leyó el texto, no las imágenes.`);
       const text = chunks.join("") + (notes.length ? "\n\n[" + notes.join(" ") + "]" : "");
       if (textPages === 0 && !shots.length) throw new Error("PDF sin contenido legible");
       let note = "";
-      if (truncated) note = "Es muy largo: Manguito leerá solo el inicio.";
+      if (truncated) note = `Es muy largo: Manguito leerá hasta la página ${cutAt} de ${total}.`;
       else if (missed.length) note = `Solo se pudieron revisar ${shots.length} páginas con imágenes.`;
       return { text, shots, pages: total, note };
     } finally {
@@ -190,5 +201,5 @@
     }
   }
 
-  window.MangoPdf = { read };
+  window.MangoPdf = { read, STALL_MS: 90000 };
 })();

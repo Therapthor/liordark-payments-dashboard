@@ -9,7 +9,7 @@
 
   const MAX_TEXT_CHARS = 800000;
   const userErr = m => Object.assign(new Error(m), { user: true }); // mensaje listo para el cliente
-  const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+  const TEXT_READ_BYTES = 16 * 1024 * 1024; // de un texto enorme basta el inicio (solo entran 800 mil letras)
   const MAX_FRAMES = 8;
   const enc = new TextEncoder();
 
@@ -36,7 +36,7 @@
     async function read(name) {
       const e = map.get(name);
       if (!e) return null;
-      if (e.usize > 60 * 1024 * 1024) throw userErr("El documento es demasiado grande.");
+      if (e.usize > 250 * 1024 * 1024) throw userErr("Ese documento tiene demasiados datos para abrirlo aquí. Guárdalo como CSV o PDF y vuelve a enviarlo."); // colgaría el navegador
       const start = e.off + 30 + dv.getUint16(e.off + 26, true) + dv.getUint16(e.off + 28, true);
       const data = u8.subarray(start, start + e.csize);
       if (e.method === 0) return dec.decode(data);
@@ -157,7 +157,8 @@
   const TEXT_EXT = /\.(txt|text|md|markdown|csv|tsv|json|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|java|c|h|cpp|hpp|cs|php|rb|go|rs|kt|swift|dart|sql|ya?ml|toml|ini|cfg|conf|log|sh|bat|ps1|r|m|tex|srt|vtt|rtf|vue|svelte|jsonl|ndjson|ipynb|rst|org|adoc|properties|env|gradle|lua|pl|pm|scala|groovy|clj|ex|exs|erl|hs|jl|f90|vb|vbs|asm|pas|zig|nim|sol|graphql|gql|proto|scss|sass|less|svg|php[0-9]?|aspx?|jsp|cshtml|razor|tf|hcl|dockerfile|makefile|cmake|lock|diff|patch|ics|vcf|bib|nfo|lrc|sub|ass|gcode|plist|manifest)$/i;
   async function readText(file) {
     const buf = await file.arrayBuffer();
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+    // stream: un pedazo puede terminar a mitad de una letra con tilde
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(buf, { stream: file.size >= TEXT_READ_BYTES }); }
     catch { return new TextDecoder("windows-1252").decode(buf); } // CSV de Excel en español
   }
 
@@ -490,19 +491,27 @@
       if (!isPdf) throw userErr(`«${name}» no es un PDF válido.`);
       // Se lee aquí (pdf.js): texto + capturas de las páginas con imágenes. Si no se puede
       // (dañado, con contraseña, la librería no cargó), se sube el PDF tal cual.
-      if (file.size <= 30 * 1024 * 1024 && window.MangoPdf) {
+      let failed = null;
+      if (window.MangoPdf) {
         try {
-          const r = await window.MangoPdf.read(file, opts && opts.onProgress);
+          // Si pasan 90 s sin avanzar una página, se corta (antes podía quedarse «Leyendo…» para siempre).
+          let timer, stall; const stuck = new Promise((_, no) => { stall = () => { clearTimeout(timer); timer = setTimeout(() => no(Object.assign(new Error("lector"), { reader: true })), window.MangoPdf.STALL_MS); }; });
+          stall();
+          const r = await Promise.race([stuck, window.MangoPdf.read(file, e => { stall(); if (opts && opts.onProgress) opts.onProgress(e); })]).finally(() => clearTimeout(timer));
           return { kind: "text", fromPdf: true, blob: new Blob([r.text], { type: "text/plain" }), name, note: r.note, shots: r.shots, pages: r.pages };
-        } catch (err) { /* sigue: PDF tal cual */ }
+        } catch (err) { failed = err; }
+        if (failed && failed.name === "PasswordException") throw locked();
       }
-      if (file.size > 10 * 1024 * 1024) throw userErr("El PDF pesa más de 10 MB y no pude leerlo aquí. Prueba con uno más liviano.");
+      // Uno pesado no se puede subir tal cual: se dice qué hacer.
+      if (file.size > 10 * 1024 * 1024) {
+        throw userErr(!failed || failed.reader ? "No cargó el lector de PDF. Revisa tu internet, recarga la página y vuelve a adjuntarlo."
+          : `No pude leer «${name}» (parece dañado). Ábrelo, usa Imprimir › Guardar como PDF y envía ese.`);
+      }
       return { kind: "pdf", blob: file, name, note: "" };
     }
-    let text;
+    let text, cut = false;
     try {
       if (isZip || isCfb) {
-        if (file.size > 25 * 1024 * 1024) throw userErr("El documento pesa más de 25 MB.");
         const buf = await file.arrayBuffer();
         if (isZip) {
           const z = await zipEntries(buf), has = n => z.names.includes(n);
@@ -524,7 +533,6 @@
           else throw userErr(`No reconozco el contenido de «${name}». Envíalo como PDF o Word.`);
         }
       } else if (isRtf) {
-        if (file.size > 25 * 1024 * 1024) throw userErr("El documento pesa más de 25 MB.");
         text = rtfToText(await readText(file));
       } else {
         // ¿Es texto? (pocos caracteres de control)
@@ -532,8 +540,8 @@
         if (!(TEXT_EXT.test(name) || /^text\//.test(file.type) || file.type === "application/json") && ctrl > head.length * 0.02) {
           throw userErr(`No puedo leer «${name}» (formato binario que el navegador no abre). Envíalo como PDF, Word, Excel, PowerPoint, texto o imagen.`);
         }
-        if (file.size > 25 * 1024 * 1024) throw userErr("El archivo de texto pesa más de 25 MB. Envía solo una parte.");
-        text = await readText(file);
+        cut = file.size > TEXT_READ_BYTES;
+        text = await readText(cut ? file.slice(0, TEXT_READ_BYTES) : file);
         // .doc/.xls que en verdad son páginas web
         if (!/^html?$/.test(ext) && /^\s*(<!doctype html|<html|<\?xml[^>]*>\s*<html|<table|<body)/i.test(text.slice(0, 600))) text = htmlToText(text);
       }
@@ -545,7 +553,7 @@
     text = String(text || "").replace(/\u0000/g, "");
     if (!text.trim()) throw userErr(`«${name}» no tiene texto que leer (si es escaneado, envíalo como PDF o foto).`);
     let note = "";
-    if (text.length > MAX_TEXT_CHARS) { text = text.slice(0, MAX_TEXT_CHARS); note = "Es muy largo: Manguito leerá solo el inicio."; }
+    if (cut || text.length > MAX_TEXT_CHARS) { text = text.slice(0, MAX_TEXT_CHARS); note = "Es muy largo: Manguito leerá solo el inicio."; }
     return { kind: "text", blob: new Blob([text], { type: "text/plain" }), name, note };
   }
 
@@ -560,7 +568,6 @@
     });
   }
   async function videoFrames(file) {
-    if (file.size > VIDEO_MAX_BYTES) throw new Error("El video pesa más de 15 MB. Recórtalo o envía uno más corto.");
     const url = URL.createObjectURL(file);
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
@@ -1105,5 +1112,5 @@
     }
   });
 
-  window.MangoFiles = { readDocument, videoFrames, build, info, describe, safeName, zip, VIDEO_MAX_BYTES, _test: { docx, xlsx, pdf, pptx, parseSlides, parseCsv, zipEntries, rtfToText } };
+  window.MangoFiles = { readDocument, videoFrames, build, info, describe, safeName, zip, _test: { docx, xlsx, pdf, pptx, parseSlides, parseCsv, zipEntries, rtfToText } };
 })();

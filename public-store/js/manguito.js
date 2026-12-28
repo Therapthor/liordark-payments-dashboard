@@ -651,7 +651,6 @@
 
   async function addVideo(file) {
     if (count("video") >= 1) { toast("Solo 1 video por mensaje."); return; }
-    if (file.size > window.MangoFiles.VIDEO_MAX_BYTES) { toast("El video pesa más de 15 MB. Recórtalo o envía uno más corto."); return; }
     const p = { key: ++keySeq, kind: "video", name: file.name || "video", bytes: file.size, url: "", frames: [], duration: 0, loading: true };
     state.pending.push(p);
     renderThumbs();

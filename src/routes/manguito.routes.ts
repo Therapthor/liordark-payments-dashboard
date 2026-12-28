@@ -33,13 +33,14 @@ const MAX_IMAGES = 10;
 const MAX_DOCS = 10;
 const MAX_FRAMES = 8;
 const MAX_PDF_BYTES_PER_MESSAGE = 15 * MB;
-const VIDEO_MAX_BYTES = 15 * MB;       // el video nunca se sube: el navegador saca cuadros
 const MAX_TEXT_DOC_CHARS = 800_000;   // ~200 mil tokens (tesis o libros enteros)
 // Tope por kind (el navegador ya comprime imágenes y cuadros).
-const UPLOAD_LIMIT: Record<UploadKind, number> = { image: 4 * MB, frame: 1.5 * MB, pdf: 10 * MB, text: 900 * 1024, pdfpage: 600 * 1024 };
+const UPLOAD_LIMIT: Record<UploadKind, number> = { image: 4 * MB, frame: 1.5 * MB, pdf: 10 * MB, text: 3 * MB, pdfpage: 600 * 1024 };
 const MAX_PDF_PAGES_SHOWN = 12;        // capturas de páginas por PDF (el navegador manda hasta 12)
-// Nadie llena el disco: como mucho 80 archivos o 120 MB por hora.
-const HOURLY_UPLOADS = 140;
+// Los archivos originales no tienen tope de peso: se leen en el navegador y aquí
+// solo llega su texto y capturas chicas. Nadie llena el disco: 120 MB por hora.
+// Un PDF con imágenes cuenta hasta 13 (texto + 12 páginas).
+const HOURLY_UPLOADS = 400;
 const HOURLY_BYTES = 120 * MB;
 
 /** Nombre de archivo seguro para mostrar (sin rutas ni caracteres raros). */
@@ -384,7 +385,6 @@ router.post("/chat", async (req, res) => {
     const frames: string[] = Array.isArray(v.frames) ? v.frames.map(String).slice(0, MAX_FRAMES + 1) : [];
     const bytes = Number(v.bytes) || 0, duration = Number(v.duration) || 0;
     if (!frames.length || frames.length > MAX_FRAMES || frames.some(id => !own(id, ["frame"]))) { res.status(400).json({ message: "El video ya no está disponible. Vuelve a adjuntarlo." }); return; }
-    if (bytes > VIDEO_MAX_BYTES * 1.02) { res.status(400).json({ message: "El video pesa más de 15 MB." }); return; }
     files.push({ kind: "video", name: cleanName(v.name) || "video", bytes, duration: Math.max(0, Math.min(duration, 6 * 3600)), frames });
   }
   if (!text && !images.length && !files.length) { res.status(400).json({ message: "Escribe un mensaje." }); return; }
