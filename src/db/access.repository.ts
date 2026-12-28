@@ -70,6 +70,7 @@ export type AccessAccount = {
   totpSecret:   string | null;
   codeInboxUrl: string;         // link privado de la bandeja del proveedor (solo admin)
   hasCodeSourceSecret: boolean; // hay una clave de proveedor guardada (la clave en sí NUNCA sale del servidor)
+  codeMailboxSeparate: boolean; // Rayzen: el buzón guardado es otro correo, no el de la cuenta
   // Corte automático del ciclo — ver runRenewalCutover en access.service.ts.
   renewalCleanupDueAt:   string | null;
   passwordChangePending: boolean;
@@ -2269,6 +2270,8 @@ function toAccount(row: any): AccessAccount {
     totpSecret:   row.totp_secret ?? null,
     codeInboxUrl: row.code_inbox_url ?? "",
     hasCodeSourceSecret: !!row.code_source_secret,
+    // Rayzen: ¿el buzón guardado es otro correo, aparte del de la cuenta?
+    codeMailboxSeparate: /^[^\s@:]+@[^\s@:]+\.[^\s@:]+:/.test(row.code_source_secret ?? ""),
     renewalCleanupDueAt:   row.renewal_cleanup_due_at ?? null,
     passwordChangePending: row.password_change_pending === 1,
     createdAt:   row.created_at,

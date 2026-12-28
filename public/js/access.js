@@ -1420,6 +1420,7 @@
     const pl = String(platform || ""), pr = String(provider || "");
     if (/juanpa/i.test(pr) && /prime|amazon/i.test(pl)) return "juanpa_prime";
     if (/juanpa/i.test(pr) && /hbo|max/i.test(pl)) return "juanpa_hbo";
+    if (/ray[zs]en/i.test(pr) && /hbo|max/i.test(pl)) return "rayzen_hbo";
     if (/vega/i.test(pr) || /crunchy|prime|amazon/i.test(pl)) return "vegamig_web";
     if (/juanpa/i.test(pr) && /netflix/i.test(pl)) return "juanpa_bandeja";
     if (/juanpa/i.test(pr) && /disney/i.test(pl)) return "juanpa_disney";
@@ -1460,17 +1461,17 @@
     const label = document.getElementById("bulk-lines-label");
     const inbox = INBOX_LINK_SOURCES.includes(select.value);
     const totp  = select.value === TOTP_SOURCE_ID;
-    const tioj  = select.value === TIOJ_SOURCE_ID;
+    const key   = KEY_SOURCES[select.value];
     hint.hidden = !select.value;
     hint.textContent = !select.value ? ""
       : totp ? "🔐 Cada cuenta lleva su propia clave 2FA: ponla después del primer espacio de su línea (puede ir con espacios o guiones). El código se calcula solo; el cliente nunca ve la clave."
-      : tioj ? "🔑 Cada cuenta lleva su clave de Tío J: ponla al final de su línea, después de un espacio. Es privada: queda en el servidor y nadie la vuelve a ver."
+      : key ? "🔑 Cada cuenta lleva " + key.own + ", al final de su línea, después de un espacio. Es privado: queda en el servidor y nadie lo vuelve a ver."
       : inbox ? "🔑 Cada cuenta lleva su link de bandeja: ponlo al final de su línea, después de un espacio. Es privado: el cliente nunca lo ve."
       : "🔑 Todas estas cuentas sacarán el código de: " + (select.selectedOptions[0]?.textContent || select.value) + ".";
     label.innerHTML = totp
       ? "Cuentas — una por línea: <code>correo:contraseña CLAVE2FA</code>"
-      : tioj
-      ? "Cuentas — una por línea: <code>correo:contraseña CLAVE_TÍO_J</code>"
+      : key
+      ? "Cuentas — una por línea: <code>correo:contraseña " + key.sample + "</code>"
       : inbox
       ? (select.value === "spotpre_bandeja"
         ? "Cuentas — una por línea: <code>correo:contraseña https://spotpre.com/inbox/…</code>"
@@ -1480,8 +1481,8 @@
       : "Cuentas — una por línea, formato <code>correo:contraseña</code>";
     lines.placeholder = totp
       ? "correo1@gmail.com:clave123 JBSWY3DPEHPK3PXP\ncorreo2@gmail.com:clave456 KRUG KZTB OBXW 6ZLT"
-      : tioj
-      ? "correo1@example.com:clave123 0000\ncorreo2@example.com:clave456 0000"
+      : key
+      ? key.placeholder
       : inbox
       ? (select.value === "spotpre_bandeja"
         ? "correo1@example.com:clave123 https://spotpre.com/inbox/xxxxxxxxxx\ncorreo2@example.com:clave456 https://spotpre.com/inbox/yyyyyyyyyy"
@@ -1497,7 +1498,7 @@
   function parseBulkLines(text, codeSource) {
     const totp  = codeSource === TOTP_SOURCE_ID;
     const inbox = INBOX_LINK_SOURCES.includes(codeSource);
-    const tioj  = codeSource === TIOJ_SOURCE_ID;
+    const key   = KEY_SOURCES[codeSource];
     const errors = [];
     let count = 0;
     String(text || "").split("\n").forEach((raw, i) => {
@@ -1510,10 +1511,15 @@
         if (sep === -1) { errors.push({ line, message: "falta la clave 2FA después de un espacio (correo:contraseña CLAVE2FA)." }); return; }
         if (!normalizeTotpSecret(rest.slice(sep + 1))) { errors.push({ line, message: "la clave 2FA no es válida (mínimo 16 caracteres, solo letras A–Z y números 2–7)." }); return; }
         rest = rest.slice(0, sep).trim();
-      } else if (tioj) {
+      } else if (key) {
         const m = rest.match(/\s+(\S+)$/);
-        if (!m || m[1].length < 3) { errors.push({ line, message: "falta la clave de Tío J al final (correo:contraseña CLAVE)." }); return; }
+        if (!m || m[1].length < 3) { errors.push({ line, message: "falta " + key.the + " al final (correo:contraseña " + key.format + ")." }); return; }
         rest = rest.slice(0, m.index).trim();
+        if (key.mailbox) {
+          const box = rest.match(/\s+[^\s@:]+@[^\s@:]+\.[^\s@:]+:?$/);
+          if (box) rest = rest.slice(0, box.index).trim();
+          else if (!/^[^\s@:]+@[^\s@:]+\.[^\s@:]+:.+/.test(m[1])) { errors.push({ line, message: "falta el correo del buzón de Rayzen (correo:contraseña correoDelBuzón:claveDelBuzón)." }); return; }
+        }
       } else if (inbox) {
         const m = rest.match(/\s+(\S+)$/);
         if (!m || !looksLikeInboxUrl(m[1])) { errors.push({ line, message: "falta el link de la bandeja al final (correo:contraseña y el link de la bandeja)." }); return; }
@@ -1631,7 +1637,8 @@
       source,
       source === TOTP_SOURCE_ID ? document.getElementById("account-edit-totp-secret").value.trim() : "",
       INBOX_LINK_SOURCES.includes(source) ? document.getElementById("account-edit-inbox-url").value.trim() : "",
-      source === TIOJ_SOURCE_ID ? document.getElementById("account-edit-tioj-key").value.trim() : "",
+      KEY_SOURCES[source] ? document.getElementById("account-edit-tioj-key").value.trim() : "",
+      KEY_SOURCES[source]?.mailbox ? document.getElementById("account-edit-mailbox").value.trim() : "",
     ] : []);
   }
 
@@ -1672,10 +1679,11 @@
     document.getElementById("account-edit-code-source").value = account.totpSecret ? TOTP_SOURCE_ID : (account.codeSource || "");
     document.getElementById("account-edit-totp-secret").value = account.totpSecret || "";
     document.getElementById("account-edit-inbox-url").value = account.codeInboxUrl || "";
-    // La clave de Tío J nunca llega al navegador: solo se sabe si hay una guardada.
-    editingHasTiojKey = !!account.hasCodeSourceSecret;
+    // La clave del proveedor nunca llega al navegador: solo se sabe si hay una guardada.
+    editingKeySource = account.hasCodeSourceSecret ? account.codeSource || "" : "";
+    editingMailboxSeparate = !!account.codeMailboxSeparate;
     document.getElementById("account-edit-tioj-key").value = "";
-    document.getElementById("account-edit-tioj-saved").hidden = !editingHasTiojKey;
+    document.getElementById("account-edit-mailbox").value = "";
     syncTotpField();
     // «🔑 Código» compartido: se guarda en todas las cuentas con este correo.
     const siblings = Number(codeSiblings) || 0;
@@ -1711,15 +1719,28 @@
 
   // Fuentes que leen la bandeja privada que da el proveedor (link por cuenta).
   const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja", "spotpre_bandeja"];
-  // Tío J (code.xrecm.es): en vez de un link de bandeja, cada cuenta lleva una clave.
-  const TIOJ_SOURCE_ID = "tioj_xrecm";
-  let editingHasTiojKey = false;
+  // Fuentes donde, en vez de un link de bandeja, cada cuenta lleva una clave que da el proveedor.
+  const KEY_SOURCES = {
+    tioj_xrecm: { the: "la clave de Tío J", format: "CLAVE", own: "su clave de Tío J", title: "Clave de Tío J", sample: "CLAVE_TÍO_J",
+      input: "Pega la clave de esta cuenta", placeholder: "correo1@example.com:clave123 0000\ncorreo2@example.com:clave456 0000" },
+    rayzen_hbo: { the: "el correo y la clave del buzón de Rayzen", format: "correoDelBuzón:claveDelBuzón", own: "el correo y la clave de su buzón de Rayzen", title: "Clave del buzón (Rayzen)", sample: "correoDelBuzón:claveDelBuzón", mailbox: true,
+      input: "La contraseña con la que se entra a ese buzón", placeholder: "max1@example.com:clave buzon1@example.net:clave\nmax2@example.com:clave buzon2@example.net:clave" },
+  };
+  let editingMailboxSeparate = false; // el buzón guardado es otro correo, no el de la cuenta
+  let editingKeySource = ""; // fuente de la clave ya guardada
 
   function syncTotpField() {
     const source = document.getElementById("account-edit-code-source").value;
     document.getElementById("account-edit-totp-fields").hidden = source !== TOTP_SOURCE_ID;
     document.getElementById("account-edit-inbox-fields").hidden = !INBOX_LINK_SOURCES.includes(source);
-    document.getElementById("account-edit-tioj-fields").hidden = source !== TIOJ_SOURCE_ID;
+    const key = KEY_SOURCES[source];
+    document.getElementById("account-edit-tioj-fields").hidden = !key;
+    document.getElementById("account-edit-mailbox-field").hidden = !key?.mailbox;
+    if (key) {
+      document.getElementById("account-edit-key-title").textContent = key.title;
+      document.getElementById("account-edit-tioj-key").placeholder = key.input;
+    }
+    document.getElementById("account-edit-tioj-saved").hidden = !key || editingKeySource !== source;
   }
 
   let codeSources = null;
@@ -1796,18 +1817,36 @@
       const needsInbox = codesEnabled && INBOX_LINK_SOURCES.includes(codeSource || "");
       const inboxUrl = document.getElementById("account-edit-inbox-url").value.trim();
 
-      const needsTiojKey = codesEnabled && codeSource === TIOJ_SOURCE_ID;
+      const needsTiojKey = codesEnabled && !!KEY_SOURCES[codeSource];
       const tiojKey = document.getElementById("account-edit-tioj-key").value.trim();
+      const mailbox = needsTiojKey && KEY_SOURCES[codeSource].mailbox ? document.getElementById("account-edit-mailbox").value.trim().toLowerCase() : "";
 
       const errorEl = document.getElementById("account-edit-error");
       errorEl.hidden = true;
-      if (needsTiojKey && !tiojKey && !editingHasTiojKey) {
-        errorEl.textContent = "Pega la clave de Tío J de esta cuenta (te la da el proveedor).";
+      if (needsTiojKey && !tiojKey && editingKeySource !== codeSource) {
+        errorEl.textContent = "Pega " + KEY_SOURCES[codeSource].the + " de esta cuenta (te la da el proveedor).";
+        errorEl.hidden = false;
+        return;
+      }
+      if (mailbox && !/^[^\s@:]+@[^\s@:]+\.[^\s@:]+$/.test(mailbox)) {
+        errorEl.textContent = "El correo del buzón no está completo.";
+        errorEl.hidden = false;
+        return;
+      }
+      if (mailbox && !tiojKey) {
+        errorEl.textContent = "Pega también la clave de ese buzón.";
+        errorEl.hidden = false;
+        return;
+      }
+      // El buzón era el mismo correo de la cuenta: con otro correo, la clave guardada ya no entra.
+      if (needsTiojKey && !tiojKey && codeSource === "rayzen_hbo" && !editingMailboxSeparate && editingOriginalCredentials
+        && body.email.trim().toLowerCase() !== editingOriginalCredentials.email.trim().toLowerCase()) {
+        errorEl.textContent = "Cambiaste el correo: pega también la clave del buzón nuevo.";
         errorEl.hidden = false;
         return;
       }
       if (needsTiojKey && tiojKey && /\s/.test(tiojKey)) {
-        errorEl.textContent = "La clave de Tío J no debe tener espacios. Revisa que la copiaste completa.";
+        errorEl.textContent = "La clave no debe tener espacios. Revisa que la copiaste completa.";
         errorEl.hidden = false;
         return;
       }
@@ -1837,9 +1876,11 @@
           await api("/accounts/" + editingAccountId + "/totp-secret", { method: "POST", body: JSON.stringify({ totpSecret: codesEnabled ? totpSecret : null }) });
           // Después de elegir la fuente (cambiar de fuente borra la clave vieja).
           if (needsTiojKey && tiojKey) {
-            await api("/accounts/" + editingAccountId + "/code-source-secret", { method: "POST", body: JSON.stringify({ secret: tiojKey }) });
-            editingHasTiojKey = true;
+            await api("/accounts/" + editingAccountId + "/code-source-secret", { method: "POST", body: JSON.stringify({ secret: mailbox ? mailbox + ":" + tiojKey : tiojKey }) });
+            editingKeySource = codeSource;
+            editingMailboxSeparate = !!mailbox;
             document.getElementById("account-edit-tioj-key").value = "";
+            document.getElementById("account-edit-mailbox").value = "";
           }
           editingOriginalCodes = editCodesKey();
         }

@@ -38,9 +38,9 @@ export function isAccountCodesUnfiltered(accountId: number): boolean {
 /** Cuál página externa consultar para esta cuenta — null = sin configurar
  *  (ver services/codes-lookup.service.ts para los ids válidos). */
 export function setAccountCodeSource(accountId: number, sourceId: string | null): void {
+  // La clave del proveedor (Tío J, Rayzen) solo vale para esa fuente: al cambiar de fuente se borra.
+  db.prepare(`UPDATE access_accounts SET code_source_secret = '' WHERE id IN (${SAME_EMAIL_GROUP}) AND COALESCE(code_source, '') <> ?`).run(accountId, sourceId ?? "");
   db.prepare(`UPDATE access_accounts SET code_source = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(sourceId, accountId);
-  // La clave del proveedor (Tío J) solo vale para esa fuente: al cambiar de fuente se borra.
-  if (sourceId !== "tioj_xrecm") db.prepare(`UPDATE access_accounts SET code_source_secret = '' WHERE id IN (${SAME_EMAIL_GROUP})`).run(accountId);
 }
 
 /** Fuentes que ve SOLO el admin (mismo listado que ADMIN_ONLY_SOURCES de
@@ -75,7 +75,7 @@ export function setAccountCodeInboxUrl(accountId: number, url: string | null): v
   db.prepare(`UPDATE access_accounts SET code_inbox_url = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(url ?? "", accountId);
 }
 
-/** Clave que da el proveedor (Tío J) para esta cuenta; null/'' = la quita.
+/** Clave que da el proveedor (Tío J, Rayzen) para esta cuenta; null/'' = la quita.
  *  Se guarda solo en el servidor: nunca se devuelve al navegador. */
 export function setAccountCodeSourceSecret(accountId: number, secret: string | null): void {
   db.prepare(`UPDATE access_accounts SET code_source_secret = ? WHERE id IN (${SAME_EMAIL_GROUP})`).run(secret ?? "", accountId);

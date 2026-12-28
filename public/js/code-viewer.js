@@ -7,6 +7,7 @@ window.LiordarkCodeViewer = (() => {
   // min): Pally y Disney+ tardan en recibirlo.
   const WAIT_MS = 4 * 60 * 1000;
   const POLL_MS = 30 * 1000;
+  let pollMs = POLL_MS; // el servidor puede pedir mirar más seguido (pollSeconds)
   let waitStart = 0, waitTimer = null, tickTimer = null;
   let lastValue = "";
   let share = null;       // { token, minutes }
@@ -76,7 +77,7 @@ window.LiordarkCodeViewer = (() => {
     const elapsed = Math.floor((Date.now() - waitStart) / 1000);
     const fmt = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
     setEmpty(`<span class="cv-spin"></span><b>Esperando el correo…</b>` +
-      `<span>${fmt(elapsed)} de 4:00 · se revisa solo cada 30 segundos</span>`);
+      `<span>${fmt(elapsed)} de 4:00 · se revisa solo cada ${pollMs / 1000} segundos</span>`);
     if (left <= 0) {
       stopWaiting();
       setEmpty("<b>No llegó ningún correo en 4 minutos.</b><span>Revisa que el código se haya pedido y toca Actualizar.</span>");
@@ -89,7 +90,7 @@ window.LiordarkCodeViewer = (() => {
     clearInterval(tickTimer);
     tickTimer = setInterval(renderWaiting, 1000);
     clearTimeout(waitTimer);
-    waitTimer = setTimeout(() => refresh(true), POLL_MS);
+    waitTimer = setTimeout(() => refresh(true), pollMs);
   }
 
   async function refresh(auto = false) {
@@ -102,6 +103,15 @@ window.LiordarkCodeViewer = (() => {
       const d = await api("/" + current.id + "/fetch", { method: "POST", body: "{}" });
       $("cv-share").hidden = false;
       current.totp = !!d.totp;
+      pollMs = d.pollSeconds ? d.pollSeconds * 1000 : POLL_MS;
+      // Falta o está mal la clave de la cuenta: esperar no sirve, se dice qué corregir.
+      if (d.problem?.accountFix) {
+        stopWaiting();
+        $("cv-meta").textContent = d.sourceLabel;
+        $("cv-copy").hidden = true; lastValue = "";
+        setEmpty(`<b>${escapeHtml(d.problem.message)}</b><span>Corrígelo y toca Actualizar.</span>`);
+        return;
+      }
       if (d.totp) {
         $("cv-meta").textContent = d.sourceLabel + " · cambia cada 30 s";
         lastValue = d.totp.code;

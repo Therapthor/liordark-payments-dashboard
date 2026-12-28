@@ -465,7 +465,8 @@
         const result = await lookupNowPolling(id, actionId ? { actionId } : {}, null,
           secs => setRowStatus(id, "searching", `<strong>Buscando… (${secs}s)</strong>`));
         if (!result.found) {
-          if (!setRowStatus(id, "sad", "<strong>Todavía no hay código nuevo para esa cuenta.</strong><span>Pide el código en la app y vuelve a consultar.</span>")) {
+          if (result.fixNeeded) { if (!setRowStatus(id, "sad", `<strong>${escapeHtml(result.fixNeeded)}</strong>`)) alert(result.fixNeeded); }
+          else if (!setRowStatus(id, "sad", "<strong>Todavía no hay código nuevo para esa cuenta.</strong><span>Pide el código en la app y vuelve a consultar.</span>")) {
             alert("Todavía no hay código nuevo para esa cuenta.");
           }
         } else {
@@ -1027,7 +1028,7 @@
         switchBtn + ozarkSwitch + share;
     } else if (q.state === "notfound") {
       body = a
-        ? statusHtml("warn", wantsLink ? "Todavía no hay enlace nuevo para esa cuenta." : "Todavía no hay código nuevo para esa cuenta.", wantsLink ? "Pide el enlace en la app y toca Reintentar." : "Pide el código en la app y toca Reintentar.")
+        ? res?.fixNeeded ? statusHtml("warn", res.fixNeeded, "Corrígelo en Accesos › Editar cuenta y vuelve a consultar.") : statusHtml("warn", wantsLink ? "Todavía no hay enlace nuevo para esa cuenta." : "Todavía no hay código nuevo para esa cuenta.", wantsLink ? "Pide el enlace en la app y toca Reintentar." : "Pide el código en la app y toca Reintentar.")
         : statusHtml("warn", `No se encontró ningún código reciente para ${escapeHtml(t.email)}.`, "Se buscó en todas las fuentes. Pide el código en la app y toca Reintentar.");
       actions = retry + switchBtn + ozarkSwitch + share;
     } else {

@@ -4,8 +4,9 @@ import { createHash } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
 import { env } from "../config/env";
 import { laneFor, laneIsSlow } from "./codes-lanes";
+import { rayzenMails, rayzenLogin, RayzenError } from "./rayzen-mail.service";
 import { recentCodeMailFor, connectedMailBody, type ConnectedMail } from "./mail-connections.service";
-import { mailIsFrom, newestPart } from "./mail-rules";
+import { mailIsFrom, newestPart, textHasAddress } from "./mail-rules";
 import { db } from "../db/db";
 import { OZARK_ID, lookupOzark, ozarkPlatformOf } from "./ozark.service";
 import { ozarkInMaintenance, OZARK_MAINT_MESSAGE } from "./ozark-maintenance.service";
@@ -53,6 +54,9 @@ export type CodeLookupResult = {
   // entregado/visto. Antes se respondía «no hay código» aunque estuviera en
   // la bandeja; ahora el admin lo ve, marcado «Ya entregado».
   repeated?: boolean;
+  // Solo para el panel: hay que corregir algo en la cuenta (falta la clave o la
+  // rechazaron); seguir esperando no sirve.
+  fixNeeded?: string;
   // Fuentes que listan TODOS los correos recientes (latinocol): la lista
   // completa, para la bandeja del panel. ref = id del correo en el proveedor.
   items?: ListedEmail[];
@@ -70,12 +74,12 @@ export type ListedEmail = { ref: string; subject: string; receivedAt?: string; e
 export type ProviderProblemKind = "session" | "provider" | "network" | "timeout";
 
 export class ProviderError extends Error {
-  constructor(public kind: ProviderProblemKind, message: string, public permanent = false) { super(message); }
+  constructor(public kind: ProviderProblemKind, message: string, public permanent = false, public accountFix = false) { super(message); }
 }
 
 /** Cualquier error de una consulta → tipo + mensaje entendible. */
-export function describeLookupError(err: any): { kind: ProviderProblemKind; message: string; permanent?: boolean } {
-  if (err instanceof ProviderError) return { kind: err.kind, message: err.message, ...(err.permanent ? { permanent: true } : {}) };
+export function describeLookupError(err: any): { kind: ProviderProblemKind; message: string; permanent?: boolean; accountFix?: boolean } {
+  if (err instanceof ProviderError) return { kind: err.kind, message: err.message, ...(err.accountFix ? { accountFix: true } : {}), ...(err.permanent ? { permanent: true } : {}) };
   const code = String(err?.code || "");
   const status = Number(err?.response?.status || 0);
   if (code === "ECONNABORTED" || code === "ETIMEDOUT" || /timeout/i.test(String(err?.message))) {
@@ -543,9 +547,9 @@ export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): b
   // Disney+ por Pally y bandeja de Juanpa: solo el código de acceso único (6 dígitos).
   if (sourceId === "juanpa_disney" || sourceId === "disney_sin_opciones") return !isDisneyAccessCode(result);
   if (ADMIN_ONLY_SOURCES.includes(sourceId)) return true;
-  // Prime Video y HBO Max por bandeja de Juanpa: el código (o enlace) de
+  // Prime Video y HBO Max por bandeja de Juanpa (y HBO Max de Rayzen): el código (o enlace) de
   // inicio de sesión, nunca los de cambio de datos (contraseña, correo, teléfono).
-  if (sourceId === "juanpa_prime" || sourceId === "juanpa_hbo") return isAccountChangeResult(result) || (result.kind !== "code" && result.kind !== "link");
+  if (sourceId === "juanpa_prime" || sourceId === "juanpa_hbo" || sourceId === RAYZEN_ID) return isAccountChangeResult(result) || (result.kind !== "code" && result.kind !== "link");
   const netflix6 = (sourceId === "netflix_sin_opciones" || sourceId === "joseb_netflix") && result.kind === "code" && result.value?.length === 6;
   return netflix6 || isSensitiveResult(result);
 }
@@ -1853,6 +1857,47 @@ export function juanpaHboResult(mails: JuanpaMail[]): CodeLookupResult {
   return withAdminNewest(results.find(r => r.found && (r.kind === "code" || r.kind === "link") && !isAccountChangeResult(r)) ?? results[0]!, results[0]!);
 }
 
+// Rayzen — HBO Max: buzones en su hosting (ver rayzen-mail.service.ts).
+// El correo y la clave de cada buzón van en
+// access_accounts.code_source_secret. Entrega lo mismo que Juanpa HBO: al
+// cliente, el código o enlace de inicio de sesión; los cambios de datos, nunca.
+export const RAYZEN_ID = "rayzen_hbo";
+/** Fuentes donde cada cuenta lleva la CLAVE que da el proveedor. */
+export const KEY_SOURCES: string[] = ["tioj_xrecm", RAYZEN_ID];
+
+async function rayzenFetch(email: string): Promise<JuanpaMail[]> {
+  const row = db.prepare(`
+    SELECT code_source_secret AS s FROM access_accounts
+    WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND code_source = ? AND code_source_secret != ''
+    ORDER BY id DESC LIMIT 1
+  `).get(email, RAYZEN_ID) as { s: string } | undefined;
+  if (!row) throw new ProviderError("provider", "Rayzen: falta la clave del buzón de esta cuenta (Accesos › Editar cuenta).", true, true);
+  const { mailbox, pass } = rayzenLogin(email, row.s);
+  let mails;
+  try { mails = await rayzenMails(mailbox, pass); }
+  catch (err) {
+    if (err instanceof RayzenError) throw new ProviderError(err.kind === "auth" ? "session" : "network", err.message, false, err.kind === "auth");
+    throw err;
+  }
+  // Un buzón que sirve a varias cuentas: cada una ve solo los correos que la nombran.
+  const others = (db.prepare(`SELECT DISTINCT LOWER(TRIM(email)) AS e, code_source_secret AS s FROM access_accounts
+    WHERE code_source = ? AND code_source_secret != '' AND LOWER(TRIM(email)) <> LOWER(TRIM(?))`).all(RAYZEN_ID, email) as { e: string; s: string }[])
+    .filter(o => rayzenLogin(o.e, o.s).mailbox === mailbox).map(o => o.e);
+  const mine = !others.length ? mails : mails.filter(m => textHasAddress(m.about, email)
+    && !(email.trim().toLowerCase() === mailbox && others.some(o => textHasAddress(m.about, o))));
+  return mine.map(m => {
+    lcBodyCache.set("juanpa|" + email.toLowerCase() + "|" + m.ref, m.html);
+    if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
+    return { item: { ref: m.ref, subject: m.subject, receivedAt: m.receivedAt }, body: m.html };
+  });
+}
+
+async function lookupRayzen(email: string): Promise<CodeLookupResult> {
+  const mails = await rayzenFetch(email);
+  if (!mails.length) return { found: false, kind: null, value: null, items: [], providerMessage: "Rayzen: todavía no llegó ningún correo de HBO Max a este buzón (últimos 7 días)." };
+  return juanpaHboResult(mails);
+}
+
 /** Fuentes que ve SOLO el admin: el cliente no las tiene en «Códigos», ni el
  *  mayorista, ni el asistente, ni por link compartido. (Hoy ninguna.) */
 export const ADMIN_ONLY_SOURCES: string[] = [];
@@ -2294,10 +2339,10 @@ export async function fetchListedEmail(sourceId: string, email: string, item: Li
   }
   if (sourceId === "latinocol_outlook") return listedEmailResult(item, await lcOutlookBody(email, item.ref), []);
   if (sourceId === "latinocol_yurama") return listedEmailResult(item, await lcYuramaBody(item.ref, email), []);
-  if (sourceId === TIOJ_ID) {
+  if (KEY_SOURCES.includes(sourceId)) {
     const key = "juanpa|" + email.toLowerCase() + "|" + item.ref;
     let body = lcBodyCache.get(key);
-    if (body === undefined) body = (await tiojFetch(email)).find(m => m.item.ref === item.ref)?.body;
+    if (body === undefined) body = (await (sourceId === RAYZEN_ID ? rayzenFetch(email) : tiojFetch(email))).find(m => m.item.ref === item.ref)?.body;
     return body === undefined ? null : listedEmailResult(item, body, []);
   }
   if (INBOX_LINK_SOURCES.includes(sourceId)) {
@@ -2319,7 +2364,7 @@ export type RecentMail = {
 };
 export function recentInboxMails(sourceId: string, email: string, result: CodeLookupResult, n = 4): RecentMail[] {
   const connected = sourceId === "correo_conectado";
-  if ((!INBOX_LINK_SOURCES.includes(sourceId) && sourceId !== TIOJ_ID && !connected) || !result.items?.length) return [];
+  if ((!INBOX_LINK_SOURCES.includes(sourceId) && !KEY_SOURCES.includes(sourceId) && !connected) || !result.items?.length) return [];
   return result.items.slice(0, n).map(item => {
     const body = lcBodyCache.get(connected ? connectedKey(email, item.ref) : "juanpa|" + email.toLowerCase() + "|" + item.ref);
     const r = body !== undefined ? listedEmailResult(item, body, []) : null;
@@ -2342,7 +2387,7 @@ export function recentInboxMails(sourceId: string, email: string, result: CodeLo
 export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja", "spotpre_bandeja"];
 
 /** Fuentes que listan todos los correos recientes (las vigila el panel solo). */
-export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "correo_conectado", "mailreader_bandeja", "spotpre_bandeja"];
+export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "rayzen_hbo", "correo_conectado", "mailreader_bandeja", "spotpre_bandeja"];
 
 type Source = { label: string; lookup: (email: string) => Promise<CodeLookupResult> };
 
@@ -2362,6 +2407,7 @@ const SOURCES: Record<string, Source> = {
   juanpa_prime:         { label: "Juanpa — bandeja (Prime Video)", lookup: lookupJuanpaPrime },
   juanpa_hbo:           { label: "Juanpa — bandeja (HBO Max)", lookup: lookupJuanpaHbo },
   tioj_xrecm:           { label: "Tío J — code.xrecm.es (Netflix)", lookup: lookupTioJ },
+  rayzen_hbo:           { label: "Rayzen — buzón (HBO Max)", lookup: lookupRayzen },
   mailreader_bandeja:   { label: "Bandeja mailreader.tech (Kokoro — Adobe y otras)", lookup: lookupMailreader },
   spotpre_bandeja:      { label: "Bandeja Qwerty Store (spotpre.com — Netflix)", lookup: lookupSpotpre },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
@@ -2407,7 +2453,7 @@ export async function lookupCode(sourceId: string, email: string): Promise<CodeL
 }
 
 /** Fuentes que se miran seguido (cada 4 s, hasta 1 minuto) mientras alguien espera el código. */
-export const QUICK_RETRY_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "correo_conectado"];
+export const QUICK_RETRY_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "rayzen_hbo", "correo_conectado"];
 
 /** Si la fuente trajo el correo pero su lector no reconoció nada, se
  *  intenta con el lector genérico (código junto a "código"/"code", botón
@@ -2462,7 +2508,7 @@ export type SeenCode = { value: string; providerReceivedAt?: string };
 export function skipsRepeatedCodes(sourceId: string | null): boolean {
   return sourceId === "streaming_market_web" || sourceId === "vegamig_web" || sourceId === "joseb_netflix" || sourceId === "joseb_disney"
     || sourceId === "netflix_con_opciones" || sourceId === "netflix_sin_opciones" || sourceId === "disney_sin_opciones" || sourceId === "spotify_sin_opciones"
-    || sourceId === "latinocol_outlook" || sourceId === "latinocol_yurama" || INBOX_LINK_SOURCES.includes(sourceId ?? "") || sourceId === TIOJ_ID
+    || sourceId === "latinocol_outlook" || sourceId === "latinocol_yurama" || INBOX_LINK_SOURCES.includes(sourceId ?? "") || KEY_SOURCES.includes(sourceId ?? "")
     || sourceId === "correo_conectado";
 }
 
@@ -2507,12 +2553,16 @@ async function retryUntilNewCode(
   skipOld = false
 ): Promise<CodeLookupResult> {
   const started = Date.now();
+  let fixNeeded = "";
   let lastRepeat: CodeLookupResult | null = null, lastOld: CodeLookupResult | null = null;
   for (let i = 0; i < attempts; i++) {
     let result = NOT_FOUND;
     try {
       result = await attemptLookup();
-    } catch { /* se reintenta igual */ }
+      fixNeeded = "";
+    } catch (err) { // se reintenta igual
+      if (err instanceof ProviderError && err.accountFix) fixNeeded = err.message;
+    }
     if (result.found && !isSameCode(result, exclude)) {
       if (!skipOld || !isOldResult(result, started)) return result;
       lastOld = result;
@@ -2520,7 +2570,7 @@ async function retryUntilNewCode(
     if (i < attempts - 1) await new Promise(resolve => setTimeout(resolve, delayMs));
   }
   // No llegó uno nuevo: se muestra el último que hay (ya entregado), no «nada».
-  return lastOld ?? (lastRepeat ? { ...lastRepeat, repeated: true } : NOT_FOUND);
+  return lastOld ?? (lastRepeat ? { ...lastRepeat, repeated: true } : fixNeeded ? { ...NOT_FOUND, fixNeeded } : NOT_FOUND);
 }
 
 /** `exclude`: último código ya entregado — si vuelve a salir el mismo, se

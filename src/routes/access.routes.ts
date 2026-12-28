@@ -78,7 +78,8 @@ import {
   inheritCodeConfigFromSiblings,
   countCodeSiblings,
 } from "../db/codes.repository";
-import { QUICK_RETRY_SOURCES, isOldResult, lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, TIOJ_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
+import { rayzenLogin } from "../services/rayzen-mail.service";
+import { QUICK_RETRY_SOURCES, isOldResult, lookupCodeActionWithRetries, lookupAnySourceWithRetries, listCodeSources, listSourceActions, codeSourceLabel, skipsRepeatedCodes, TOTP_SOURCE_ID, isAdminOnlyResult, isAccountChangeResult, deliversEverything, withLookupContext, LIST_SOURCES, normalizeInboxUrl, INBOX_LINK_SOURCES, loginApprovalOf, parseProviderDate, recentInboxMails, tiojShape, KEY_SOURCES, RAYZEN_ID, describeLookupError, type CodeLookupResult } from "../services/codes-lookup.service";
 import { listInbox, getInboxHtml, listActivity, sourcesHealth, runCodeWatch, watcherInfo, inboxInfoFor } from "../services/codes-brain.service";
 import { listCodeRequests, rushRequest, typicalArrivalSeconds } from "../services/code-requests.service";
 import { lanesStatus, laneIdOf } from "../services/codes-lanes";
@@ -242,7 +243,8 @@ router.post("/accounts/bulk", async (req, res) => {
   }
   const needsInbox = !!codeSource && INBOX_LINK_SOURCES.includes(codeSource);
   const needsTotp  = codeSource === TOTP_SOURCE_ID;
-  const needsKey   = codeSource === TIOJ_ID;
+  const needsKey   = !!codeSource && KEY_SOURCES.includes(codeSource);
+  const keyName    = codeSource === RAYZEN_ID ? "el correo y la clave del buzón de Rayzen" : "la clave de Tío J";
 
   if (!platform?.trim()) { res.status(400).json({ message: "Elige una plataforma." }); return; }
   if (!expiresAt || !DATE_RE.test(expiresAt)) { res.status(400).json({ message: "Fecha de vencimiento inválida." }); return; }
@@ -277,11 +279,15 @@ router.post("/accounts/bulk", async (req, res) => {
       totpSecret = key;
       rest = rest.slice(0, sep).trim();
     } else if (needsKey) {
-      // Tío J: la clave que da el proveedor va al final de la línea (después de un espacio).
+      // Tío J y Rayzen: la clave que da el proveedor va al final de la línea (después de un espacio).
       const m = rest.match(/\s+(\S+)$/);
-      if (!m || m[1]!.length < 3 || m[1]!.length > 200) { lineErrors.push({ line, message: "falta la clave de Tío J al final (correo:contraseña CLAVE)." }); return; }
+      if (!m || m[1]!.length < 3 || m[1]!.length > 200) { lineErrors.push({ line, message: `falta ${keyName} al final (correo:contraseña ${codeSource === RAYZEN_ID ? "correoDelBuzón:claveDelBuzón" : "CLAVE"}).` }); return; }
       sourceSecret = m[1]!;
       rest = rest.slice(0, m.index).trim();
+      // Rayzen: el buzón puede venir «correo:clave» o «correo clave»; se guarda «correo:clave».
+      const box = codeSource === RAYZEN_ID ? rest.match(/\s+([^\s@:]+@[^\s@:]+\.[^\s@:]+):?$/) : null;
+      if (codeSource === RAYZEN_ID && !box && !rayzenLogin("", sourceSecret).separate) { lineErrors.push({ line, message: "falta el correo del buzón de Rayzen (correo:contraseña correoDelBuzón:claveDelBuzón)." }); return; }
+      if (box) { sourceSecret = box[1]!.toLowerCase() + ":" + sourceSecret; rest = rest.slice(0, box.index).trim(); }
     } else if (needsInbox) {
       // Bandeja del proveedor (Juanpa): el link va al final de cada línea.
       const m = rest.match(/\s+(\S+)$/);
@@ -754,14 +760,14 @@ router.post("/accounts/:id/totp-secret", (req, res) => {
   res.json({ account: withStatus(getAccountById(accountId)!) });
 });
 
-// Clave del proveedor para esta cuenta (Tío J — code.xrecm.es). Solo se
+// Clave del proveedor para esta cuenta (Tío J, buzón de Rayzen). Solo se
 // GUARDA: nunca se devuelve (la cuenta solo dice «hay clave guardada»).
 // '' o null = la quita.
 router.post("/accounts/:id/code-source-secret", (req, res) => {
   const accountId = Number(req.params.id);
   if (!getAccountById(accountId)) { res.status(404).json({ message: "Cuenta no encontrada." }); return; }
   const raw = typeof req.body?.secret === "string" ? req.body.secret.trim() : "";
-  if (raw && (raw.length < 3 || raw.length > 200 || /[\s\x00-\x1f]/.test(raw))) { res.status(400).json({ message: "La clave de Tío J no es válida (sin espacios, entre 3 y 200 caracteres)." }); return; }
+  if (raw && (raw.length < 3 || raw.length > 200 || /[\s\x00-\x1f]/.test(raw))) { res.status(400).json({ message: "La clave del proveedor no es válida (sin espacios, entre 3 y 200 caracteres)." }); return; }
   setAccountCodeSourceSecret(accountId, raw || null);
   res.json({ account: withStatus(getAccountById(accountId)!) });
 });
@@ -998,7 +1004,7 @@ router.post("/codes/:accountId/lookup-now", async (req, res) => {
   }
   res.json({
     found: result.found, kind: result.kind, value: result.value, sourceLabel: codeSourceLabel(account.codeSource),
-    ...(quickRetry && (!result.found || result.repeated || old) ? { retry: true, ...(account.codeSource === "correo_conectado" ? { retryEverySeconds: 2 } : account.codeSource === "vegamig_web" ? { retryEverySeconds: 5 } : {}) } : {}),
+    ...(result.fixNeeded ? { fixNeeded: result.fixNeeded } : quickRetry && (!result.found || result.repeated || old) ? { retry: true, ...(account.codeSource === "correo_conectado" ? { retryEverySeconds: 2 } : account.codeSource === "vegamig_web" ? { retryEverySeconds: 5 } : {}) } : {}),
     ...(await lookupExtras(account.codeSource, account.email, result)),
   });
 });

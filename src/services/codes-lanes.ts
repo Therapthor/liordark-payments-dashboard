@@ -25,6 +25,7 @@ const LANES: Record<string, LaneConfig> = {
   latinocol_yurama: { label: "Gralexander Yurama",  gapMs: 1500 },
   juanpa:           { label: "Juanpa",              gapMs: 1500 },
   tioj:             { label: "Tío J",               gapMs: 3000 },
+  rayzen:           { label: "Rayzen",              gapMs: 300 },
   ozark:            { label: "Ozark (sdnetpanel)",  gapMs: 3200 },
   correo:           { label: "Correos conectados",  gapMs: 100 },
   otro:             { label: "Otro",              gapMs: 1500 },
@@ -38,6 +39,7 @@ export function laneIdOf(sourceId: string): string {
   if (sourceId === "latinocol_outlook" || sourceId === "latinocol_yurama") return sourceId;
   if (sourceId === "juanpa_bandeja" || sourceId === "juanpa_disney" || sourceId === "juanpa_prime" || sourceId === "juanpa_hbo") return "juanpa";
   if (sourceId === "tioj_xrecm") return "tioj";
+  if (sourceId === "rayzen_hbo") return "rayzen";
   if (sourceId === "ozark_sdnet") return "ozark";
   if (sourceId === "correo_conectado") return "correo";
   return "otro";

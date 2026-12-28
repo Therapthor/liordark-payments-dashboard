@@ -2230,7 +2230,10 @@
         <label id="account-edit-inbox-fields" hidden>Link de la bandeja <span class="text-muted">(lo da el proveedor · privado, el cliente nunca lo ve)</span>
           <input id="account-edit-inbox-url" type="url" inputmode="url" placeholder="https://mibalu.fun/buzon/… o https://www.mailreader.tech/read_code?uuid=…" autocomplete="off" />
         </label>
-        <label id="account-edit-tioj-fields" hidden>Clave de Tío J <span class="text-muted">(la da el proveedor · privada: queda guardada en el servidor y no se vuelve a mostrar)</span>
+        <label id="account-edit-mailbox-field" hidden>Correo del buzón <span class="text-muted">(lo da el proveedor · vacío = el mismo correo de la cuenta)</span>
+          <input id="account-edit-mailbox" type="email" placeholder="buzon@ejemplo.net" autocomplete="off" />
+        </label>
+        <label id="account-edit-tioj-fields" hidden><span id="account-edit-key-title">Clave de Tío J</span> <span class="text-muted">(la da el proveedor · privada: queda guardada en el servidor y no se vuelve a mostrar)</span>
           <input id="account-edit-tioj-key" type="password" placeholder="Pega la clave de esta cuenta" autocomplete="new-password" />
           <small id="account-edit-tioj-saved" class="text-muted" hidden>🔒 Clave guardada · •• (déjalo vacío para conservarla; escribe otra para cambiarla)</small>
         </label>
@@ -2881,11 +2884,11 @@
   <script src="js/client-time.js?v=ct1"></script>
   <script src="js/client-msg.js?v=1"></script>
   <script src="js/traspaso.js?v=1"></script>
-  <script src="js/access.js?v=filas1"></script>
+  <script src="js/access.js?v=rayzen1"></script>
   <script src="js/cat.js"></script>
-  <script src="js/codes.js?v=hora1"></script>
+  <script src="js/codes.js?v=rayzen1"></script>
   <script src="js/codes-inbox.js"></script>
-  <script src="js/code-viewer.js"></script>
+  <script src="js/code-viewer.js?v=rayzen1"></script>
   <script src="js/catalog.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/avisos-admin.js"></script>

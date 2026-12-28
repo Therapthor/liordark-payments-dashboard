@@ -32,7 +32,7 @@ function limaTime(d: Date): string {
   return d.toLocaleTimeString("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" });
 }
 
-type Problem = { kind: string; message: string } | null;
+type Problem = { kind: string; message: string; accountFix?: boolean } | null;
 
 /** Una consulta, anotada en el registro con quién la pidió. Si el proveedor
  *  falla, se devuelve el problema (antes se tragaba y parecía «no llegó»). */
@@ -93,6 +93,8 @@ codeViewerAdminRoutes.post("/:accountId/fetch", async (req, res) => {
   res.json({
     ...base,
     found: result.found, kind: result.kind, value: result.value,
+    // Rayzen: es una conexión directa al buzón, se puede mirar cada 5 s.
+    ...(sourceId === "rayzen_hbo" ? { pollSeconds: 5 } : {}),
     problem, providerMessage: result.providerMessage ?? null, expired: !!result.expired, relogged: !!result.relogged,
     // Vegamig: todo se le entrega al cliente, no se avisa «cambio de datos».
     accountChange: !deliversEverything(sourceId) && isAccountChangeResult(result),
