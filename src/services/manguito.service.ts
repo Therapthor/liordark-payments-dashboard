@@ -38,7 +38,7 @@ import {
 // · Solo para los celulares que el admin pone en el panel (prueba privada).
 // · El cliente nunca elige modelo: un selector barato (Haiku) lee cada
 //   pregunta y elige el más barato que la resuelva bien:
-//     ⚡ Rápido (Haiku 5.5) · 🧠 Equilibrado (Sonnet 5.5) · 🏆 Experto (Opus 5.5).
+//     ⚡ Rápido (Haiku 5.5) · 🧠 Equilibrado (Sonnet 5.5) · 🏆 Experto (Opus 5.6).
 //   Claude Fable solo si el cliente lo elige a mano (en rojo, con aviso).
 // · El cliente puede dejarlo en «Automático» (lo anterior) o ELEGIR un modelo
 //   fijo: Haiku, Sonnet, Opus o Fable. La elección se guarda en el servidor
@@ -62,7 +62,7 @@ type Effort = "low" | "medium" | "high";
 export const TIERS: Record<Tier, { model: string; label: string; maxTokens: number; fallback: boolean }> = {
   rapido:      { model: "claude-haiku-5-5",  label: "⚡ Rápido",      maxTokens: 4096,  fallback: false },
   equilibrado: { model: "claude-sonnet-5-5", label: "🧠 Equilibrado", maxTokens: 16000,  fallback: true },
-  experto:     { model: "claude-opus-5-5",   label: "🏆 Experto",     maxTokens: 16000, fallback: true },
+  experto:     { model: "claude-opus-5-6",   label: "🏆 Experto",     maxTokens: 16000, fallback: true },
   maximo:      { model: "claude-fable-5-2",  label: "🔥 Fable",       maxTokens: 16000, fallback: true },
 };
 
@@ -72,7 +72,7 @@ export const MODEL_CHOICES: { id: ModelChoiceId; name: string; note: string; tie
   { id: "auto",   name: "Automático",       note: "Elige solo el modelo más conveniente para cada pregunta", tier: null,          effort: "low" },
   { id: "haiku",  name: "Claude Haiku 5.5",  note: "Rápido y económico",                                      tier: "rapido",      effort: "low" },
   { id: "sonnet", name: "Claude Sonnet 5.5", note: "Equilibrado",                                             tier: "equilibrado", effort: "medium" },
-  { id: "opus",   name: "Claude Opus 5.5",   note: "El más inteligente para tareas normales",                 tier: "experto",     effort: "medium" },
+  { id: "opus",   name: "Claude Opus 5.6",   note: "El más inteligente para tareas normales",                 tier: "experto",     effort: "medium" },
   { id: "fable",  name: "Claude Fable 5.2",  note: "El más potente",                                          tier: "maximo",      effort: "medium", danger: true },
 ];
 export const FABLE_WARNING = "⚠️ Todos los créditos de tu plan pueden agotarse sin terminar una tarea compleja.";
@@ -114,7 +114,9 @@ const ROUTER_MODEL = "claude-haiku-5-5";
 const PRICES: Record<string, { in: number; out: number; cacheRead: number }> = {
   "claude-haiku-5-5":  { in: 0.10, out: 0.50, cacheRead: 0.01 },
   "claude-sonnet-5-5": { in: 2,    out: 10,   cacheRead: 0.10 },
+  "claude-opus-5-6":   { in: 4,    out: 20,   cacheRead: 0.20 },
   "claude-opus-5-5":   { in: 4,    out: 20,   cacheRead: 0.20 },
+  "claude-opus-5":     { in: 5,    out: 25,   cacheRead: 0.50 }, // solo como respaldo de la API
   "claude-sonnet-5":   { in: 2,    out: 10,   cacheRead: 0.20 },
   "claude-opus-4-8":   { in: 5,    out: 25,   cacheRead: 0.50 },
   "claude-fable-5-2":  { in: 8,    out: 40,   cacheRead: 0.20 },
@@ -126,6 +128,21 @@ export type Usage = { inputTokens: number; outputTokens: number; cacheRead: numb
 export function costUsd(model: string, u: Usage, fast = false): number {
   const p = PRICES[model] ?? PRICES["claude-fable-5-2"]!;
   return (fast ? 2 : 1) * (u.inputTokens * p.in + u.cacheWrite * p.in * 1.25 + u.cacheRead * p.cacheRead + u.outputTokens * p.out) / 1e6;
+}
+
+// Una clave que todavía no tiene el modelo nuevo (un intermediario, o una cuenta
+// cuya retención de datos no cumple: la API da 400) responde con el anterior;
+// se recuerda 6 h por clave para no perder un intento en cada mensaje.
+const PREVIOUS_MODEL: Record<string, string> = { "claude-opus-5-6": "claude-opus-5-5" };
+const PREVIOUS_FOR_MS = 6 * 3600e3;
+const previousUntil = new Map<string, number>();
+function modelRejected(err: unknown): boolean {
+  const A = sdk();
+  if (!(err instanceof A.APIError) || isTooLarge(err)) return false;
+  const m = String((err as any)?.message || "");
+  if (err.status === 404) return true;
+  if (err.status === 400) return credentialFailure(err) === null;
+  return (err.status === 403 || err.status === 503) && /model|retention/i.test(m);
 }
 
 // El SDK se carga recién cuando se usa Manguito Pro: si algún día fallara al
@@ -1401,6 +1418,21 @@ export async function runChat(opts: {
         await consumeAll(() => open(client, false, messages), messages, m => open(client, false, m));
       }
     };
+    /** Corre con el modelo del nivel; si ESTA clave no lo tiene, repite con el anterior. */
+    const withModel = async (c: AiCredential, run: () => Promise<void>): Promise<void> => {
+      const main = TIERS[tier].model, old = PREVIOUS_MODEL[main];
+      base = { ...base, model: old && (previousUntil.get(c.id) ?? 0) > Date.now() ? old : main };
+      const speed0 = speedOn, text0 = text;
+      try { await run(); }
+      catch (err) {
+        if (!old || base.model === old || text !== text0 || signal.aborted || !modelRejected(err)) throw err;
+        console.warn(`⚠️ Manguito Pro: la clave «${c.label}» no aceptó ${main} (${safeErr(err)}); se repite con ${old}`);
+        base = { ...base, model: old };
+        speedOn = speed0;
+        await run();
+        previousUntil.set(c.id, Date.now() + PREVIOUS_FOR_MS);
+      }
+    };
     const tried = new Set<string>();   // claves ya usadas en esta respuesta
     const runWith = async (client: Anthropic, c: AiCredential) => {
       tried.add(c.id);
@@ -1410,7 +1442,7 @@ export async function runChat(opts: {
       notice = plan.droppedCurrent ? NOTICE_DROPPED : "";
       if (plan.shrunk) console.warn(`ℹ️ Manguito Pro: pedido recortado a ~${Math.round(plan.bytes / 1024)} KB (tope ${Math.round(budget / 1024)} KB, clave «${c.label}»)`);
       try {
-        await attempt(client, plan.messages);
+        await withModel(c, () => attempt(client, plan.messages));
       } catch (err) {
         if (!isTooLarge(err) || text || signal.aborted) throw err;
         // 413: un único reintento con un tope a la mitad.
@@ -1418,7 +1450,7 @@ export async function runChat(opts: {
         const tight = fitRequest(system, history, Math.floor(budget / 2));
         notice = tight.droppedCurrent ? NOTICE_DROPPED : "";
         try {
-          await attempt(client, tight.messages);
+          await withModel(c, () => attempt(client, tight.messages));
         } catch (err2) {
           if (isTooLarge(err2)) throw new PayloadTooLargeError(c.label, !!c.baseUrl);
           throw err2;
@@ -1440,7 +1472,7 @@ export async function runChat(opts: {
       const client = clientFor(c);
       const msgs = fitRequest(system, history, requestBudget(c)).messages;
       const partial: Anthropic.MessageParam[] = [...msgs, { role: "assistant", content: text.trim() ? text : "…" }, { role: "user", content: CONTINUE_PROMPT }];
-      await consumeAll(() => open(client, true, partial), msgs, m => open(client, true, m), true);
+      await withModel(c, () => consumeAll(() => open(client, true, partial), msgs, m => open(client, true, m), true));
     };
     recoverStep = async (err: unknown) => {
       if (!recoverable(err)) return "no";
