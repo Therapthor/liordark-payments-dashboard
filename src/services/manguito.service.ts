@@ -38,7 +38,7 @@ import {
 // · Solo para los celulares que el admin pone en el panel (prueba privada).
 // · El cliente nunca elige modelo: un selector barato (Haiku) lee cada
 //   pregunta y elige el más barato que la resuelva bien:
-//     ⚡ Rápido (Haiku 5.5) · 🧠 Equilibrado (Sonnet 5.5) · 🏆 Experto (Opus 5.6).
+//     ⚡ Rápido (Haiku 5.5) · 🧠 Equilibrado (Sonnet 5.6) · 🏆 Experto (Opus 5.6).
 //   Claude Fable solo si el cliente lo elige a mano (en rojo, con aviso).
 // · El cliente puede dejarlo en «Automático» (lo anterior) o ELEGIR un modelo
 //   fijo: Haiku, Sonnet, Opus o Fable. La elección se guarda en el servidor
@@ -61,7 +61,7 @@ type Effort = "low" | "medium" | "high";
 // fallback: respaldo del lado de la API (fallbacks: "default"); Haiku no lo usa.
 export const TIERS: Record<Tier, { model: string; label: string; maxTokens: number; fallback: boolean }> = {
   rapido:      { model: "claude-haiku-5-5",  label: "⚡ Rápido",      maxTokens: 4096,  fallback: false },
-  equilibrado: { model: "claude-sonnet-5-5", label: "🧠 Equilibrado", maxTokens: 16000,  fallback: true },
+  equilibrado: { model: "claude-sonnet-5-6", label: "🧠 Equilibrado", maxTokens: 16000,  fallback: true },
   experto:     { model: "claude-opus-5-6",   label: "🏆 Experto",     maxTokens: 16000, fallback: true },
   maximo:      { model: "claude-fable-5-2",  label: "🔥 Fable",       maxTokens: 16000, fallback: true },
 };
@@ -71,7 +71,7 @@ export type ModelChoiceId = "auto" | "haiku" | "sonnet" | "opus" | "fable";
 export const MODEL_CHOICES: { id: ModelChoiceId; name: string; note: string; tier: Tier | null; effort: Effort; danger?: boolean }[] = [
   { id: "auto",   name: "Automático",       note: "Elige solo el modelo más conveniente para cada pregunta", tier: null,          effort: "low" },
   { id: "haiku",  name: "Claude Haiku 5.5",  note: "Rápido y económico",                                      tier: "rapido",      effort: "low" },
-  { id: "sonnet", name: "Claude Sonnet 5.5", note: "Equilibrado",                                             tier: "equilibrado", effort: "medium" },
+  { id: "sonnet", name: "Claude Sonnet 5.6", note: "Equilibrado",                                             tier: "equilibrado", effort: "medium" },
   { id: "opus",   name: "Claude Opus 5.6",   note: "El más inteligente para tareas normales",                 tier: "experto",     effort: "medium" },
   { id: "fable",  name: "Claude Fable 5.2",  note: "El más potente",                                          tier: "maximo",      effort: "medium", danger: true },
 ];
@@ -113,6 +113,7 @@ const ROUTER_MODEL = "claude-haiku-5-5";
 // los paquetes de créditos), así que cada modelo gasta en proporción a su precio.
 const PRICES: Record<string, { in: number; out: number; cacheRead: number }> = {
   "claude-haiku-5-5":  { in: 0.10, out: 0.50, cacheRead: 0.01 },
+  "claude-sonnet-5-6": { in: 2,    out: 10,   cacheRead: 0.10 },
   "claude-sonnet-5-5": { in: 2,    out: 10,   cacheRead: 0.10 },
   "claude-opus-5-6":   { in: 4,    out: 20,   cacheRead: 0.20 },
   "claude-opus-5-5":   { in: 4,    out: 20,   cacheRead: 0.20 },
@@ -133,7 +134,7 @@ export function costUsd(model: string, u: Usage, fast = false): number {
 // Una clave que todavía no tiene el modelo nuevo (un intermediario, o una cuenta
 // cuya retención de datos no cumple: la API da 400) responde con el anterior;
 // se recuerda 6 h por clave para no perder un intento en cada mensaje.
-const PREVIOUS_MODEL: Record<string, string> = { "claude-opus-5-6": "claude-opus-5-5" };
+const PREVIOUS_MODEL: Record<string, string> = { "claude-opus-5-6": "claude-opus-5-5", "claude-sonnet-5-6": "claude-sonnet-5-5" };
 const PREVIOUS_FOR_MS = 6 * 3600e3;
 const previousUntil = new Map<string, number>();
 function modelRejected(err: unknown): boolean {
@@ -1900,7 +1901,10 @@ export type CreditPack = { priceSoles: number; usd: number };
 export type StoreConfig = { enabled: boolean; rate: number; multiplier: number; packs: CreditPack[]; name: string; imageUrl: string };
 // Cómo sale en el catálogo de la tienda y de mayoristas (Configuración → Catálogo).
 export const DEFAULT_PRODUCT_NAME = "Manguito Pro · IA con Claude";
-const DEFAULT_PACKS: CreditPack[] = [{ priceSoles: 10, usd: 10 }, { priceSoles: 20, usd: 20 }, { priceSoles: 50, usd: 50 }, { priceSoles: 100, usd: 100 }, { priceSoles: 200, usd: 200 }];
+const DEFAULT_PACKS: CreditPack[] = [{ priceSoles: 10, usd: 10 }, { priceSoles: 20, usd: 20 }, { priceSoles: 50, usd: 50 }, { priceSoles: 100, usd: 100 }, { priceSoles: 200, usd: 200 }, { priceSoles: 5, usd: 5 }];
+const MAX_PACKS = 6;
+// El orden guardado NO se muestra: las páginas ordenan por precio y compran por
+// posición, así que un paquete nuevo va al final (no cambia los de una página abierta).
 // OJO: en CreditPack, «usd» es el saldo en SOLES (nombre histórico); el cliente recibe lo que paga.
 
 function readJson<T>(key: string, def: T): T {
@@ -1908,7 +1912,7 @@ function readJson<T>(key: string, def: T): T {
 }
 
 export function storeConfig(): StoreConfig {
-  const packs = readJson<CreditPack[]>(SK.packs, DEFAULT_PACKS).filter(p => p && p.priceSoles > 0 && p.usd > 0).slice(0, 5);
+  const packs = readJson<CreditPack[]>(SK.packs, DEFAULT_PACKS).filter(p => p && p.priceSoles > 0 && p.usd > 0).slice(0, MAX_PACKS);
   const image = getAdminSetting(SK.image) || "";
   return {
     enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.8), multiplier: chargeMultiplier(), packs,
@@ -1922,7 +1926,7 @@ export function saveStoreConfig(body: any): string | null {
   const n = (v: unknown) => Number(String(v ?? "").replace(",", "."));
   if (Array.isArray(body?.packs)) {
     const packs: CreditPack[] = [];
-    for (const p of body.packs.slice(0, 5)) {
+    for (const p of body.packs.slice(0, MAX_PACKS)) {
       const price = n(p?.priceSoles), usd = n(p?.usd);
       if (!price && !usd) continue;
       if (!(price > 0 && price <= 5000 && usd > 0 && usd <= 1000)) return "Revisa los paquetes de créditos (precio en S/ y saldo en S/).";

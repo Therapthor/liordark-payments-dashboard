@@ -934,7 +934,7 @@
   // Opciones para vender: paquetes de créditos.
   function mgOptions() {
     if (!mgOffer) return [];
-    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `Saldo ${mgUsd(p.usd)}`, price: p.priceSoles }));
+    return (mgOffer.packs || []).map((p, i) => ({ value: "credits:" + i, title: `Saldo ${mgUsd(p.usd)}`, price: p.priceSoles })).sort((a, b) => a.price - b.price);
   }
   function mgSelected() {
     const r = document.querySelector('input[name="mgk-kind"]:checked');

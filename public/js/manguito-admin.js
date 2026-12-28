@@ -292,7 +292,7 @@
   }
 
   // ── Venta (solo paquetes de créditos) ──
-  const PACK_ROWS = 5;
+  const PACK_ROWS = 6;
   // ── Ventas del dueño por correo (y sus keys antiguas) y accesos retirados ──
   /** Corregir el correo de una venta (mientras el cliente no haya entrado). */
   async function fixEmail(id, current) {

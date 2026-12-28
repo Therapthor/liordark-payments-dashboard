@@ -56,7 +56,7 @@
       <div class="pt-compra">
         ${packs.length ? `<section class="pt-saldo" id="pt-saldo"><h3>${c.allowed ? "Recarga tu saldo" : "Elige tu saldo"}</h3>
           <div class="pt-monto"><output aria-live="polite"></output><small></small></div>
-          <div class="pt-montos${packs.some(p => p.priceSoles % 1) ? " decimales" : ""}" role="radiogroup" aria-label="Saldo">${packs.map((p, i) => `<label><input type="radio" name="mg-pack" value="${i}"${i ? "" : " checked"}><span>${c.soles(p.priceSoles)}</span></label>`).join("")}</div>
+          <div class="pt-montos${packs.length > 5 || packs.some(p => p.priceSoles % 1) ? " decimales" : ""}" role="radiogroup" aria-label="Saldo">${packs.map((p, i) => ({ p, i })).sort((a, b) => a.p.priceSoles - b.p.priceSoles).map(({ p, i }) => `<label><input type="radio" name="mg-pack" value="${i}"${i ? "" : " checked"}><span>${c.soles(p.priceSoles)}</span></label>`).join("")}</div>
           <button type="button" class="pt-btn" data-buy="credits"></button>
           <ul class="pt-puntos"><li>No vence ni tiene plan mensual</li><li>Ves cuánto te queda y a qué ritmo gastas</li><li>Tus chats son privados</li></ul>
           <p class="pt-nota">El saldo es solo para tu cuenta.${otro ? ` ¿Es para otra persona? <a href="${otro}" target="_blank" rel="noopener">Escríbenos</a>.` : ""}</p></section>` : ""}

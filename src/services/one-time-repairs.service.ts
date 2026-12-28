@@ -123,6 +123,7 @@ export function runOneTimeRepairs(): void {
   once("2026-12-19-manguito-x5-saldos", convertManguitoWalletsX5);
   once("2026-12-19-manguito-sin-lector", removeManguitoReaderRole);
   once("2026-12-19-manguito-antigua-apagada", disableLegacyManguitoKeys);
+  once("2026-12-28-manguito-paquete-5", addManguitoPack5);
   // 24-dic-2026 — Ozark cambió su sistema de códigos: el dueño pidió ponerlo en mantenimiento.
   once("2026-12-24-ozark-mantenimiento", () => `Ozark en mantenimiento: ${setOzarkMaintenance(true)} cuenta(s) con la venta en pausa`);
   // 26-dic-2026 — costos reales que dio el dueño (la cuenta, al mes).
@@ -150,6 +151,19 @@ export function runOneTimeRepairs(): void {
     const c = db.prepare(`UPDATE access_accounts SET password_change_pending = 0 WHERE password_change_pending = 1`).run().changes;
     return `${p} perfil(es) vuelven a la venta · ${c} cuenta(s) sin cambio de contraseña pendiente`;
   });
+}
+
+/** 28-dic-2026 — el dueño pidió un paquete de S/ 5; va al final para no mover la posición de los otros. */
+function addManguitoPack5(): string {
+  const row = db.prepare(`SELECT value FROM admin_settings WHERE key = 'ai_credit_packs'`).get() as { value: string } | undefined;
+  if (!row) return "sin paquetes guardados: se usan los de fábrica";
+  let packs: any;
+  try { packs = JSON.parse(row.value); } catch { return "paquetes ilegibles: no se tocan"; }
+  if (!Array.isArray(packs) || packs.length >= 6) return "no hay espacio para otro paquete: no se tocan";
+  if (packs.some(p => p?.priceSoles <= 5)) return "ya había un paquete de S/ 5 o menos";
+  packs.push({ priceSoles: 5, usd: 5 });
+  db.prepare(`UPDATE admin_settings SET value = ? WHERE key = 'ai_credit_packs'`).run(JSON.stringify(packs));
+  return "paquete de S/ 5 agregado";
 }
 
 /** 19-dic-2026 — se quitó el rol «lector»: todas las claves quedan como normales. */
