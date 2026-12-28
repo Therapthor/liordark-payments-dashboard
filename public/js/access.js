@@ -663,21 +663,23 @@
         <summary class="access-account-summary">
           <span class="access-account-summary-email">📧 ${escapeHtml(account.email)}<button type="button" class="icon-btn-sm access-copy-email" data-email="${escapeHtml(account.email)}" title="Copiar correo">📋</button></span>
           <span class="access-account-meta">
-            ${account.provider ? `<span>🏷 ${escapeHtml(account.provider)}</span>` : ""}
-            <span class="badge access-badge-${STATUS_CLASS[account.status]}">${STATUS_LABEL[account.status]}</span>
-            ${isFullAccountCard(account) ? `<span class="badge access-badge-full" title="Cuenta entera para un solo cliente">👤 Cuenta completa</span>` : ""}
-            ${account.renewalPendingAt ? `<span class="badge access-badge-pending" title="Renovar: pendiente de pago">⏳ Pendiente de pago</span>` : ""}
-            <span>${account.brain ? "Proveedor: " : ""}${fmtDateLong(account.expiresAt)} · ${daysLabel(account.status, account.daysLeft)}</span>
+            <span class="access-acc-provider">${account.provider ? `🏷 ${escapeHtml(account.provider)}` : ""}</span>
+            <span class="access-acc-status"><span class="badge access-badge-${STATUS_CLASS[account.status]}">${STATUS_LABEL[account.status]}</span></span>
+            <span class="access-acc-date"><span>${account.brain ? "Proveedor: " : ""}${fmtDateLong(account.expiresAt)}</span><i> · </i><b>${daysLabel(account.status, account.daysLeft)}</b></span>
             <span class="access-occupancy">${occupancyLabel}</span>
             <span class="access-sale-toggle" role="group" aria-label="Venta de esta cuenta">
               <button type="button" class="access-sale-btn${account.salePaused ? " is-on" : ""}" data-account-id="${account.id}" data-paused="1" title="Parar la venta: esta cuenta deja de ofrecerse (sus clientes siguen igual)">⏸</button>
               <button type="button" class="access-sale-btn${account.salePaused ? "" : " is-on"}" data-account-id="${account.id}" data-paused="0" title="Seguir vendiendo esta cuenta">▶</button>
             </span>
-            ${account.salePaused ? `<span class="badge access-badge-paused" title="No se ofrece en la tienda, el bot ni a mayoristas. Solo queda en el panel.">⏸ Venta en pausa</span>` : ""}
-            ${account.brain ? planTags(account) : ""}
-            ${account.brain && account.brainAction === "renew" ? `<span class="badge access-badge-renew" title="El cerebro necesita esta cuenta: renuévala con el proveedor">🔁 Renovar</span>` : ""}
-            ${account.brain && account.brainAction === "drop" ? `<span class="badge access-badge-drop" title="El cerebro movió a sus clientes: déjala vencer">⏹ Dejar vencer</span>` : ""}
-            ${account.pinMode ? `<span class="badge access-badge-pin" title="Perfiles con PIN">🔒 PIN</span>` : ""}
+            <span class="access-acc-tags">
+              ${isFullAccountCard(account) ? `<span class="badge access-badge-full" title="Cuenta entera para un solo cliente">👤 Cuenta completa</span>` : ""}
+              ${account.renewalPendingAt ? `<span class="badge access-badge-pending" title="Renovar: pendiente de pago">⏳ Pendiente de pago</span>` : ""}
+              ${account.salePaused ? `<span class="badge access-badge-paused" title="No se ofrece en la tienda, el bot ni a mayoristas. Solo queda en el panel.">⏸ Venta en pausa</span>` : ""}
+              ${account.brain ? planTags(account) : ""}
+              ${account.brain && account.brainAction === "renew" ? `<span class="badge access-badge-renew" title="El cerebro necesita esta cuenta: renuévala con el proveedor">🔁 Renovar</span>` : ""}
+              ${account.brain && account.brainAction === "drop" ? `<span class="badge access-badge-drop" title="El cerebro movió a sus clientes: déjala vencer">⏹ Dejar vencer</span>` : ""}
+              ${account.pinMode ? `<span class="badge access-badge-pin" title="Perfiles con PIN">🔒 PIN</span>` : ""}
+            </span>
           </span>
           <span class="access-account-summary-actions">
             <button type="button" class="btn-secondary btn-sm access-open-code" data-account-id="${account.id}" data-platform="${escapeHtml(account.platform)}" data-email="${escapeHtml(account.email)}" title="Ver el código de este correo">🔢 Código</button>
