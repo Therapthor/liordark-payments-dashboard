@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { deleteFran, franExplore, franStatus, saveFran } from "../services/fran.service";
+import { deleteFran, franStatus, franTest, saveFran } from "../services/fran.service";
 import { describeLookupError } from "../services/codes-lookup.service";
 
 // PANEL > CONFIGURACIÓN > FranKorosu (Netflix Pin Panel). requireAuth al montar en
@@ -12,7 +12,7 @@ router.get("/", (_req, res) => {
 });
 
 router.post("/credentials", (req, res) => {
-  const r = saveFran(String(req.body?.user ?? ""), String(req.body?.password ?? ""));
+  const r = saveFran(String(req.body?.user ?? ""), String(req.body?.password ?? ""), String(req.body?.pin ?? ""));
   if (!r.ok) return res.status(400).json({ message: r.message });
   res.json(franStatus());
 });
@@ -26,7 +26,7 @@ let busy = false;
 router.post("/test", async (req, res) => {
   if (busy) return res.status(409).json({ message: "Ya se está probando. Espera unos segundos." });
   busy = true;
-  try { res.json({ ok: true, ...(await franExplore(String(req.body?.email ?? ""))) }); }
+  try { res.json({ ok: true, ...(await franTest(String(req.body?.email ?? ""))) }); }
   catch (err) { res.status(502).json({ ok: false, message: describeLookupError(err).message }); }
   finally { busy = false; }
 });

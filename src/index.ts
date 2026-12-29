@@ -58,7 +58,6 @@ import { supportAiAdminRoutes } from "./routes/support-ai.routes";
 import telegramRoutes from "./routes/telegram.routes";
 import ozarkRoutes from "./routes/ozark.routes";
 import franRoutes from "./routes/fran.routes";
-import { franExploreIfNeeded } from "./services/fran.service";
 import { startTelegramOps } from "./services/telegram-ops.service";
 import { startSupportAiMaintenance } from "./services/support-ai.service";
 import storeRoutes, { generateExpiryNotificationsForAllCustomers, publicCatalog, publicReviews } from "./routes/store.routes";
@@ -560,7 +559,6 @@ const server = app.listen(env.PORT, LISTEN_HOST, () => {
   runWebAccess();
   setInterval(runWebAccess, ARCHIVE_INTERVAL_MS);
   // PIN de cuentas viejas sin contraseña visible (en segundo plano).
-  setTimeout(() => { try { franExploreIfNeeded(); } catch { /* nada */ } }, 5_000);
   setTimeout(() => { runPinRecovery().catch(() => {}); }, 60_000);
   setInterval(() => { runPinRecovery().catch(() => {}); }, ARCHIVE_INTERVAL_MS);
   startSync();

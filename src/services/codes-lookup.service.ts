@@ -9,6 +9,7 @@ import { recentCodeMailFor, connectedMailBody, type ConnectedMail } from "./mail
 import { mailIsFrom, newestPart, textHasAddress } from "./mail-rules";
 import { db } from "../db/db";
 import { OZARK_ID, lookupOzark, ozarkPlatformOf } from "./ozark.service";
+import { FRAN_ID, franMails, franMarkViewed } from "./fran.service";
 import { ozarkInMaintenance, OZARK_MAINT_MESSAGE } from "./ozark-maintenance.service";
 
 // ─────────────────────────────────────────────────────────────
@@ -557,7 +558,7 @@ export function isAdminOnlyResult(sourceId: string, result: CodeLookupResult): b
 // Netflix por Pally y por José Streaming: solo inicio de sesión — el
 // código de 4 dígitos o el link de inicio de sesión. Ni 6 dígitos, ni
 // Hogar, ni cambios de cuenta. Disney+ y ChatGPT no entran acá.
-const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "juanpa_bandeja", "tioj_xrecm", "spotpre_bandeja"];
+const LOGIN_CODE_ONLY_SOURCES = ["netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "juanpa_bandeja", "tioj_xrecm", "spotpre_bandeja", "frankorosu_netflix"];
 
 /** Fuentes cuya página ya es para clientes: TODO lo que llega se entrega
  *  (también lo que parece cambio de datos). Hoy solo Vegamig. */
@@ -568,10 +569,10 @@ export function deliversEverything(sourceId: string | null): boolean {
 
 // Fuentes de Netflix cuyos enlaces de «Hogar» (actualizar hogar / estoy de
 // viaje del hogar) se le entregan al cliente (pedido del dueño, nov-2026).
-const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "tioj_xrecm", "spotpre_bandeja"];
+const HOUSEHOLD_DELIVER_SOURCES = ["juanpa_bandeja", "netflix_sin_opciones", "netflix_con_opciones", "joseb_netflix", "tioj_xrecm", "spotpre_bandeja", "frankorosu_netflix"];
 // Fuentes de Netflix que también entregan al cliente el código de 6 dígitos
 // (verificación de inicio de sesión). Qwerty Store: pedido del dueño, dic-2026.
-const SIX_DIGIT_DELIVER_SOURCES = ["spotpre_bandeja"];
+const SIX_DIGIT_DELIVER_SOURCES = ["spotpre_bandeja", "frankorosu_netflix"];
 export function deliversSixDigit(sourceId: string | null, result: CodeLookupResult): boolean {
   return !!sourceId && SIX_DIGIT_DELIVER_SOURCES.includes(sourceId) && result.found && result.kind === "code" && /^\d{6}$/.test(result.value ?? "");
 }
@@ -937,6 +938,12 @@ export function extractCodeFromEmailHtml(
 ): CodeLookupResult {
   const text = emailHtmlToText(emailHtml);
   const extra = received ? { providerReceivedAt: received } : {};
+
+  // FranKorosu entrega el código o el enlace ya separado (ver franBody): se usa tal cual.
+  const exact = emailHtml.match(/<b data-exact-code="(\d{4,8})"/)?.[1];
+  if (exact) return { found: true, kind: "code", value: exact, ...extra };
+  const exactLink = emailHtml.match(/<a data-exact-link href="([^"]+)"/)?.[1];
+  if (exactLink) return { found: true, kind: "link", value: decodeHtmlEntities(exactLink), ...extra };
 
   // 0) Netflix: el código va solo en una celda con letra grande y espaciada
   // (así no se confunde con el teléfono de ayuda «800 953 9947»).
@@ -2241,6 +2248,25 @@ export function juanpaResult(mails: JuanpaMail[]): CodeLookupResult {
   return withAdminNewest(login ?? results[0]!, results[0]!);
 }
 
+/** FranKorosu: todos los correos que muestra su página para esa cuenta. */
+async function franFetch(email: string): Promise<JuanpaMail[]> {
+  return (await franMails(email)).map(m => {
+    lcBodyCache.set("juanpa|" + email.trim().toLowerCase() + "|" + m.ref, m.body);
+    if (lcBodyCache.size > 400) lcBodyCache.delete(lcBodyCache.keys().next().value!);
+    return { item: { ref: m.ref, subject: m.subject, ...(m.receivedAt ? { receivedAt: m.receivedAt } : {}) }, body: m.body };
+  });
+}
+async function lookupFran(email: string): Promise<CodeLookupResult> {
+  const mails = await franFetch(email);
+  if (!mails.length) return { found: false, kind: null, value: null, items: [], providerMessage: "FranKorosu: todavía no llegó ningún correo a esta cuenta." };
+  const items = mails.map(m => m.item);
+  const results = mails.map(m => listedEmailResult(m.item, m.body, items));
+  // Al cliente, el más nuevo que le corresponde; el admin ve el más nuevo de todos.
+  const r = withAdminNewest(results.find(x => x.found && !clientBlockReason(FRAN_ID, x)) ?? results[0]!, results[0]!);
+  if (r.found && r.value && r.providerRef) franMarkViewed(r.providerRef, r.subject ?? "", r.value, r.kind === "code");
+  return r;
+}
+
 // De quién es cada correo según la plataforma (remitente o asunto). Así,
 // si un mismo correo se usa en ADOBE y en CLAUDE, cada una ve solo lo suyo.
 const PLATFORM_MAIL_HINTS: [string, RegExp][] = [
@@ -2345,6 +2371,10 @@ export async function fetchListedEmail(sourceId: string, email: string, item: Li
     if (body === undefined) body = (await (sourceId === RAYZEN_ID ? rayzenFetch(email) : tiojFetch(email))).find(m => m.item.ref === item.ref)?.body;
     return body === undefined ? null : listedEmailResult(item, body, []);
   }
+  if (sourceId === FRAN_ID) {
+    const body = lcBodyCache.get("juanpa|" + email.toLowerCase() + "|" + item.ref) ?? (await franFetch(email)).find(m => m.item.ref === item.ref)?.body;
+    return body === undefined ? null : listedEmailResult(item, body, []);
+  }
   if (INBOX_LINK_SOURCES.includes(sourceId)) {
     const key = "juanpa|" + email.toLowerCase() + "|" + item.ref;
     let body = lcBodyCache.get(key);
@@ -2364,7 +2394,7 @@ export type RecentMail = {
 };
 export function recentInboxMails(sourceId: string, email: string, result: CodeLookupResult, n = 4): RecentMail[] {
   const connected = sourceId === "correo_conectado";
-  if ((!INBOX_LINK_SOURCES.includes(sourceId) && !KEY_SOURCES.includes(sourceId) && !connected) || !result.items?.length) return [];
+  if ((!INBOX_LINK_SOURCES.includes(sourceId) && !KEY_SOURCES.includes(sourceId) && !connected && sourceId !== FRAN_ID) || !result.items?.length) return [];
   return result.items.slice(0, n).map(item => {
     const body = lcBodyCache.get(connected ? connectedKey(email, item.ref) : "juanpa|" + email.toLowerCase() + "|" + item.ref);
     const r = body !== undefined ? listedEmailResult(item, body, []) : null;
@@ -2387,7 +2417,7 @@ export function recentInboxMails(sourceId: string, email: string, result: CodeLo
 export const INBOX_LINK_SOURCES = ["juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "mailreader_bandeja", "spotpre_bandeja"];
 
 /** Fuentes que listan todos los correos recientes (las vigila el panel solo). */
-export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "rayzen_hbo", "correo_conectado", "mailreader_bandeja", "spotpre_bandeja"];
+export const LIST_SOURCES = ["latinocol_outlook", "latinocol_yurama", "juanpa_bandeja", "juanpa_disney", "juanpa_prime", "juanpa_hbo", "tioj_xrecm", "rayzen_hbo", "correo_conectado", "mailreader_bandeja", "spotpre_bandeja", "frankorosu_netflix"];
 
 type Source = { label: string; lookup: (email: string) => Promise<CodeLookupResult> };
 
@@ -2408,6 +2438,7 @@ const SOURCES: Record<string, Source> = {
   juanpa_hbo:           { label: "Juanpa — bandeja (HBO Max)", lookup: lookupJuanpaHbo },
   tioj_xrecm:           { label: "Tío J — code.xrecm.es (Netflix)", lookup: lookupTioJ },
   rayzen_hbo:           { label: "Rayzen — buzón (HBO Max)", lookup: lookupRayzen },
+  frankorosu_netflix:   { label: "FranKorosu Streaming — página de códigos (Netflix)", lookup: lookupFran },
   mailreader_bandeja:   { label: "Bandeja mailreader.tech (Kokoro — Adobe y otras)", lookup: lookupMailreader },
   spotpre_bandeja:      { label: "Bandeja Qwerty Store (spotpre.com — Netflix)", lookup: lookupSpotpre },
   correo_conectado:     { label: "Correo conectado (Outlook / Gmail)", lookup: lookupConnectedMail },
@@ -2509,7 +2540,7 @@ export function skipsRepeatedCodes(sourceId: string | null): boolean {
   return sourceId === "streaming_market_web" || sourceId === "vegamig_web" || sourceId === "joseb_netflix" || sourceId === "joseb_disney"
     || sourceId === "netflix_con_opciones" || sourceId === "netflix_sin_opciones" || sourceId === "disney_sin_opciones" || sourceId === "spotify_sin_opciones"
     || sourceId === "latinocol_outlook" || sourceId === "latinocol_yurama" || INBOX_LINK_SOURCES.includes(sourceId ?? "") || KEY_SOURCES.includes(sourceId ?? "")
-    || sourceId === "correo_conectado";
+    || sourceId === "correo_conectado" || sourceId === FRAN_ID;
 }
 
 /** Clave para comparar códigos/links entre consultas. Los links firmados

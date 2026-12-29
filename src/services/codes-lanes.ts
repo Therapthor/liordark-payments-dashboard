@@ -27,6 +27,7 @@ const LANES: Record<string, LaneConfig> = {
   tioj:             { label: "Tío J",               gapMs: 3000 },
   rayzen:           { label: "Rayzen",              gapMs: 300 },
   ozark:            { label: "Ozark (sdnetpanel)",  gapMs: 3200 },
+  fran:             { label: "FranKorosu",          gapMs: 1500 },
   correo:           { label: "Correos conectados",  gapMs: 100 },
   otro:             { label: "Otro",              gapMs: 1500 },
 };
@@ -41,6 +42,7 @@ export function laneIdOf(sourceId: string): string {
   if (sourceId === "tioj_xrecm") return "tioj";
   if (sourceId === "rayzen_hbo") return "rayzen";
   if (sourceId === "ozark_sdnet") return "ozark";
+  if (sourceId === "frankorosu_netflix") return "fran";
   if (sourceId === "correo_conectado") return "correo";
   return "otro";
 }

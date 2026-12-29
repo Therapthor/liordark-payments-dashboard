@@ -29,15 +29,17 @@
     $("fr-del").hidden = $("fr-probe").hidden = !d.configured;
     $("fr-user").placeholder = d.configured ? "Usuario guardado ✓" : "Usuario";
     $("fr-pass").placeholder = d.configured ? "Contraseña guardada ✓" : "Contraseña";
+    $("fr-pin").placeholder = d.hasPin ? "PIN guardado ✓" : "PIN (solo si te dieron uno)";
   }
   async function test() {
     const btn = $("fr-test");
-    btn.disabled = true; msg("Entrando a FranKorosu… (puede tardar unos 20 segundos)", true);
+    btn.disabled = true; msg("Entrando a FranKorosu…", true);
     try {
       const r = await call("POST", "/test", { email: $("fr-email").value.trim() });
-      const mail = !$("fr-email").value.trim() ? " Escribe además un correo de prueba y vuelve a tocar «Probar»."
-        : r.hasMail ? " El correo de prueba apareció." : " El correo de prueba no apareció en sus páginas.";
-      msg("✅ El usuario y la contraseña funcionan. Ya se guardó cómo es la página." + mail, true);
+      const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+      msg("✅ El usuario y la contraseña funcionan. " + (r.total === null ? "Escribe un correo de prueba para ver si llegan sus códigos."
+        : !r.total ? "Ese correo existe en su página, pero todavía no tiene mensajes."
+        : `Llegan ${n(r.total, "correo", "correos")}: ${n(r.codes, "con código", "con código")} y ${n(r.links, "con enlace", "con enlace")}` + (r.other ? `; ${n(r.other, "no trae ninguno", "no traen ninguno")}.` : ".")), true);
     } catch (err) { msg(err.message); }
     btn.disabled = false;
   }
@@ -47,8 +49,8 @@
     $("fr-form").addEventListener("submit", async e => {
       e.preventDefault(); msg("");
       try {
-        render(await call("POST", "/credentials", { user: $("fr-user").value, password: $("fr-pass").value }));
-        $("fr-user").value = $("fr-pass").value = "";
+        render(await call("POST", "/credentials", { user: $("fr-user").value, password: $("fr-pass").value, pin: $("fr-pin").value }));
+        $("fr-user").value = $("fr-pass").value = $("fr-pin").value = "";
         msg("Guardado. Ahora escribe un correo de prueba y toca «Probar».", true);
       } catch (err) { msg(err.message); }
     });

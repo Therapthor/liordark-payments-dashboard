@@ -1418,6 +1418,7 @@
       if (saved !== null) return saved === "none" ? "" : saved;
     } catch { /* sin almacenamiento */ }
     const pl = String(platform || ""), pr = String(provider || "");
+    if (/fran\s*korosu|korosu/i.test(pr) && /netflix/i.test(pl)) return "frankorosu_netflix";
     if (/juanpa/i.test(pr) && /prime|amazon/i.test(pl)) return "juanpa_prime";
     if (/juanpa/i.test(pr) && /hbo|max/i.test(pl)) return "juanpa_hbo";
     if (/ray[zs]en/i.test(pr) && /hbo|max/i.test(pl)) return "rayzen_hbo";
