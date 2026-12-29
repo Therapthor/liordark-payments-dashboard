@@ -436,7 +436,7 @@
   // "Configuración" tiene su propio sub-menú (Catálogo / Métodos de pago /
   // Proveedores) — se maneja aparte del menú principal de arriba.
   const ADMIN_CONFIG_SECTION_KEY = "ldp_admin_config_section";
-  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "claims", "mail", "backup", "soporte-ia", "telegram", "ozark", "directos", "temporadas", "prorrateo"];
+  const VALID_CONFIG_SECTIONS = ["catalog", "payment-methods", "providers", "security", "avisos", "reviews", "claims", "mail", "backup", "soporte-ia", "telegram", "ozark", "fran", "directos", "temporadas", "prorrateo"];
 
   function switchConfigSection(section) {
     try { localStorage.setItem(ADMIN_CONFIG_SECTION_KEY, section); } catch { /* localStorage bloqueado */ }
@@ -455,6 +455,7 @@
     document.getElementById("config-section-soporte-ia").hidden      = section !== "soporte-ia";
     document.getElementById("config-section-telegram").hidden        = section !== "telegram";
     document.getElementById("config-section-ozark").hidden           = section !== "ozark";
+    document.getElementById("config-section-fran").hidden            = section !== "fran";
     document.getElementById("config-section-directos").hidden        = section !== "directos";
     document.getElementById("config-section-temporadas").hidden      = section !== "temporadas";
     document.getElementById("config-section-prorrateo").hidden       = section !== "prorrateo";
