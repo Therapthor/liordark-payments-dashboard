@@ -1,6 +1,7 @@
 import axios, { type AxiosResponse } from "axios";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
-import { ProviderError } from "./codes-lookup.service";
+import { db } from "../db/db";
+import { ProviderError, describeLookupError } from "./codes-lookup.service";
 
 // ─────────────────────────────────────────────────────────────
 // FRANKOROSU STREAMING — «Netflix Pin Panel» (fran.linkngo.net).
@@ -13,7 +14,7 @@ import { ProviderError } from "./codes-lookup.service";
 // y rutas. Nunca guarda correos, códigos ni el texto de los mensajes.
 // ─────────────────────────────────────────────────────────────
 
-const K_USER = "fran_user", K_PASS = "fran_password", K_MAP = "fran_map";
+const K_USER = "fran_user", K_PASS = "fran_password", K_MAP = "fran_map", K_LAST = "fran_last";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const GAP_MS = 700, MAX_PAGES = 5, MAP_MAX = 60_000;
 
@@ -22,14 +23,14 @@ function franBase(): string {
   const test = process.env.NODE_ENV !== "production" ? String(process.env.FRAN_BASE_URL_TEST ?? "").trim() : "";
   return (test || "https://fran.linkngo.net").replace(/\/+$/, "") + "/";
 }
-const creds = () => ({ user: (getAdminSetting(K_USER) ?? "").trim(), password: getAdminSetting(K_PASS) ?? "" });
+const creds = () => ({ user: (getAdminSetting(K_USER) ?? "").trim(), password: (getAdminSetting(K_PASS) ?? "").trim() }); // al copiar suele colarse un espacio
 
 export function franStatus(): { configured: boolean; userTail: string } {
   const { user, password } = creds();
   return { configured: !!(user && password), userTail: user.slice(-3) };
 }
 export function saveFran(userRaw: string, passRaw: string): { ok: true } | { ok: false; message: string } {
-  const user = userRaw.trim() || creds().user, password = passRaw || creds().password;
+  const user = userRaw.trim() || creds().user, password = passRaw.trim() || creds().password;
   if (!user || user.length > 120 || /\s/.test(user)) return { ok: false, message: "Escribe el usuario, sin espacios." };
   if (!password || password.length > 200) return { ok: false, message: "Escribe la contraseña." };
   setAdminSetting(K_USER, user); setAdminSetting(K_PASS, password);
@@ -37,7 +38,7 @@ export function saveFran(userRaw: string, passRaw: string): { ok: true } | { ok:
   return { ok: true };
 }
 export function deleteFran(): void {
-  for (const k of [K_USER, K_PASS, K_MAP]) setAdminSetting(k, "");
+  for (const k of [K_USER, K_PASS, K_MAP, K_LAST]) setAdminSetting(k, "");
   session = null;
 }
 
@@ -81,7 +82,11 @@ async function login(): Promise<{ cookies: Map<string, string>; home: Page }> {
   const first = await visit(cookies, franBase());
   const token = attr(first.html.match(/<input[^>]*name=["']?token["']?[^>]*>/i)?.[0] ?? "", "value");
   if (!isLoginPage(first.html)) throw new ProviderError("provider", "La página de FranKorosu cambió su forma de entrar.");
-  const home = await visit(cookies, "index.php", new URLSearchParams({ username: user, password, token, login: "" }));
+  let home = await visit(cookies, "index.php", new URLSearchParams({ username: user, password, token, login: "" }));
+  // Hay páginas que entran y te mandan a otra con un programita, no con una redirección normal.
+  const jump = home.html.match(/location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']|http-equiv=["']?refresh["']?[^>]*url=([^"'>\s]+)/i);
+  if (jump) home = await visit(cookies, new URL(unent(jump[1] ?? jump[2] ?? jump[3]!), home.url).href);
+  if (isLoginPage(home.html)) home = await visit(cookies, franBase()); // ¿ya quedó adentro?
   if (isLoginPage(home.html)) throw new ProviderError("session", "FranKorosu rechazó el usuario o la contraseña. Revísalos y guárdalos de nuevo.");
   return { cookies, home };
 }
@@ -172,6 +177,20 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** Entra, mira las pantallas y guarda su plano. `email`: una cuenta del proveedor, para ver cómo muestra sus correos. */
 export async function franExplore(emailRaw: string): Promise<{ pages: number; searched: boolean; hasMail: boolean }> {
+  const last = (ok: boolean, message: string) => setAdminSetting(K_LAST, JSON.stringify({ at: new Date().toISOString(), ok, message }));
+  try { const out = await explore(emailRaw); last(true, `páginas ${out.pages}, buscó ${out.searched}, correo visible ${out.hasMail}`); return out; }
+  catch (err) { last(false, describeLookupError(err).message.slice(0, 200)); throw err; }
+}
+
+/** Si hay usuario guardado y aún no se conoce la página, el servidor la mira solo (un solo intento). */
+export function franExploreIfNeeded(): void {
+  if (!franStatus().configured || getAdminSetting(K_MAP) || getAdminSetting("fran_auto") === "1") return;
+  setAdminSetting("fran_auto", "1"); // un solo intento: no insistir con una contraseña mala
+  const row = db.prepare("SELECT email FROM access_accounts WHERE lower(coalesce(provider, '')) LIKE '%fran%' AND upper(platform) LIKE '%NETFLIX%' ORDER BY id DESC LIMIT 1").get() as { email?: string } | undefined;
+  void franExplore(row?.email ?? "").catch(() => undefined);
+}
+
+async function explore(emailRaw: string): Promise<{ pages: number; searched: boolean; hasMail: boolean }> {
   const email = emailRaw.trim().toLowerCase();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ProviderError("provider", "Ese correo de prueba no está bien escrito.");
   session = await login();
@@ -203,7 +222,8 @@ export async function franExplore(emailRaw: string): Promise<{ pages: number; se
       if (!f) continue;
       await wait(GAP_MS);
       f.data.set(f.field, email);
-      const r = f.method === "post" ? await visit(cookies, f.action, f.data) : await visit(cookies, f.action.split("?")[0] + "?" + f.data.toString());
+      const r = await (f.method === "post" ? visit(cookies, f.action, f.data) : visit(cookies, f.action.split("?")[0] + "?" + f.data.toString())).catch(() => null);
+      if (!r) { map.push({ name: "la búsqueda falló", map: "" }); break; }
       searched = true; hasMail = hasMail || holds(r.html);
       map.push({ name: `búsqueda en ${hide(new URL(p.url).pathname)} (campo ${f.field})`, map: mapOf(r.html) });
       break;
