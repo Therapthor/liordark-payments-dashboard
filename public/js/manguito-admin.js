@@ -392,7 +392,7 @@
   // Ganancia o pérdida si el cliente usa TODO su saldo.
   function margin(priceSoles, usdAmount) {
     const rate = Number($("mgs-rate").value) || 3.75;
-    const mult = Number($("mgs-mult") && $("mgs-mult").value) || 5;
+    const mult = Number($("mgs-mult") && $("mgs-mult").value) || 3;
     const cost = usdAmount / mult; // el saldo (en S/) se gasta a «veces el costo real»
     return { cost, diff: priceSoles - cost };
   }

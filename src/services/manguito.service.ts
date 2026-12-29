@@ -16,7 +16,7 @@ import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "./product-media.service";
 import { getKey, keyDisplay, blockedIdentities } from "../db/manguito-keys.repository";
 import { convertWalletPlan } from "./manguito-creditos.service";
-import { readWebAnswer, wantsWeb, webBlock, webPrice, webSystem, WEB_PRICE_KEY, WEB_REUSE_MS, WEB_SEARCH_USD, WEB_TOOL, type WebNote } from "./manguito-internet";
+import { goesOnWeb, mayNeedWeb, readWebAnswer, wantsWeb, webBlock, webPrice, webSystem, WEB_PRICE_KEY, WEB_REUSE_MS, WEB_SEARCH_USD, WEB_TOOLS, type WebNote } from "./manguito-internet";
 import { sendFirstUseEmails } from "./manguito-primeros-pasos.service";
 import {
   extractFiles, stripFileBlocks, selectFiles, filesBlock, estTokens, MAX_STORED_FILES, COMPACT_AT_TOKENS, type StoredFile,
@@ -595,13 +595,14 @@ function fallbackRoute(text: string, imageCount: number): { tier: Tier; effort: 
 }
 
 async function chooseRoute(
-  customerId: number, text: string, imageCount: number, prevTier: Tier | null, source: UsageSource,
+  customerId: number, text: string, imageCount: number, prevTier: Tier | null, source: UsageSource, before = "",
 ): Promise<{ tier: Tier; effort: Effort; how: "regla" | "selector" | "respaldo"; web?: boolean }> {
   const quick = obviousRoute(text, imageCount, prevTier);
   if (quick) return { ...quick, how: "regla" };
   const summary = [
     prevTier ? `Modelo usado en el mensaje anterior: ${prevTier}.` : "Es el primer mensaje de la conversación.",
     imageCount ? `El cliente adjuntó ${imageCount} archivo(s) (imágenes, documentos o un video).` : "",
+    before ? `Lo que había pedido antes: ${clip(before, 300)}` : "",
     "Mensaje del cliente:",
     text.length > 1500 ? text.slice(0, 1500) + " […]" : text,
   ].filter(Boolean).join("\n");
@@ -1284,10 +1285,10 @@ function withNote(history: Anthropic.MessageParam[], note: string): Anthropic.Me
 }
 
 /** Busca en internet lo que hace falta para responder. null = no se pudo (y no se cobra). */
-let webOffAt = 0;
+let webOffAt = 0, webForm = 0;
 async function searchWeb(customerId: number, conversationId: number, user: AiMessage, source: UsageSource, signal: AbortSignal): Promise<WebNote | null> {
   const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/");
-  const before = listMessages(conversationId).filter(m => m.id < user.id && m.text.trim()).slice(-2);
+  const before = listMessages(conversationId).filter(m => m.id < user.id && m.text.trim()).slice(-6);
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: [
     ...(before.length ? ["Lo último que se habló (solo para entender de qué trata):", ...before.map(m => `${m.role === "user" ? "Cliente" : "Asistente"}: ${clip(stripFileBlocks(m.text), 500)}`), ""] : []),
     `Mensaje del cliente: ${clip(user.text, 1500)}`,
@@ -1297,8 +1298,12 @@ async function searchWeb(customerId: number, conversationId: number, user: AiMes
     let requests = 0, real = 0, usage: Usage = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }, model = ROUTER_MODEL, credId = "";
     for (let turn = 0; turn < 3; turn++) { // «pause_turn»: Anthropic pide seguir en otro pedido
       const { value: r, cred } = await withCredential(client => client.messages.create({
-        model: ROUTER_MODEL, max_tokens: 1200, output_config: { effort: "low" }, system: webSystem(today), tools: [WEB_TOOL], messages,
-      }, { signal, timeout: 40_000 }), () => !signal.aborted, credId || undefined);
+        model: ROUTER_MODEL, max_tokens: 1200, output_config: { effort: "low" }, system: webSystem(today), tools: [WEB_TOOLS[webForm]!], messages,
+      }, { signal, timeout: 40_000 }), () => !signal.aborted, credId || undefined).catch(err => {
+        if (webForm + 1 < WEB_TOOLS.length && !signal.aborted && (err as any)?.status === 400) { console.warn(`⚠️ Manguito Pro: búsqueda rechazada (${safeErr(err)}); se prueba la otra forma`); webForm++; return { value: null, cred: null }; }
+        throw err;
+      });
+      if (!r || !cred) { turn--; continue; }
       const u = usageOf(r.usage);
       usage = { inputTokens: usage.inputTokens + u.inputTokens, outputTokens: usage.outputTokens + u.outputTokens, cacheRead: usage.cacheRead + u.cacheRead, cacheWrite: usage.cacheWrite + u.cacheWrite };
       requests += Number(r.usage?.server_tool_use?.web_search_requests) || 0;
@@ -1313,6 +1318,7 @@ async function searchWeb(customerId: number, conversationId: number, user: AiMes
     return note;
   } catch (err) {
     if (signal.aborted) throw err;
+    webForm = 0;
     console.warn(`⚠️ Manguito Pro: no se pudo buscar en internet (${safeErr(err)})`);
     // Apagada en la consola de Anthropic: se avisa una vez al día.
     if ((err as any)?.status === 400 && Date.now() - webOffAt > 24 * 3600e3) {
@@ -1351,10 +1357,14 @@ export async function runChat(opts: {
     // Modelo elegido a mano por el cliente (sin selector); «auto» = como siempre.
     const pref = getModelPrefs(customerId);
     const chosen = MODEL_CHOICES.find(c => c.id === pref.model && c.tier && (c.id !== "fable" || pref.fableOk));
-    let useWeb = opts.web === true || wantsWeb(opts.text);
+    const past = listMessages(conversationId).slice(0, -1).filter(m => m.id !== opts.replace?.id && m.text.trim()).slice(-3);
+    const asked = [...past].reverse().find(m => m.role === "user" && m.text !== opts.text)?.text ?? "";
+    let useWeb = opts.web === true || wantsWeb(opts.text) || goesOnWeb(opts.text, past.map(m => m.text).join("\n"));
     const route: { tier: Tier; effort: Effort; web?: boolean } = chosen
       ? { tier: chosen.tier!, effort: chosen.effort }
-      : await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind);
+      : await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind, asked);
+    // Con el modelo elegido a mano también busca solo, si parece hacer falta.
+    if (chosen && !useWeb && webPrice() > 0 && mayNeedWeb(opts.text)) route.web = (await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind, asked)).web === true;
     if (route.web && getConversation(customerId, conversationId)?.mode !== "code") useWeb = true;
     // Un archivo para descargar no entra en el rápido (se cortaría a la mitad).
     if (!chosen && route.tier === "rapido" && (WANTS_FILE.test(opts.text) || LONG_WORK.test(opts.text))) { route.tier = "equilibrado"; if (route.effort === "high") route.effort = "medium"; }

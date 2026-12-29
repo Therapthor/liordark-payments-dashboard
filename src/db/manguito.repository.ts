@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { getAdminSetting } from "./security.repository";
+import { getAdminSetting, setAdminSetting } from "./security.repository";
 
 // ─────────────────────────────────────────────────────────────
 // MANGUITO PRO — chat con Claude dentro de liordark.com (prueba privada).
@@ -224,7 +224,12 @@ export function chargeRate(): number {
 /** Cuántas veces el costo real se le cobra al cliente (panel › Manguito Pro › Configuración). */
 export function chargeMultiplier(): number {
   const n = Number(getAdminSetting("ai_charge_multiplier"));
-  return n >= 1 && n <= 20 ? n : 5;
+  return n >= 1 && n <= 20 ? n : 3;
+}
+// Una sola vez (dic. 2026): el dueño bajó el cobro a ×3. Después manda lo que ponga en el panel.
+if (getAdminSetting("ai_multiplier_x3") !== "1") {
+  if (Number(getAdminSetting("ai_charge_multiplier")) > 3) setAdminSetting("ai_charge_multiplier", "3");
+  setAdminSetting("ai_multiplier_x3", "1");
 }
 // Lo «gratis» (celulares de la lista del panel) es lo que cuentan los topes
 // del panel; lo pagado (plan o créditos) tiene sus propios límites.
