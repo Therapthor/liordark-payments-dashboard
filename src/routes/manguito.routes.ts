@@ -5,7 +5,7 @@ import { Router } from "express";
 import multer from "multer";
 import {
   addMessage, deleteMessage, createConversation, deleteConversation, deleteUploadRows, getConversation, getUpload,
-  listConversations, listMessages, saveUpload, touchConversation, deleteAllConversations, deleteAllShares,
+  listConversations, listMessages, renameConversation, rateMessage, saveUpload, touchConversation, deleteAllConversations, deleteAllShares,
   recentUploadBytes, wallet, countConversations, getConvMemory, type AiFile, type UploadKind,
 } from "../db/manguito.repository";
 import {
@@ -171,12 +171,26 @@ router.get("/conversations/:id", (req, res) => {
     files: getConversationFiles(customerOf(req)!.id, conv.id).filter(f => f.code.length <= 120_000),
     messages: listMessages(conv.id).map(m => ({
       id: m.id, role: m.role, text: m.text, images: m.images.map(imageUrl), status: m.status,
+      ...(m.role === "assistant" ? { cost: m.costPen, rating: m.rating } : {}),
       files: m.files.map(f => f.kind === "video"
         ? { kind: "video", name: f.name, bytes: f.bytes, duration: f.duration, thumb: f.frames[0] && getUpload(f.frames[0]) ? imageUrl(f.frames[0]) : null }
         : { kind: f.fromPdf ? "pdf" : f.kind, name: f.name, bytes: f.bytes, available: !!getUpload(f.id) }),
       label: (TIERS as Record<string, { label: string }>)[m.tier]?.label || "",
     })),
   });
+});
+
+router.patch("/conversations/:id", (req, res) => {
+  const title = String(req.body?.title ?? "").replace(/[\u0000-\u001f\s]+/g, " ").trim().slice(0, 60);
+  if (!title) { res.status(400).json({ message: "Escribe un nombre para el chat." }); return; }
+  if (!renameConversation(customerOf(req)!.id, Number(req.params.id), title)) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
+  res.json({ ok: true, title });
+});
+
+// 👍 / 👎 de una respuesta: { rating: 1 | -1 | 0 }
+router.post("/messages/:id/rating", (req, res) => {
+  if (!rateMessage(customerOf(req)!.id, Number(req.params.id), Number(req.body?.rating) || 0)) { res.status(404).json({ message: "Esa respuesta ya no existe." }); return; }
+  res.json({ ok: true });
 });
 
 // Borrar todo el historial de golpe (y, si lo pide, la memoria y sus links).
@@ -352,7 +366,7 @@ router.get("/uploads/:id", (req, res) => {
 // GET /chat/run/:rid. Solo se corta con «Detener» (POST /chat/stop).
 type Run = {
   rid: string; customerId: number; conversationId: number; controller: AbortController; text: string; label: string;
-  queued: boolean; active: boolean; status: string; message: string; messageId: number; endedAt: number;
+  queued: boolean; active: boolean; status: string; message: string; messageId: number; cost: number; endedAt: number;
 };
 const RID_RE = /^[a-f0-9]{32}$/;
 const RUN_KEEP_MS = 30 * 60e3;
@@ -379,7 +393,7 @@ router.get("/chat/run/:rid", (req, res) => {
   const from = Math.max(0, Math.floor(Number(req.query.from) || 0));
   res.json({
     found: true, active: r.active, queued: r.queued, conversationId: r.conversationId, label: r.label,
-    text: r.text.slice(from), status: r.status, message: r.message, messageId: r.messageId,
+    text: r.text.slice(from), status: r.status, message: r.message, messageId: r.messageId, cost: r.cost,
   });
 });
 
@@ -462,7 +476,7 @@ router.post("/chat", async (req, res) => {
   const send = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + "\n"); };
   const run: Run = {
     rid, customerId: customer.id, conversationId: conv.id, controller, text: "", label: "",
-    queued: false, active: true, status: "", message: "", messageId: 0, endedAt: 0,
+    queued: false, active: true, status: "", message: "", messageId: 0, cost: -1, endedAt: 0,
   };
   pruneRuns();
   if (rid) runs.set(runKey(customer.id, rid), run);
@@ -475,7 +489,7 @@ router.post("/chat", async (req, res) => {
     if (e.type === "text") run.text += e.text;
     else if (e.type === "meta") { run.label = e.label; run.queued = false; }
     else if (e.type === "queued") run.queued = true;
-    else { run.status = e.status; run.message = e.message || ""; run.messageId = e.messageId; endRun(); }
+    else { run.status = e.status; run.message = e.message || ""; run.messageId = e.messageId; run.cost = e.cost ?? -1; endRun(); }
     send(e);
   };
   if (rid) send({ type: "start", conversationId: conv.id });
@@ -501,7 +515,7 @@ router.post("/chat", async (req, res) => {
     touchConversation(conv.id);
     await runChat({
       customerId: customer.id, conversationId: conv.id, text, imageCount: images.length + files.length, source: gate.source,
-      prevTier: (prev?.tier as Tier) || null, signal: controller.signal, emit, fast: req.body?.fast === true, release,
+      prevTier: (prev?.tier as Tier) || null, signal: controller.signal, emit, fast: req.body?.fast === true, voice: req.body?.voice === true, release,
     });
     touchConversation(conv.id);
   } catch (err) {

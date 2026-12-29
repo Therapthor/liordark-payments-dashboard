@@ -235,6 +235,13 @@ if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).som
   db.exec(`ALTER TABLE ai_usage ADD COLUMN cred_id TEXT NOT NULL DEFAULT ''`);
 }
 
+// Cuánto se le cobró por cada respuesta (−1 = no se sabe) y si le gustó (1 / −1).
+{
+  const cols = (db.prepare(`PRAGMA table_info(ai_messages)`).all() as { name: string }[]).map(c => c.name);
+  if (!cols.includes("cost_pen")) db.exec(`ALTER TABLE ai_messages ADD COLUMN cost_pen REAL NOT NULL DEFAULT -1`);
+  if (!cols.includes("rating")) db.exec(`ALTER TABLE ai_messages ADD COLUMN rating INTEGER NOT NULL DEFAULT 0`);
+}
+
 export type AiConversation = { id: number; title: string; createdAt: string; updatedAt: string; summary: string; compacted: number; summaryUpto: number; mode: "chat" | "code" };
 /** Adjunto que no es imagen: documento (pdf/texto) o video (sus cuadros). */
 export type AiFile =
@@ -247,6 +254,9 @@ export type AiMessage = {
   images: string[]; files: AiFile[]; tier: string; model: string; status: string; createdAt: string;
   /** Resumen de los archivos adjuntos hecho por el lector ('' = no hay). */
   digest: string;
+  /** Lo que se le cobró en soles (−1 = no se sabe o no se cobra). */
+  costPen: number;
+  rating: number;
 };
 
 function toMessage(r: any): AiMessage {
@@ -257,6 +267,7 @@ function toMessage(r: any): AiMessage {
   return {
     id: r.id, conversationId: r.conversation_id, role: r.role, text: r.text, images, files: Array.isArray(files) ? files : [],
     tier: r.tier, model: r.model, status: r.status, createdAt: r.created_at, digest: String(r.digest || ""),
+    costPen: Number(r.cost_pen ?? -1), rating: Number(r.rating) || 0,
   };
 }
 
@@ -312,6 +323,33 @@ export function addMessage(m: {
     INSERT INTO ai_messages (conversation_id, role, text, images, files, tier, model, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(m.conversationId, m.role, m.text, JSON.stringify(m.images ?? []), JSON.stringify(m.files ?? []), m.tier ?? "", m.model ?? "", m.status ?? "ok");
   return Number(r.lastInsertRowid);
+}
+
+/** Hasta qué uso va la cuenta; con chargedSince() dice cuánto se cobró desde ahí. */
+export function usageMark(): number {
+  return (db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM ai_usage`).get() as { id: number }).id;
+}
+export function chargedSince(customerId: number, mark: number): number {
+  return (db.prepare(`SELECT COALESCE(SUM(charged_pen), 0) AS n FROM ai_usage WHERE id > ? AND customer_id = ? AND source = 'credits'`).get(mark, customerId) as { n: number }).n;
+}
+export function setMessageCost(id: number, pen: number): void {
+  db.prepare(`UPDATE ai_messages SET cost_pen = ? WHERE id = ?`).run(pen, id);
+}
+/** 👍 1 · 👎 −1 · 0 lo quita. Solo en respuestas de sus propios chats. */
+export function rateMessage(customerId: number, id: number, rating: number): boolean {
+  return db.prepare(`
+    UPDATE ai_messages SET rating = ? WHERE id = ? AND role = 'assistant'
+      AND conversation_id IN (SELECT id FROM ai_conversations WHERE customer_id = ?)
+  `).run(rating > 0 ? 1 : rating < 0 ? -1 : 0, id, customerId).changes > 0;
+}
+export function ratingsSummary(): { tier: string; up: number; down: number }[] {
+  return db.prepare(`
+    SELECT tier, SUM(rating = 1) AS up, SUM(rating = -1) AS down FROM ai_messages
+    WHERE rating != 0 AND created_at >= datetime('now', '-30 days') GROUP BY tier ORDER BY up + down DESC
+  `).all() as { tier: string; up: number; down: number }[];
+}
+export function renameConversation(customerId: number, id: number, title: string): boolean {
+  return db.prepare(`UPDATE ai_conversations SET title = ? WHERE id = ? AND customer_id = ?`).run(title, id, customerId).changes > 0;
 }
 
 /** Quita una respuesta que falló (al reintentar). */

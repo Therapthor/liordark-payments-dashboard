@@ -16,11 +16,12 @@ import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "./product-media.service";
 import { getKey, keyDisplay, blockedIdentities } from "../db/manguito-keys.repository";
 import { convertWalletPlan } from "./manguito-creditos.service";
+import { sendFirstUseEmails } from "./manguito-primeros-pasos.service";
 import {
   extractFiles, stripFileBlocks, selectFiles, filesBlock, estTokens, MAX_STORED_FILES, COMPACT_AT_TOKENS, type StoredFile,
 } from "./manguito-contexto";
 import {
-  addMessage, listMessages, logUsage, chargeMultiplier, chargeRate, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
+  addMessage, listMessages, logUsage, usageMark, chargedSince, setMessageCost, chargeMultiplier, chargeRate, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
   setSummary, pruneMessages, conversationsToCompact, conversationsOverLimit, oldUploads,
   deleteConversation, deleteUploadRows, getConversation, customerState, setMemory,
   bumpMessagesSinceMemory, registerPause, pausesToday, chatsSince, spentThisMonthByCustomer,
@@ -1237,7 +1238,7 @@ export type ChatEvent =
   | { type: "queued"; position: number }
   | { type: "meta"; conversationId: number; tier: Tier; label: string }
   | { type: "text"; text: string }
-  | { type: "done"; status: "ok" | "stopped" | "refusal" | "error"; messageId: number; message?: string };
+  | { type: "done"; status: "ok" | "stopped" | "refusal" | "error"; messageId: number; message?: string; cost?: number };
 
 export type ChatGate = { ok: true; source: Source } | { ok: false; status: number; message: string; code?: string };
 
@@ -1267,11 +1268,15 @@ function capTierByBudget(tier: Tier, left: number): Tier {
   return tier;
 }
 
+/** Manos libres: la respuesta se lee en voz alta. */
+const VOICE_STYLE = "MODO VOZ: el cliente te está hablando y tu respuesta se leerá en voz alta. Contesta como en una conversación: natural y breve (1 a 4 frases), sin títulos, listas, tablas, emojis ni enlaces. Su mensaje viene de un dictado: si una palabra suena rara, interpreta lo más probable. Si pide un archivo, código o algo largo, entrégalo igual en el chat, precedido de una sola frase que lo diga.";
+
 export async function runChat(opts: {
   customerId: number; conversationId: number; text: string; imageCount: number; source: Source;
-  prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void; fast?: boolean; release?: () => void;
+  prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void; fast?: boolean; voice?: boolean; release?: () => void;
 }): Promise<void> {
   const { customerId, conversationId, signal, emit, source } = opts;
+  const mark = usageMark(); // lo que se cobre desde aquí es lo que costó esta respuesta
   activeChats.add(chatKey(customerId, conversationId));
   recentByCustomer.set(customerId, [...(recentByCustomer.get(customerId) || []).filter(t => Date.now() - t < 60e3), Date.now()]);
 
@@ -1326,6 +1331,7 @@ export async function runChat(opts: {
         history = buildHistory(conversationId, c2?.summaryUpto ?? 0, ctx2.mem);
       }
     }
+    if (opts.voice) system = [...system, { type: "text", text: VOICE_STYLE }];
     // Estos modelos NO aceptan temperature/top_p/top_k, thinking «disabled»,
     // budget_tokens, prefill ni tool_choice forzado (dan 400): solo se manda
     // la profundidad (effort) y, en Sonnet, pensamiento adaptativo.
@@ -1566,6 +1572,8 @@ export async function runChat(opts: {
   // Borró el chat mientras se escribía la respuesta: no queda nada que guardar.
   if (!getConversation(customerId, conversationId)) { emit({ type: "done", status: "stopped", messageId: 0 }); return; }
   const messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
+  const cost = source.kind === "credits" && text ? chargedSince(customerId, mark) : -1;
+  if (cost >= 0) setMessageCost(messageId, cost);
   // Estado del proyecto: la última versión de cada archivo con ruta que entregó.
   if (text && (status === "ok" || status === "stopped")) {
     try {
@@ -1573,8 +1581,8 @@ export async function runChat(opts: {
       if (fs2.length) upsertConvFiles(conversationId, messageId, fs2, MAX_STORED_FILES);
     } catch (e) { console.warn("⚠️ Manguito Pro: no se pudieron guardar los archivos del proyecto:", (e as Error).message); }
   }
-  emit({ type: "done", status, messageId, ...(errorMessage ? { message: errorMessage } : {}) });
-  afterChat(customerId, conversationId, status === "ok", source.kind);
+  emit({ type: "done", status, messageId, ...(cost >= 0 ? { cost } : {}), ...(errorMessage ? { message: errorMessage } : {}) });
+  afterChat(customerId, conversationId, status === "ok", source.kind, cost >= 0 ? messageId : 0, cost);
 }
 
 // ── Pausa de 1 hora (como Claude) ──
@@ -1595,11 +1603,13 @@ function maybePause(customerId: number): void {
 
 /** Después de cada respuesta: ¿toca pausa?; resumen y memoria con el modelo
  *  más barato, en segundo plano (no hace esperar). */
-function afterChat(customerId: number, conversationId: number, ok: boolean, source: UsageSource): void {
+function afterChat(customerId: number, conversationId: number, ok: boolean, source: UsageSource, messageId = 0, cost = 0): void {
   if (source === "free") maybePause(customerId); // los créditos no tienen límite de tiempo
   if (!ok) return;
   const pending = bumpMessagesSinceMemory(customerId);
-  const job = updateConvMemory(customerId, conversationId, source).catch(() => {});
+  // Guardar la memoria del chat también se cobra: se suma al costo de esa respuesta.
+  const mark = usageMark();
+  const job = updateConvMemory(customerId, conversationId, source).catch(() => {}).then(() => { if (messageId) setMessageCost(messageId, cost + chargedSince(customerId, mark)); });
   memJobs.set(conversationId, job);
   void (async () => {
     await job;
@@ -1863,6 +1873,7 @@ export async function manguitoMaintenance(): Promise<void> {
 async function maintenanceSteps(): Promise<void> {
   if (!isAiConfigured()) return;
   cleanupPendingAiPurchases();
+  await sendFirstUseEmails().catch((err: any) => incident("Manguito Pro: no se pudo mandar el correo de primeros pasos", `Error: ${safeErr(err)}`));
   try { sendWalletNotices(); } catch (err: any) { incident("Manguito Pro: no se pudieron mandar los avisos de vencimiento", `Error: ${safeErr(err)}`); }
   for (const c of conversationsToCompact(SUMMARIZE_AT)) {
     await compactConversation(c.customerId, c.id).catch(() => {});

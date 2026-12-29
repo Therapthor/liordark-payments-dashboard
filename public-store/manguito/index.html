@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/assets/manguito-pro-180.png">
 <link rel="preload" href="/fonts/outfit-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/mango-base.css">
-<link rel="stylesheet" href="/css/manguito.css?v=20261228b">
+<link rel="stylesheet" href="/css/manguito.css?v=20261229a">
 <link rel="stylesheet" href="/css/correo.css">
 <link rel="stylesheet" href="/css/manguito-portada.css?v=1">
 <script src="/js/manguito-carga.js?v=1"></script>
@@ -214,12 +214,8 @@
           <button type="button" data-prompt="Foto profesional de una hamburguesa casera sobre madera, luz cálida, fondo desenfocado."><b>📸 Foto de producto</b><span>Lista para publicar</span></button>
           <button type="button" data-prompt="Convierte la foto que adjunto en un dibujo animado, con fondo de playa." data-attach="1"><b>🖼️ Cambia una foto</b><span>Adjúntala y di qué cambiar</span></button>
         </div>
-        <div class="mg-sugg" id="mg-sugg">
-          <button type="button" data-prompt="Explícame de forma sencilla cómo funciona la inteligencia artificial."><b>💡 Explícame algo</b><span>Un tema difícil, en simple</span></button>
-          <button type="button" data-prompt="Corrige la ortografía y mejora este texto: "><b>✍️ Mejora un texto</b><span>Ortografía, tono y claridad</span></button>
-          <button type="button" data-prompt="Dame 5 ideas para vender más por WhatsApp."><b>📈 Ideas de negocio</b><span>Ventas, precios, redes</span></button>
-          <button type="button" data-prompt="Revisa este archivo y dime lo más importante." data-attach="1"><b>📎 Analiza un archivo</b><span>Foto, PDF, Word, Excel, video…</span></button>
-        </div>
+        <div class="mg-ideas" id="mg-ideas" role="tablist" aria-label="Ideas por tema"></div>
+        <div class="mg-sugg" id="mg-sugg"></div>
       </div>
       <div id="mg-messages"></div>
     </section>
@@ -236,6 +232,7 @@
           <div class="mg-plus-menu" id="mg-plus-menu" role="menu" hidden>
             <button type="button" role="menuitem" data-plus="file">📎 <span>Adjuntar archivo</span></button>
             <button type="button" role="menuitem" data-plus="image">🎨 <span>Crear imagen</span></button>
+            <button type="button" role="menuitem" data-plus="hands">🎧 <span>Manos libres (hablar)</span></button>
             <button type="button" role="menuitem" data-plus="video">🎬 <span>Crear video</span></button>
           </div>
           <label class="mg-tool" title="Adjuntar imagen, documento o video (también puedes pegarlo o arrastrarlo)">
@@ -243,6 +240,9 @@
             <input type="file" id="mg-file" multiple hidden>
           </label>
           <span class="mg-box-hint" id="mg-box-hint">Enter para enviar · Shift+Enter nueva línea</span>
+          <span class="mg-wave" id="mg-wave" aria-live="polite"><i></i><i></i><i></i><i></i><i></i><em id="mg-wave-txt">Te escucho…</em></span>
+          <button class="mg-mic" id="mg-mic" type="button" aria-pressed="false" aria-label="Dictar" title="Dictar: habla y se escribe solo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button class="mg-hands" id="mg-hands" type="button" aria-label="Manos libres" title="Manos libres: conversa hablando"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4"/></svg></button>
           <button class="mg-send" id="mg-send" type="submit" aria-label="Enviar" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
@@ -312,6 +312,26 @@
   </div>
 </div>
 
+<!-- Manos libres: conversar hablando (js/manguito-voz.js) -->
+<div class="mg-voz" id="mg-voz" role="dialog" aria-modal="true" aria-label="Manos libres" data-state="pause" hidden>
+  <div class="mg-voz-top">
+    <button class="mg-voz-pill" id="mg-voz-gear" type="button" aria-expanded="false" aria-controls="mg-voz-set">🎚️ Cambiar voz</button>
+  </div>
+  <button class="mg-voz-orb" id="mg-voz-orb" type="button"><i></i><i></i><i></i><img src="/assets/manguito-pro.svg" alt="" width="104" height="104"></button>
+  <p class="mg-voz-state" id="mg-voz-state" aria-live="polite"></p>
+  <p class="mg-voz-cap" id="mg-voz-cap"></p>
+  <div class="mg-voz-set" id="mg-voz-set" hidden>
+    <div class="mg-voz-styles" id="mg-voz-styles"></div>
+    <label><span>Voz</span><select id="mg-voz-sel"></select></label>
+    <label><span>Ritmo <b id="mg-voz-rate-n"></b></span><input type="range" id="mg-voz-rate" min="0.6" max="1.8" step="0.05"></label>
+    <label><span>Tono <b id="mg-voz-pitch-n"></b></span><input type="range" id="mg-voz-pitch" min="0.4" max="1.7" step="0.05"></label>
+    <label><span>Volumen <b id="mg-voz-volume-n"></b></span><input type="range" id="mg-voz-volume" min="0.1" max="1" step="0.05"></label>
+    <button class="mg-voz-pill" id="mg-voz-test" type="button">▶ Probar</button>
+  </div>
+  <button class="mg-voz-end" id="mg-voz-close" type="button">Terminar</button>
+  <p class="mg-voz-note">Tu navegador convierte tu voz en texto (Google o Apple). Aquí no se guarda ningún audio.</p>
+</div>
+
 <script src="/js/manguito-pdf.js?v=20261228"></script>
 <script src="/js/manguito-files.js?v=20261228"></script>
 <script src="/js/manguito-code.js"></script>
@@ -327,6 +347,8 @@
 <script src="/js/manguito-correo.js"></script>
 <script src="/js/pay-expiry.js?v=1"></script>
 <script src="/js/manguito-entrar.js"></script>
-<script src="/js/manguito.js?v=x15"></script>
+<script src="/js/manguito-ideas.js?v=1"></script>
+<script src="/js/manguito-voz.js?v=1"></script>
+<script src="/js/manguito.js?v=x16"></script>
 </body>
 </html>

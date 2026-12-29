@@ -118,7 +118,10 @@
         ? `<table class="mgp-table"><thead><tr><th>Modelo</th><th>Usos</th><th>Gasto</th></tr></thead><tbody>` +
           u.byTier.map(r => `<tr><td>${esc(TIER_NAMES[r.tier] || r.tier)}</td><td>${r.calls}</td><td>${usd(r.usd)}</td></tr>`).join("") +
           `</tbody></table>`
-        : `<p class="text-muted">Todavía no hay uso este mes.</p>`);
+        : `<p class="text-muted">Todavía no hay uso este mes.</p>`) +
+      (u.ratings && u.ratings.length
+        ? `<p class="text-muted">Opinión de los clientes (30 días): ${u.ratings.map(r => `${esc(TIER_NAMES[r.tier] || r.tier || "🎨 Imágenes")} <b>👍 ${Number(r.up)} · 👎 ${Number(r.down)}</b>`).join(" &nbsp; ")}</p>`
+        : "");
     renderBlocks(v.keyBlocks || []);
     renderStore(v);
     renderOwnerKeys(v);

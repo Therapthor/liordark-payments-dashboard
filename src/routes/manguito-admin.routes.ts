@@ -4,7 +4,7 @@ import {
   aiConfig, saveAiConfig, testAiConnection, isAiConfigured, listCredentials, credentialState,
   addCredential, editCredential, deleteCredential, storeAdminView, saveStoreConfig, giftToPhone,
 } from "../services/manguito.service";
-import { usageSummary, monthSpendByCredential } from "../db/manguito.repository";
+import { usageSummary, ratingsSummary, monthSpendByCredential } from "../db/manguito.repository";
 import {
   adminKeys, adminSellByEmail, fixSaleEmail, adminRechargeKey, adminRotateKey, setAccess, revokedList, refundPreview, refundCustomer,
 } from "../services/manguito-keys.service";
@@ -33,7 +33,7 @@ function view() {
     dailyCap: c.dailyCap,
     clientMonthlyCap: c.clientMonthlyCap,
     monthlyCap: c.monthlyCap,
-    usage: usageSummary(),
+    usage: { ...usageSummary(), ratings: ratingsSummary() },
     keyBlocks: listKeyBlocks(),
     ownerKeys: adminKeys().map(k => ({ ...k, key: k.key && "…" + k.key.slice(-4) })), // la key completa solo se ve al generarla
     revoked: revokedList(),

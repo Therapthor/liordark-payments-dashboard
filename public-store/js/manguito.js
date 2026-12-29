@@ -118,6 +118,8 @@
     copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
     share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>',
     trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+    up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11v9H4v-9zM7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9H19a2 2 0 0 1 2 2.4l-1.3 7A2 2 0 0 1 17.7 20H7"/></svg>',
+    pen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   };
 
   // ── Animación mientras carga la respuesta: tres manguitos que se turnan
@@ -219,6 +221,18 @@
     return el;
   }
 
+  // 👍 👎 y cuánto costó cada respuesta.
+  const rateHtml = m => !m.id || m.status === "error" ? "" : `<button class="mg-act mg-rate" type="button" data-rate="1" aria-label="Me gusta" title="Buena respuesta" aria-pressed="${m.rating === 1}">${IC.up}</button>` +
+    `<button class="mg-act mg-rate down" type="button" data-rate="-1" aria-label="No me gusta" title="Mala respuesta" aria-pressed="${m.rating === -1}">${IC.up}</button>`;
+  const costHtml = m => !(m.cost > 0) ? "" : `<span class="mg-cost" title="Lo que costó esta respuesta, con la lectura de tus archivos y la memoria del chat">${m.cost < 0.01 ? "menos de S/ 0.01" : "S/ " + m.cost.toFixed(2)}</span>`;
+  async function rate(btn) {
+    const el = btn.closest(".mg-msg"), on = btn.getAttribute("aria-pressed") === "true", v = on ? 0 : Number(btn.dataset.rate);
+    const paint = n => el.querySelectorAll("[data-rate]").forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.rate) === n)));
+    paint(v);
+    try { await api(`/messages/${el.dataset.id}/rating`, jsonBody("POST", { rating: v })); if (v < 0) toast("Gracias por avisar. Nos ayuda a mejorar."); }
+    catch (err) { paint(on ? Number(btn.dataset.rate) : 0); toast(err.message); }
+  }
+
   function setAssistant(el, m) {
     el._raw = m.text || "";
     if (m.id) el.dataset.id = m.id;
@@ -239,7 +253,7 @@
     const meta = el.querySelector(".mg-meta");
     meta.innerHTML = !m.typing && !m.live && m.text
       ? `<button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-share-msg>${IC.share}Compartir</button>` +
-        (state.mode === "code" && window.MangoCode && window.MangoCode.extractFiles(m.text).length > 1 ? `<button class="mg-act" type="button" data-zip-msg>📦 Descargar proyecto</button>` : "")
+        (state.mode === "code" && window.MangoCode && window.MangoCode.extractFiles(m.text).length > 1 ? `<button class="mg-act" type="button" data-zip-msg>📦 Descargar proyecto</button>` : "") + rateHtml(m) + costHtml(m)
       : "";
   }
 
@@ -315,6 +329,8 @@
     if (btn) { copyText(btn.closest(".mg-msg")._raw || ""); return; }
     const sh = e.target.closest("[data-share-msg]");
     if (sh) { openShare(sh.closest(".mg-msg")); return; }
+    const rt = e.target.closest("[data-rate]");
+    if (rt) { rate(rt); return; }
     if (e.target.closest("[data-open-plans]")) { showPlans(true); return; }
   });
 
@@ -338,6 +354,7 @@
       if (g !== last) { html += `<p class="mg-group">${g}</p>`; last = g; }
       html += `<div class="mg-conv-row${c.id === state.convId ? " active" : ""}">` +
         `<button class="mg-conv" type="button" data-open="${c.id}" title="${esc(c.title || "Conversación")}">${esc(c.title || "Conversación")}</button>` +
+        `<button class="mg-conv-del" type="button" data-ren="${c.id}" aria-label="Cambiar nombre" title="Cambiar nombre">${IC.pen}</button>` +
         `<button class="mg-conv-del" type="button" data-del="${c.id}" aria-label="Borrar">${IC.trash}</button></div>`;
     }
     $("mg-conv-nav").innerHTML = html;
@@ -351,6 +368,29 @@
   async function loadConversations() {
     try { state.conversations = (await api("/conversations")).conversations || []; } catch { state.conversations = []; }
     renderConversations();
+  }
+
+  /** Cambia el nombre ahí mismo, en la lista. */
+  function renameConversation(id) {
+    const c = state.conversations.find(x => x.id === id), b = $("mg-conv-nav").querySelector(`[data-open="${id}"]`);
+    if (!c || !b) return;
+    const i = document.createElement("input");
+    i.className = "mg-conv-edit"; i.maxLength = 60; i.value = c.title || ""; i.setAttribute("aria-label", "Nombre del chat"); i.enterKeyHint = "done";
+    b.replaceWith(i); i.focus(); i.select();
+    let done = false;
+    const end = async save => {
+      if (done) return; done = true;
+      const t = i.value.replace(/\s+/g, " ").trim(), old = c.title;
+      if (save && t && t !== old) {
+        c.title = t;
+        if (state.convId === id) $("mg-title").textContent = t;
+        try { await api("/conversations/" + id, jsonBody("PATCH", { title: t })); }
+        catch (err) { c.title = old; if (state.convId === id) $("mg-title").textContent = old; toast(err.message); }
+      }
+      renderConversations();
+    };
+    i.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); end(true); } else if (e.key === "Escape") { e.stopPropagation(); end(false); } });
+    i.addEventListener("blur", () => end(true));
   }
 
   async function openConversation(id) {
@@ -399,6 +439,8 @@
   $("mg-conv-nav").addEventListener("click", e => {
     const del = e.target.closest("[data-del]");
     if (del) { deleteConversation(Number(del.dataset.del)); return; }
+    const ren = e.target.closest("[data-ren]");
+    if (ren) { renameConversation(Number(ren.dataset.ren)); return; }
     const open = e.target.closest("[data-open]");
     if (open) openConversation(Number(open.dataset.open));
   });
@@ -721,7 +763,8 @@
   });
   if (matchMedia("(pointer: coarse)").matches) $("mg-box-hint").textContent = "";
 
-  for (const id of ["mg-sugg", "mg-sugg-img"]) $(id).addEventListener("click", e => {
+  window.MangoIdeas.bind(input, () => $("mg-file").click());
+  $("mg-sugg-img").addEventListener("click", e => {
     const b = e.target.closest("[data-prompt]");
     if (!b) return;
     input.value = b.dataset.prompt;
@@ -755,7 +798,7 @@
     $("mg-code-tools").hidden = !code;
     $("mg-hello-title").textContent = CODE_HELLO[mode];
     $("mg-hello-code").hidden = !code;
-    $("mg-sugg").hidden = code;
+    $("mg-sugg").hidden = code; $("mg-ideas").hidden = code;
     $("mg-sugg-code").hidden = !code;
     $("mg-input").placeholder = code ? "Describe tu proyecto…" : "Escribe tu mensaje…";
     $("mg-foot").textContent = code ? "Manguito Code escribe el código; no lo ejecuta. Revísalo antes de usarlo." : "Manguito Pro puede equivocarse. Revisa la información importante.";
@@ -906,7 +949,7 @@
     setPop(plusBtn, plusMenu, false);
     const k = it.dataset.plus;
     if (k === "file") $("mg-file").click();
-    else { const src = $(k === "image" ? "mgm-img" : "mgm-vid"); if (src && !src.disabled) src.click(); }
+    else if (k === "image" || k === "video") { const src = $(k === "image" ? "mgm-img" : "mgm-vid"); if (src && !src.disabled) src.click(); }
   });
   document.addEventListener("click", e => {
     if (!moreMenu.hidden && !e.target.closest(".mg-more-wrap")) setPop(moreBtn, moreMenu, false);
@@ -962,6 +1005,7 @@
       frame = 0;
       if (run.left) return;
       setAssistant(reply, msg); scrollToEnd(false);
+      if (!run.final && msg.text) window.MangoVoz.answer(msg.text);
       if (state.mode === "code" && !run.final) { state.streamText = msg.text; const t = Date.now(); if (t - lastLive > 300) { lastLive = t; refreshFiles(); } }
     };
     run.schedule = () => { if (!frame && !run.left) frame = requestAnimationFrame(run.paint); };
@@ -1008,7 +1052,7 @@
       if (r.label) msg.label = r.label;
       if (r.text) { msg.text += r.text; msg.typing = false; }
       if (!r.active) {
-        msg.typing = false; msg.queued = false; msg.status = r.status || "ok"; msg.id = r.messageId || undefined;
+        msg.typing = false; msg.queued = false; msg.status = r.status || "ok"; msg.id = r.messageId || undefined; msg.cost = r.cost;
         if (r.status === "error") msg.error = r.message;
         return;
       }
@@ -1052,7 +1096,7 @@
           else if (ev.type === "text") { msg.text += ev.text; msg.typing = false; msg.queued = false; run.schedule(); }
           else if (ev.type === "done") {
             ended = true;
-            msg.typing = false; msg.queued = false; msg.status = ev.status; msg.id = ev.messageId || undefined;
+            msg.typing = false; msg.queued = false; msg.status = ev.status; msg.id = ev.messageId || undefined; msg.cost = ev.cost;
             if (ev.status === "error") msg.error = ev.message;
           }
         }
@@ -1091,6 +1135,7 @@
     refreshFiles(true);
     loadConversations();
     refreshMeter();
+    window.MangoVoz.answerEnd(msg);
     if (run.reload && state.convId) { openConversation(state.convId); return; }
     if (msg.status === "ok" && run.creates && window.MangoMedia && window.MangoMedia.fromAnswer) window.MangoMedia.fromAnswer(msg.text, title);
   }
@@ -1118,11 +1163,12 @@
     if (!b || state.streaming) return;
     const el = b.closest(".mg-msg"), payload = el._payload || { conversationId: state.convId };
     el.remove();
-    sendRun({ ...payload, conversationId: state.convId, retry: true, fast: fastActive() || undefined }, payload.text || "");
+    sendRun({ ...payload, conversationId: state.convId, retry: true, voice: undefined, fast: fastActive() || undefined }, payload.text || "");
   });
 
   $("mg-composer").addEventListener("submit", e => {
     e.preventDefault();
+    window.MangoVoz.stopDictation();
     if (state.streaming) return;
     const text = input.value.trim();
     const ready = state.pending.filter(p => !p.loading && (p.id || (p.frames && p.frames.length)));
@@ -1143,7 +1189,22 @@
     $("mg-messages").appendChild(userMessageEl({ text, images: imgs.map(p => p.url), files: shownFiles }));
     input.value = ""; autosize();
     state.pending = []; renderThumbs();
-    sendRun({ conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }, text);
+    sendRun({ voice: window.MangoVoz.active() || undefined, conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }, text);
+  });
+
+  window.MangoVoz.bind({
+    state, toast, input,
+    stop: () => $("mg-stop").click(),
+    /** Manos libres: manda lo que dijo como si lo hubiera escrito. */
+    send(text) {
+      if (state.streaming) return "";
+      const draft = input.value, before = $("mg-messages").childElementCount;
+      input.value = text; updateSend();
+      if ($("mg-send").disabled) { input.value = draft; updateSend(); return ""; }
+      $("mg-composer").requestSubmit();
+      if (state.run) return "run";
+      return $("mg-messages").childElementCount > before ? "media" : "";
+    },
   });
 
   // ── Saldo: medidor de la barra lateral y avisos ──
@@ -1652,7 +1713,19 @@
     return true;
   }
 
+  /** ?idea=cv: se guarda porque antes puede tocarle iniciar sesión. */
+  function wantedIdea(keep) {
+    let id = new URLSearchParams(location.search).get("idea") || "";
+    try {
+      if (id) sessionStorage.setItem("mg_idea", id); else id = sessionStorage.getItem("mg_idea") || "";
+      if (!keep) sessionStorage.removeItem("mg_idea");
+    } catch { /* sin storage */ }
+    if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+    return id;
+  }
+
   async function init() {
+    wantedIdea(true);
     // Volver adonde estaba antes de iniciar sesión (link compartido o planes).
     try {
       const back = sessionStorage.getItem("mg_return");
@@ -1714,6 +1787,9 @@
     try { last = Number(localStorage.getItem("mg_conv")) || null; } catch { /* sin storage */ }
     const fromHash = /^#c=(\d+)$/.exec(location.hash);
     if (fromHash) { last = Number(fromHash[1]); history.replaceState(null, "", location.pathname); }
+    // Viene del correo de primeros pasos con una idea: chat nuevo con el texto puesto.
+    const idea = window.MangoIdeas.byId(wantedIdea());
+    if (idea) { newConversation(); applyMode("chat"); window.MangoIdeas.fill(idea.prompt, input); return; }
     if (last && state.conversations.some(c => c.id === last)) await openConversation(last);
     if (location.hash === "#planes") showPlans(true);
     updateSend();

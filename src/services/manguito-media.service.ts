@@ -4,7 +4,7 @@ import path from "path";
 import { db } from "../db/db";
 import { getAdminSetting, setAdminSetting } from "../db/security.repository";
 import {
-  addMessage, createConversation, getConversation, getUpload, logUsage, chargeMultiplier, chargeRate, saveUpload, touchConversation, wallet,
+  addMessage, setMessageCost, createConversation, getConversation, getUpload, logUsage, chargeMultiplier, chargeRate, saveUpload, touchConversation, wallet,
   imagesLeft, hasImagePack, takeImage,
 } from "../db/manguito.repository";
 import { UPLOAD_DIR, uploadPath, newUploadId, readImageAsk } from "./manguito.service";
@@ -581,6 +581,7 @@ async function runGeneration(job: Job, kind: "image" | "video", prompt: string, 
   patchKey(used.id, { lastOkAt: Date.now(), failedAt: null, failKind: "" });
   addMessage({ conversationId: conv.id, role: "user", text: `${kind === "image" ? (fix ? "🎨 Corregir imagen" : "🎨 Crear imagen") : "🎬 Crear video"}: ${prompt}` });
   const messageId = addMessage({ conversationId: conv.id, role: "assistant", text: `${kind === "image" ? (fix ? "Listo, aquí está corregida." : "Aquí está tu imagen.") : "Aquí está tu video."}\n\n[[mgmedia:${id}]]`, model: out.model });
+  if (!pack && price > 0) setMessageCost(messageId, price);
   touchConversation(conv.id);
   job.result = { mediaId: id, kind, conversationId: conv.id, messageId, costUsd: price };
   job.status = "done"; finish(job);
