@@ -855,6 +855,7 @@
           <button class="config-subnav-item" data-config-section="soporte-ia">🎧 Soporte IA</button>
           <button class="config-subnav-item" data-config-section="telegram">📲 Telegram</button>
           <button class="config-subnav-item" data-config-section="ozark">🎬 Ozark</button>
+          <button class="config-subnav-item" data-config-section="fran">🔑 FranKorosu</button>
           <button class="config-subnav-item" data-config-section="directos">🎥 Directos</button>
           <button class="config-subnav-item" data-config-section="prorrateo">💸 Prorrateo</button>
           <button class="config-subnav-item" data-config-section="security">🔒 Seguridad</button>
@@ -886,6 +887,26 @@
               </ol>
               <p>Si no ves «Mis claves de API», pídele a Ozark que active las claves de API para tu usuario.</p>
             </details>
+          </div>
+        </div>
+
+        <!-- FRANKOROSU — códigos de Netflix de su «Netflix Pin Panel». Ver js/fran-admin.js y routes/fran.routes.ts -->
+        <div id="config-section-fran" class="config-section" hidden>
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header"><h2>🔑 FranKorosu Streaming (Netflix)</h2></div>
+            <p class="panel-hint">Pon el usuario y la contraseña permanentes de su página de códigos. Se guardan solo en tu servidor y no se vuelven a mostrar.</p>
+            <div id="fr-status"></div>
+            <form class="sec-pw-row oz-row" id="fr-form" autocomplete="off">
+              <input type="text" id="fr-user" placeholder="Usuario" spellcheck="false" autocapitalize="off" autocomplete="off">
+              <input type="password" id="fr-pass" placeholder="Contraseña" spellcheck="false" autocomplete="new-password">
+              <button class="btn-primary btn-sm" type="submit">Guardar</button>
+              <button class="btn-secondary btn-sm" id="fr-del" type="button" hidden>Quitar</button>
+            </form>
+            <div class="sec-pw-row oz-row" id="fr-probe" style="margin-top:12px" hidden>
+              <input type="email" id="fr-email" placeholder="Correo de una cuenta de Netflix de FranKorosu" spellcheck="false" autocomplete="off">
+              <button class="btn-secondary btn-sm" id="fr-test" type="button">Probar</button>
+            </div>
+            <p class="form-error" id="fr-msg" hidden></p>
           </div>
         </div>
 
@@ -2926,6 +2947,7 @@
   <script src="js/soporte-inbox.js"></script>
   <script src="js/telegram-admin.js"></script>
   <script src="js/ozark-admin.js"></script>
+  <script src="js/fran-admin.js"></script>
   <script src="js/directos-admin.js"></script>
   <script src="js/temporadas-admin.js"></script>
   <script src="js/prorrateo-admin.js"></script>

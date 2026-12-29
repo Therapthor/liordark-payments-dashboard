@@ -478,6 +478,7 @@
     if (section === "soporte-ia" && window.LiordarkSoporteIA) window.LiordarkSoporteIA.loadConfig();
     if (section === "telegram" && window.LiordarkTelegram) window.LiordarkTelegram.load();
     if (section === "ozark" && window.LiordarkOzark) window.LiordarkOzark.load();
+    if (section === "fran" && window.LiordarkFran) window.LiordarkFran.load();
     if (section === "directos" && window.LiordarkDirectos) window.LiordarkDirectos.load();
   }
 
