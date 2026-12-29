@@ -24,7 +24,7 @@
   MP.collapse.register("#wholesalers-queue-tbody td:last-child", { keep: 2 });
 
   // ── Listas tipo catálogo (Configuración, Renovaciones): 2 a la vista ──
-  MP.collapse.register(".catalog-actions", { keep: 2, prefer: [".provider-renewal-done-btn", ".provider-renewal-renew-btn", "[class*='toggle-btn']", "[class*='edit-btn']"] });
+  MP.collapse.register(".catalog-actions", { keep: 2, always: [".catalog-announce-btn"], prefer: [".provider-renewal-done-btn", ".provider-renewal-renew-btn", "[class*='toggle-btn']", "[class*='edit-btn']"] });
 
   // ── Accesos ──
   MP.collapse.register(".access-account-summary-actions", { keep: 3, prefer: [".access-open-code", ".access-provider-support", ".access-reset-expiry"] });

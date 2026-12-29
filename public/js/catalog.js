@@ -211,6 +211,7 @@
         <button class="icon-btn-sm catalog-up-btn" title="Subir">▲</button>
         <button class="icon-btn-sm catalog-down-btn" title="Bajar">▼</button>
         <button class="icon-btn-sm catalog-toggle-btn" title="${p.active ? "Apagar (deja de venderse)" : "Encender"}">${p.active ? "🟢" : "⚫"}</button>
+        ${p.active ? '<button class="icon-btn-sm catalog-announce-btn" title="Avisar a todos los clientes" data-mp-label="📣 Avisar a todos los clientes">📣</button>' : ""}
         <button class="icon-btn-sm catalog-edit-btn" title="Editar">✏️</button>
         <button class="icon-btn-sm catalog-delete-btn" title="Eliminar">🗑️</button>
       </div>
@@ -420,6 +421,8 @@
         openProductModal(product);
         return;
       }
+
+      if (e.target.closest(".catalog-announce-btn")) { openAnnounce(product); return; }
 
       if (e.target.closest(".catalog-delete-btn")) {
         if (!confirm(`¿Eliminar "${product.platform}" del catálogo? También desaparece del desplegable de Accesos.`)) return;
@@ -721,6 +724,71 @@
     refreshMail();
   }
 
+  // ── 📣 Avisar a todos de un producto (campanita + correo) ──
+  let annId = 0, annPoll = null, annInfo = null;
+  const annEl = id => document.getElementById("announce-" + id);
+  const clients = n => n + (n === 1 ? " cliente" : " clientes");
+
+  function openAnnounce(product) {
+    annId = product.id; annInfo = null;
+    annEl("name").textContent = product.title || product.platform;
+    annEl("limited").checked = true;
+    ["problem", "error", "status"].forEach(k => { annEl(k).hidden = true; });
+    annEl("body").hidden = true; annEl("send").disabled = true; annEl("stop").hidden = true;
+    document.getElementById("announce-modal").hidden = false;
+    loadAnnounce();
+  }
+  function annError(text) { annEl("error").textContent = text || ""; annEl("error").hidden = !text; }
+
+  async function loadAnnounce() {
+    const id = annId;
+    clearTimeout(annPoll);
+    if (document.getElementById("announce-modal").hidden) return;
+    let d;
+    try { d = await api("/products/" + id + "/announce?limited=" + (annEl("limited").checked ? 1 : 0)); }
+    catch (e) { if (id === annId) annError(e.message || "No se pudo cargar."); return; }
+    if (id !== annId) return;
+    // Los que se activan a mano no llevan stock: la primera vez salen sin «limitado».
+    if (!annInfo && !d.tracked && !d.problem && annEl("limited").checked) { annInfo = d; annEl("limited").checked = false; return loadAnnounce(); }
+    annInfo = d;
+    annEl("problem").textContent = d.problem || ""; annEl("problem").hidden = !d.problem;
+    annEl("body").hidden = !!d.problem;
+    annEl("bell").textContent = d.bellText;
+    annEl("subject").textContent = "Asunto: " + d.subject;
+    if (annEl("frame").srcdoc !== d.html) annEl("frame").srcdoc = d.html;
+    const mins = Math.ceil(d.emails * 2 / 60);
+    annEl("reach").textContent = "Le llega a " + clients(d.bells) + " por la campanita y a " + d.emails + " por correo (con correo verificado y sin baja)."
+      + (d.emails > 30 ? " Los correos salen de a poco: unos " + mins + " min." : "") + " No va a mayoristas.";
+    const run = d.last && d.last.run, going = !!run && run.status === "running";
+    annEl("status").hidden = !d.last;
+    if (d.last) {
+      const how = !run ? "" : going ? " Correos: enviando, " + run.sent + " de " + run.total + "."
+        : " Correos: " + run.sent + " de " + run.total + "." + (run.status === "soldout" ? " Se detuvo solo porque se agotó o se apagó el producto." : run.status === "quota" ? " Se detuvo porque se acabó el cupo de correos de hoy." : run.status === "stopped" ? " Lo detuviste." : "");
+      annEl("status").textContent = "Avisado el " + fmtDate(d.last.at) + " a " + clients(d.last.bells) + " por la campanita." + how + (run && run.failed ? " Con error: " + run.failed + "." : "");
+    }
+    annEl("send").textContent = d.last ? "📣 Avisar otra vez" : "📣 Avisar a todos";
+    annEl("send").disabled = !!d.problem || going;
+    annEl("stop").hidden = !going;
+    if (going) annPoll = setTimeout(loadAnnounce, 3000);
+  }
+
+  function initAnnounce() {
+    annEl("limited").addEventListener("change", loadAnnounce);
+    annEl("send").addEventListener("click", async () => {
+      if (!annInfo) return;
+      const again = !!annInfo.last;
+      if (!confirm((again ? "Ya avisaste de este producto el " + fmtDate(annInfo.last.at) + ".\n\n¿Avisar OTRA VEZ" : "¿Avisar") + " a " + clients(annInfo.bells) + " por la campanita y a " + annInfo.emails + " por correo?")) return;
+      annError(""); annEl("send").disabled = true;
+      try { await api("/products/" + annId + "/announce", { method: "POST", body: JSON.stringify({ limited: annEl("limited").checked, resend: again }) }); }
+      catch (e) { annError(e.message || "No se pudo enviar."); }
+      loadAnnounce();
+    });
+    annEl("stop").addEventListener("click", async () => {
+      try { await api("/products/" + annId + "/announce/stop", { method: "POST" }); } catch (e) { annError(e.message); }
+      loadAnnounce();
+    });
+  }
+
   function initPromos() {
     const modal = document.getElementById("promos-modal");
     document.getElementById("promos-open-btn").addEventListener("click", async () => {
@@ -789,6 +857,7 @@
     initComboModal();
     initComboListActions();
     initPromos();
+    initAnnounce();
   }
 
   window.LiordarkCatalog = { init, load: loadAll };

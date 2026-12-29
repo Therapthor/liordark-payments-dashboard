@@ -845,7 +845,7 @@
       return;
     }
     el.innerHTML = list.map(n => `
-      <div class="notif-item${n.readAt ? "" : " notif-item-unread"}" data-platform="${escapeHtml(n.platform)}" data-email="${escapeHtml(n.accountEmail || "")}">
+      <div class="notif-item${n.readAt ? "" : " notif-item-unread"}" data-type="${escapeHtml(n.type || "")}" data-platform="${escapeHtml(n.platform)}" data-email="${escapeHtml(n.accountEmail || "")}">
         <div class="notif-item-msg">${escapeHtml(n.message)}</div>
         <div class="notif-item-time">${timeAgo(n.createdAt)}</div>
       </div>
@@ -935,6 +935,12 @@
       if (!item || !item.dataset.platform) return;
       if (item.dataset.platform === "MANGUITO PRO") { location.assign("/manguito/"); return; }
       closeNotifPanel();
+      // Producto nuevo: abre ese producto en la tienda (si ya no está, solo la tienda).
+      if (item.dataset.type === "new_product") {
+        switchPage("catalog");
+        openProductDetail({ kind: "platform", id: item.dataset.platform });
+        return;
+      }
       pendingHighlight = { platform: item.dataset.platform, email: item.dataset.email };
       switchPage("dashboard");
     });

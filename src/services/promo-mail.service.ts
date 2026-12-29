@@ -3,7 +3,7 @@ import { db } from "../db/db";
 import { env } from "../config/env";
 import { isPhoneBlocked } from "../db/security.repository";
 import { isSafeEmail } from "../utils/email.util";
-import { sendEmail } from "./email.service";
+import { sendEmail, emailQuotaHitToday } from "./email.service";
 import { buildPromoEmail, type PromoEmailItem } from "./promo-email.service";
 import { getAdminSetting } from "../db/security.repository";
 import { buildLiveEmail } from "./live-email.service";
@@ -13,6 +13,7 @@ import { buildSchedEmail } from "./live-schedule-email.service";
 import { findCustomerById } from "../db/customer.repository";
 import { createCustomerNotification } from "../db/customer-notifications.repository";
 import { campaignEndsAt, listPromoViews, promosEnabled } from "./promos.service";
+import { announceMailFor, isAnnounceKey } from "./product-announce.service";
 
 // ─────────────────────────────────────────────────────────────
 // AVISO DE PROMOS POR CORREO — a los clientes con correo verificado que no se
@@ -74,6 +75,17 @@ function currentItems(): { items: PromoEmailItem[]; key: string; endsAt: string 
 type Run = { id: number; campaign_key: string; started_at: string; finished_at: string | null; total: number; sent: number; failed: number; status: string };
 const lastRun = (key: string) => db.prepare(`SELECT * FROM promo_mail_runs WHERE campaign_key = ? ORDER BY id DESC LIMIT 1`).get(key) as Run | undefined;
 
+/** Avisos de un producto (product-announce.service.ts): la última tanda y «Detener». */
+export const lastRunLike = (like: string) => db.prepare(`SELECT * FROM promo_mail_runs WHERE campaign_key LIKE ? ORDER BY id DESC LIMIT 1`).get(like) as Run | undefined;
+export function stopRunsLike(like: string): void {
+  for (const r of db.prepare(`SELECT id FROM promo_mail_runs WHERE status = 'running' AND campaign_key LIKE ?`).all(like) as { id: number }[]) endRun(r.id, "stopped");
+}
+/** Cierra una tanda: a los que faltaban ya no se les envía. */
+function endRun(id: number, status: string): void {
+  db.prepare(`UPDATE promo_mail_recips SET status = 'skipped' WHERE run_id = ? AND status = 'pending'`).run(id);
+  db.prepare(`UPDATE promo_mail_runs SET status = ?, finished_at = datetime('now') WHERE id = ? AND status = 'running'`).run(status, id);
+}
+
 export function promoMailStatus() {
   const { items, key } = currentItems();
   const r = key ? lastRun(key) : undefined;
@@ -125,7 +137,7 @@ export function startPromoMail(resend: boolean): StartResult {
   return startRun(key, resend);
 }
 
-function startRun(key: string, resend: boolean, recipients?: { id: number; email: string }[]): StartResult {
+export function startRun(key: string, resend: boolean, recipients?: { id: number; email: string }[]): StartResult {
   if (db.prepare(`SELECT 1 FROM promo_mail_runs WHERE status = 'running'`).get()) return { ok: false, status: 409, message: "Ya hay un aviso enviándose." };
   const prev = lastRun(key);
   if (prev && !resend) return { ok: false, status: 409, message: "Ya se avisó por esta campaña.", alreadySent: { at: prev.started_at } };
@@ -219,6 +231,19 @@ async function loop(): Promise<void> {
         const ok = await sendEmail(cust.email, sub.subject, sub.html, { kind: "live_reminder", text: sub.text, headers: { "List-Unsubscribe": `<${sub.unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
         setR(ok ? "sent" : "failed");
         db.prepare(`UPDATE promo_mail_runs SET ${ok ? "sent = sent + 1" : "failed = failed + 1"} WHERE id = ?`).run(run.id);
+        await sleep(GAP_MS());
+        continue;
+      }
+      if (isAnnounceKey(run.campaign_key)) {
+        if (!cust || db.prepare(`SELECT 1 FROM promo_unsub WHERE customer_id = ?`).get(next.id)) { setR("skipped"); db.prepare(`UPDATE promo_mail_runs SET total = total - 1 WHERE id = ?`).run(run.id); continue; }
+        const unsub = unsubUrl(next.id), m = announceMailFor(run.campaign_key, unsub);
+        if (!m) { endRun(run.id, "soldout"); continue; } // se agotó o se apagó
+        setR("sending");
+        const sent = await sendEmail(cust.email, m.subject, m.html, { kind: "promo", text: m.text, headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
+        setR(sent ? "sent" : "failed");
+        db.prepare(`UPDATE promo_mail_runs SET ${sent ? "sent = sent + 1" : "failed = failed + 1"} WHERE id = ?`).run(run.id);
+        // Sin cupo de correos: se para aquí, para no gastar los intentos ni trabar los correos de las compras.
+        if (!sent && emailQuotaHitToday().hit) { endRun(run.id, "quota"); continue; }
         await sleep(GAP_MS());
         continue;
       }

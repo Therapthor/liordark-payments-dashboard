@@ -25,6 +25,7 @@ import {
   listPromoViews, promosEnabled, campaignEndsAt, setCampaign, endCampaignNow, setPromosEnabled, savePromo, setPromoEnabled, endPromoNow, deletePromo,
 } from "../services/promos.service";
 import { promoMailStatus, startPromoMail } from "../services/promo-mail.service";
+import { announceInfo, startAnnounce, stopAnnounce } from "../services/product-announce.service";
 import multer from "multer";
 import { generateCatalogPdf } from "../services/catalog-pdf.service";
 import { saveProductImageSet, migrateExternalProductImages, isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "../services/product-media.service";
@@ -179,6 +180,18 @@ router.patch("/products/:id/active", (req, res) => {
   emitDashboardEvent({ type: "stock_changed" });
   res.json({ product });
 });
+
+// 📣 Avisar a todos de un producto (campanita + correo). Lo envía el dueño a mano.
+router.get("/products/:id/announce", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(announceInfo(Number(req.params.id), req.query.limited !== "0"));
+});
+router.post("/products/:id/announce", (req, res) => {
+  const r = startAnnounce(Number(req.params.id), req.body?.limited !== false, req.body?.resend === true);
+  if (!r.ok) { res.status(r.status).json({ message: r.message }); return; }
+  res.json(r);
+});
+router.post("/products/:id/announce/stop", (req, res) => { stopAnnounce(Number(req.params.id)); res.json({ ok: true }); });
 
 router.delete("/products/:id", (req, res) => {
   deleteCatalogProduct(Number(req.params.id));

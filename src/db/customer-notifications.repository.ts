@@ -15,7 +15,7 @@ const EMAIL_TYPES = new Set<string>(["new_account", "account_replaced", "passwor
 // (support.routes.ts).
 // ─────────────────────────────────────────────────────────────
 
-export type CustomerNotificationType = "new_account" | "renewed" | "support_resolved" | "expiring" | "password_changed" | "account_replaced" | "support_update" | "manguito" | "activation";
+export type CustomerNotificationType = "new_account" | "renewed" | "support_resolved" | "expiring" | "password_changed" | "account_replaced" | "support_update" | "manguito" | "activation" | "new_product";
 
 export type CustomerNotification = {
   id:          number;

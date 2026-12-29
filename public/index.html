@@ -1850,6 +1850,32 @@
     </nav>
   </div>
 
+  <!-- 📣 Avisar a todos de un producto (catalog.js · product-announce.service.ts) -->
+  <div id="announce-modal" class="modal-backdrop" hidden>
+    <div class="modal-card promos-card">
+      <div class="modal-head">
+        <h3>📣 Avisar a todos: <span id="announce-name"></span></h3>
+        <button type="button" class="modal-x" data-close-modal="announce-modal">✕</button>
+      </div>
+      <p id="announce-problem" class="form-error" hidden></p>
+      <div id="announce-body">
+        <label class="promos-master"><input id="announce-limited" type="checkbox" checked /> <b>Limitado, hasta agotar stock</b></label>
+        <p id="announce-reach" class="panel-hint"></p>
+        <h4>🔔 Campanita</h4>
+        <p id="announce-bell" class="announce-bell"></p>
+        <h4>📧 Correo</h4>
+        <p id="announce-subject" class="panel-hint"></p>
+        <iframe id="announce-frame" title="Vista previa del correo" sandbox="" class="masivo-iframe announce-frame"></iframe>
+      </div>
+      <p id="announce-status" class="panel-hint" hidden></p>
+      <p id="announce-error" class="form-error" hidden></p>
+      <div class="promos-btnrow">
+        <button id="announce-send" type="button" class="btn-primary">📣 Avisar a todos</button>
+        <button id="announce-stop" type="button" class="btn-secondary" hidden>Detener correos</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ───────────── MODAL: producto de catálogo ───────────── -->
   <div id="promos-modal" class="modal-backdrop" hidden>
     <div class="modal-card promos-card">
