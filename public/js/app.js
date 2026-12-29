@@ -1038,17 +1038,22 @@
         <div class="feed-name">${escapeHtml(a.platform)}${phones ? " · " + escapeHtml(phones) : ""}</div>
         <div class="feed-time">${fmtTime(a.createdAt)} · <span class="activation-pending-label">${a.providerRenewal ? "🔁 Renovar " + escapeHtml(a.platform) + " — renuévala con el proveedor" : a.wsRenewal ? "🔁 Renovación de mayorista — renuévala con el proveedor" : "🟢 Pendiente de activación"}</span></div>
         ${a.providerRenewal ? `<div class="feed-time">🗓️ +30 días (1 mes)${a.currentDate ? " · vence " + escapeHtml(a.currentDate) : ""}${a.newDate ? " → nueva fecha " + escapeHtml(a.newDate) : ""}</div>` : ""}
+        ${a.replaceProfileId && a.wsRenewal ? `<div class="feed-time">🗓️ ${a.newDate ? "El cliente queda hasta el " + dmy(a.newDate) : ""}${a.paidUntil && a.paidUntil < limaDay() ? ` · <b>⚠️ la cuenta venció el ${dmy(a.paidUntil)}</b>` : a.paidUntil ? " · la cuenta vence el " + dmy(a.paidUntil) : ""}</div>` : ""}
         <div class="feed-time">📧 ${escapeHtml(a.email)}</div>
         ${a.planMonths ? `<div class="feed-time">🗓️ Plan ${a.planMonths === 12 ? "anual" : a.planMonths === 1 ? "1 mes" : a.planMonths + " meses"}${a.expiresAt ? " · vence " + escapeHtml(a.expiresAt) : ""}</div>` : ""}
         ${a.password ? `<div class="feed-time">🔑 ${escapeHtml(a.password)}</div>` : ""}
       </div>
       <div class="pending-order-actions">
         <button class="row-action activation-done-btn" data-account="${a.accountId}" title="${a.wsRenewal || a.providerRenewal ? "Ya la renové con el proveedor" : "Ya la activé en la plataforma"}">${a.wsRenewal || a.providerRenewal ? "✅ Renovada" : "✅ Activada"}</button>
+        ${a.replaceProfileId ? `<button class="row-action activation-replace-btn" data-account="${a.accountId}" title="Pasa al cliente a otra cuenta, con su fecha ya renovada">🔄 Cambiar de cuenta</button>` : ""}
         <button class="row-action activation-discard-btn" data-account="${a.accountId}" data-renewal="${a.isRenewal ? 1 : 0}" data-ws="${a.wholesaler ? 1 : 0}" data-label="${escapeHtml(a.platform)}" title="Borrar pedido (reembolso o pago equivocado)">🗑️ Borrar</button>
       </div>
     `;
     return li;
   }
+
+  const dmy = (d) => escapeHtml(String(d).slice(0, 10).split("-").reverse().join("/"));
+  const limaDay = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
 
   // Se guarda el último fetch para poder filtrar por celular sin
   // tener que golpear al bot de nuevo en cada tecla.
@@ -1161,6 +1166,19 @@
         } finally {
           loadPendingOrders();
         }
+        return;
+      }
+
+      // Misma ventana que «Cambiar cuenta» de Accesos y Mayoristas.
+      const replaceBtn = e.target.closest(".activation-replace-btn");
+      if (replaceBtn) {
+        const a = cachedPendingActivations.find(x => String(x.accountId) === replaceBtn.dataset.account);
+        if (!a || !window.LiordarkReplace) return;
+        const base = "/api/access/activation-pending/" + a.accountId + "/replace", phone = (a.clientPhones || [])[0] || "";
+        window.LiordarkReplace.open({
+          info: `${a.platform} · ${a.email} · cliente ${String(phone).replace(/\D/g, "").slice(-9)}${a.newDate ? " · queda hasta el " + dmy(a.newDate) : ""}`,
+          phone, optionsUrl: base + "-options", replaceUrl: base, wholesaler: a.wholesaler, after: loadPendingOrders,
+        });
         return;
       }
 

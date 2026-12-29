@@ -9,7 +9,7 @@ import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { db } from "../db/db";
 import { completeProviderRenewalPending, replaceOptionsFor, replaceClientTo, undoReplacement, type ReplaceSubject } from "../services/support-reports.service";
-import { undoIdForProfile, undoIdForOverride } from "../db/account-undo.repository";
+import { undoIdForProfile, undoIdForOverride, attachPendingRenewal } from "../db/account-undo.repository";
 import { transferInfo, transferAccount, undoTransfer } from "../services/account-transfer.service";
 import { replaceClientAccount, replaceClientAccountManual, listAccountsWithFreeProfiles, setAccountPinMode, setAccountSalePaused, setProfilePin, dismissPinReminder, setAccountPins, pinLengthFor, validPinFor, randomPin, setClientDate, getProfileById } from "../db/access.repository";
 import { isBrainPlatform, setNewClientDate, extendClientDate } from "../db/brain-platforms";
@@ -40,6 +40,8 @@ import {
   listAccountsNeedingPasswordChange,
   markPasswordChanged,
   listPendingActivations,
+  pendingRenewalSource,
+  closePendingRenewalMoved,
   markActivationDone,
   discardPendingActivation,
   getProfileForRenewalMessage,
@@ -1348,6 +1350,43 @@ router.post("/activation-pending/:id/done", (req, res) => {
   markActivationDone(Number(req.params.id));
   if (who && who.email) { try { notifyActivation(who.phone, who.platform, who.email, "done"); } catch (err) { console.error("aviso de activación:", err); } }
   res.json({ ok: true });
+});
+
+// 🔄 Cambiar de cuenta en una renovación pendiente: en vez de renovar la suya (ej. pagó
+// tarde y el proveedor ya la perdió), el cliente pasa a otra con su fecha ya renovada.
+router.get("/activation-pending/:id/replace-options", (req, res) => {
+  const id = Number(req.params.id), src = pendingRenewalSource(id), subject = src && profileReplaceSubject(src.profileId);
+  if (!src || !subject) return res.status(409).json({ message: "Ese pedido ya no está pendiente." });
+  res.json(replaceOptionsFor(subject, listPendingActivations().find(p => p.accountId === id)?.newDate ?? null));
+});
+
+router.post("/activation-pending/:id/replace", (req, res) => {
+  const id = Number(req.params.id), targetAccountId = Number(req.body?.targetAccountId);
+  if (!targetAccountId) return res.status(400).json({ message: "Elige la cuenta nueva." });
+  class Stop extends Error {}
+  try {
+    const out = db.transaction(() => {
+      const src = pendingRenewalSource(id), subject = src && profileReplaceSubject(src.profileId);
+      if (!src || !subject) throw new Stop("Ese pedido ya no está pendiente.");
+      const accountDate = getAccountById(id)?.expiresAt ?? null;
+      const before = db.prepare(`SELECT expires_override AS ov FROM access_profiles WHERE id = ?`).get(src.profileId) as { ov: string | null };
+      // Spotify: los días se suman recién al renovar → aquí, antes de pasarlo.
+      if (src.provider && !extendClientDate(src.profileId, 30)) throw new Stop("No se pudo sumar los días: revísalo en Accesos.");
+      const r = replaceClientTo(subject, req.body?.mode === "shared" ? "shared" : "fresh", targetAccountId, String(req.body?.profileName ?? ""), null, { sourceProfileId: src.profileId });
+      if (!r.ok) throw new Stop(r.message);
+      closePendingRenewalMoved(id, src.paidUntil);
+      if (r.undoId) attachPendingRenewal(r.undoId, {
+        prev: src.prev, accountDate, renewalProfileId: src.provider ? src.profileId : null,
+        ...(src.provider ? { clientDate: { override: before.ov, date: before.ov ?? accountDate } } : {}),
+      });
+      return { ...r, toWholesaler: subject.wholesalerId !== null };
+    })();
+    res.json(out);
+  } catch (err) {
+    if (err instanceof Stop) return res.status(409).json({ message: err.message });
+    console.error("cambiar cuenta (pendiente):", err instanceof Error ? err.message : "error");
+    res.status(500).json({ message: "No se pudo cambiar la cuenta. No se movió a nadie." });
+  }
 });
 
 // 🗑️ Borrar: reembolso o pago equivocado. Compra nueva → se borra la cuenta;

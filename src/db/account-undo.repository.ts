@@ -37,6 +37,16 @@ export function recordAccountChange(p: {
   return Number(info.lastInsertRowid);
 }
 
+/** El cambio se hizo desde una renovación pendiente («Pedidos pendientes»): si se
+ *  regresa, la cuenta de antes vuelve a quedar por renovar, como estaba. */
+export function attachPendingRenewal(undoId: number, p: { prev: string | null; accountDate: string | null; renewalProfileId: number | null; clientDate?: { override: string | null; date: string | null } }): void {
+  const r = db.prepare(`SELECT from_snapshot AS s FROM account_change_undo WHERE id = ?`).get(undoId) as { s: string } | undefined;
+  if (!r) return;
+  const snap = { ...JSON.parse(r.s || "{}"), _pending: { prev: p.prev, accountDate: p.accountDate, renewalProfileId: p.renewalProfileId } } as Record<string, unknown>;
+  if (p.clientDate) snap.expires_override = p.clientDate.override; // aún no se le sumaban los días
+  db.prepare(`UPDATE account_change_undo SET from_snapshot = ?, from_expires_at = COALESCE(?, from_expires_at) WHERE id = ?`).run(JSON.stringify(snap), p.clientDate?.date ?? null, undoId);
+}
+
 export type UndoRow = {
   id: number; createdAt: string; platform: string; clientPhone: string; wholesalerId: number | null; temporary: boolean;
   fromKind: "profile" | "override"; fromAccountId: number | null; fromAccountEmail: string; fromProfileId: number | null;
@@ -160,9 +170,15 @@ export const undoAccountChange = db.transaction((id: number): UndoResult => {
       snap.expires_override ?? null, snap.plan_months ?? null, snap.moved_at ?? null,
       u.fromProfileId, snap.pin_reset_pending ?? 0, restoreProfileId
     );
+    // Venía de una renovación por hacer: la cuenta vuelve a «Pedidos pendientes».
+    const pend = snap._pending;
+    if (pend) {
+      db.prepare(`UPDATE access_accounts SET activation_pending = 1, activation_prev = ?, renewal_profile_id = ?, expires_at = ?, updated_at = datetime('now') WHERE id = ?`)
+        .run(pend.prev ?? null, pend.renewalProfileId ? restoreProfileId : null, pend.accountDate ?? null, u.fromAccountId);
+    }
     // Tenía un plan largo en una cuenta individual: vuelve con su fecha (y el aviso mensual del proveedor).
     const now = db.prepare(`SELECT expires_at AS e FROM access_accounts WHERE id = ?`).get(u.fromAccountId) as { e: string | null };
-    if (fullAccount && !snap.expires_override && u.fromExpiresAt && now.e && u.fromExpiresAt > now.e) {
+    if (!pend && fullAccount && !snap.expires_override && u.fromExpiresAt && now.e && u.fromExpiresAt > now.e) {
       const left = (Date.parse(u.fromExpiresAt) - Date.now()) / 86400e3;
       startLongSeat(u.fromAccountId!, u.fromExpiresAt, left > 190 ? 12 : left > 95 ? 6 : 3);
     }

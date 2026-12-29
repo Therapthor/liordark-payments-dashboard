@@ -1163,7 +1163,38 @@ export type PendingActivation = {
   /** Fecha actual del cliente y la nueva (si es renovación de proveedor). */
   currentDate: string | null;
   newDate:     string | null;
+  /** «🔄 Cambiar de cuenta»: perfil del cliente que se puede pasar a otra cuenta (null = no aplica). */
+  replaceProfileId: number | null;
+  /** Hasta cuándo estaba pagada la cuenta al proveedor antes de esta renovación (de mayorista). */
+  paidUntil:   string | null;
 };
+
+const MANUAL_ACT_RE = /canva|gemini|youtube/i; // se activan en el correo del cliente: no hay otra cuenta a la cual pasarlo
+
+/** Renovación pendiente cuyo cliente se puede pasar a otra cuenta en vez de renovar la suya. */
+export function pendingRenewalSource(accountId: number): { profileId: number; provider: boolean; prev: string | null; paidUntil: string | null } | null {
+  const a = db.prepare(`SELECT platform, activation_prev AS prev, renewal_profile_id AS pid FROM access_accounts WHERE id = ? AND activation_pending = 1`)
+    .get(accountId) as { platform: string; prev: string | null; pid: number | null } | undefined;
+  if (!a || MANUAL_ACT_RE.test(a.platform)) return null;
+  if (a.pid) {
+    if (!isBrainPlatform(a.platform)) return null;
+    const p = db.prepare(`SELECT 1 FROM access_profiles WHERE id = ? AND client_phone != ''`).get(a.pid);
+    return p ? { profileId: a.pid, provider: true, prev: a.prev, paidUntil: null } : null;
+  }
+  if (!a.prev) return null;
+  const owners = db.prepare(`SELECT id, wholesaler_id AS wid FROM access_profiles WHERE account_id = ? AND client_phone != ''`).all(accountId) as { id: number; wid: number | null }[];
+  if (owners.length !== 1 || owners[0]!.wid === null) return null;
+  let paidUntil: string | null = null;
+  try { paidUntil = JSON.parse(a.prev)?.expiresAt ?? null; } catch { /* copia dañada */ }
+  return { profileId: owners[0]!.id, provider: false, prev: a.prev, paidUntil };
+}
+
+/** El cliente pasó a otra cuenta: la vieja deja de estar pendiente y vuelve a la fecha
+ *  que de verdad tiene pagada (la renovación le había sumado días que nadie pagó). */
+export function closePendingRenewalMoved(accountId: number, paidUntil: string | null): void {
+  markActivationDone(accountId);
+  if (paidUntil) db.prepare(`UPDATE access_accounts SET expires_at = ? WHERE id = ? AND expires_at > ?`).run(paidUntil, accountId, paidUntil);
+}
 
 export function listPendingActivations(): PendingActivation[] {
   const accounts = db.prepare(`
@@ -1185,7 +1216,10 @@ export function listPendingActivations(): PendingActivation[] {
       const today = limaTodayISOLocal();
       newDate = addDaysISOLocal(currentDate && currentDate >= today ? currentDate : today, 30);
     }
+    const src = pendingRenewalSource(a.id);
+    if (src && !src.provider) newDate = (db.prepare(`SELECT expires_override AS ov FROM access_profiles WHERE id = ?`).get(src.profileId) as { ov: string | null }).ov || a.expires_at || null;
     return {
+      replaceProfileId: src?.profileId ?? null, paidUntil: src?.paidUntil ?? null,
       providerRenewal: !!a.renewal_profile_id, currentDate, newDate,
       accountId:    a.id,
       platform:     a.platform,

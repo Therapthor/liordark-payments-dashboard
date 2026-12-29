@@ -11,7 +11,7 @@
   if (!MP || !MP.collapse) return;
 
   // ── Resumen: pedidos y renovaciones (✅ ❌ 🧹 a la vista, lo demás en «⋯») ──
-  MP.collapse.register(".pending-order-actions", { keep: 3 });
+  MP.collapse.register(".pending-order-actions", { keep: 3, menu: [".activation-replace-btn"] });
 
   // ── Soportes: «Reemplazar» + WhatsApp + Listo; lo demás en «⋯» ──
   MP.collapse.register(".soporte-actions", { keep: 2, prefer: ["a[href*='wa.me'], a[href*='whatsapp']", "[data-act='solved']"] });

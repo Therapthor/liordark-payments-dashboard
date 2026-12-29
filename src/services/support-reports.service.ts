@@ -432,7 +432,7 @@ export function replaceOptions(ticket: SupportTicket): ReplaceOptions {
  *  = otra cuenta ENTERA libre. full = además la plataforma tiene perfiles (es
  *  una cuenta completa de verdad, no una venta normal de una plataforma sin
  *  perfiles como ChatGPT). Un perfil → un perfil libre. */
-export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
+export function replaceOptionsFor(ticket: ReplaceSubject, dateAfter?: string | null): ReplaceOptions {
   const today = limaTodayISO();
   const rows = db.prepare(`
     SELECT a.id AS id, a.email AS email, a.expires_at AS expiresAt,
@@ -454,7 +454,7 @@ export function replaceOptionsFor(ticket: ReplaceSubject): ReplaceOptions {
     : new Set(listAccountsWithFreeProfiles(ticket.platform, 1, today).map(a => a.id));
   // «Mejor hueco»: el cliente conserva su fecha; se sugiere la cuenta que menos
   // sobra y se marcan las nuevas (se pierden para venta).
-  const clientDate = getReplaceSourceDate(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId);
+  const clientDate = dateAfter ?? getReplaceSourceDate(ticket.clientPhone, ticket.platform, ticket.accountEmail, ticket.wholesalerId);
   const daysOf = (d: string | null) => (d ? daysBetweenISO(today, d) : null);
   const freshRows = rows.filter(r => r.freeCount > 0 && freeIds.has(r.id));
   const ranked = rankBestFit(ticket.platform.toUpperCase(), freshRows.map(r => ({
