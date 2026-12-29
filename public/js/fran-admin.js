@@ -38,7 +38,7 @@
       const r = await call("POST", "/test", { email: $("fr-email").value.trim() });
       const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
       msg("✅ El usuario y la contraseña funcionan. " + (r.total === null ? "Escribe un correo de prueba para ver si llegan sus códigos."
-        : !r.total ? "Ese correo existe en su página, pero todavía no tiene mensajes."
+        : !r.total ? "Pero su página dice que ese correo no tiene mensajes ahora" + (r.hasPin ? "." : " (no hay ningún PIN guardado).") + " Los correos viejos se borran solos de su página: pide un código nuevo y toca «Probar» en ese momento."
         : `Llegan ${n(r.total, "correo", "correos")}: ${n(r.codes, "con código", "con código")} y ${n(r.links, "con enlace", "con enlace")}` + (r.other ? `; ${n(r.other, "no trae ninguno", "no traen ninguno")}.` : ".")), true);
     } catch (err) { msg(err.message); }
     btn.disabled = false;

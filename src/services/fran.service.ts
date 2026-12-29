@@ -58,12 +58,14 @@ const logged = new Set<string>(), known = new Map<string, { at: number; refs: Se
 function reset(): void { session = null; badLogin = null; cache.clear(); }
 
 /** Un pedido que sigue las redirecciones sin salir nunca del sitio y va guardando la cookie. */
-async function visit(cookies: Session, url: string, form?: URLSearchParams): Promise<Page> {
+async function visit(cookies: Session, url: string, form?: URLSearchParams, ajax = false): Promise<Page> {
   let at = new URL(url, franBase()), body = form;
   for (let hop = 0; hop < 6; hop++) {
     if (at.origin !== new URL(franBase()).origin) throw new ProviderError("provider", "FranKorosu mandó a otra página.");
     const headers: Record<string, string> = { "User-Agent": UA, "Accept-Language": "es-PE,es;q=0.9", Referer: franBase() };
     if (cookies.size) headers.Cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+    // Sus botones piden los correos así (jQuery): algunas páginas solo responden bien de esta forma.
+    if (ajax) Object.assign(headers, { "X-Requested-With": "XMLHttpRequest", Accept: "*/*", Origin: franBase().slice(0, -1), Referer: franBase() + "dashboard.php" });
     if (body) headers["Content-Type"] = "application/x-www-form-urlencoded";
     const opts = { headers, timeout: 20_000, maxRedirects: 0, maxContentLength: 6_000_000, responseType: "text" as const, transformResponse: (d: any) => d, validateStatus: () => true };
     const res: AxiosResponse = body ? await axios.post(at.href, body.toString(), opts) : await axios.get(at.href, opts);
@@ -122,7 +124,7 @@ function open(): Promise<Session> {
 async function ask(fields: Record<string, string>): Promise<any> {
   for (let turn = 0; ; turn++) {
     const mine = open();
-    const page = await visit(await mine, "functions.php", new URLSearchParams(fields));
+    const page = await visit(await mine, "functions.php", new URLSearchParams(fields), true);
     try { const data = JSON.parse(page.html); if (data && typeof data === "object") return data; } catch { /* no es la respuesta esperada */ }
     if (session === mine) session = null;
     if (turn) throw new ProviderError(isLoginPage(page.html) ? "session" : "provider", "FranKorosu no respondió como siempre, ni después de volver a entrar.");
@@ -165,6 +167,8 @@ function learnZone(email: string, rows: { ref: string; naive: number | null }[])
   if (Math.abs(hours) <= 14 && hours !== zone()) setAdminSetting(K_ZONE, String(hours));
 }
 
+let lastAnswer = { message: "", keys: "", mail: "" };
+
 /** Todos los correos que su página muestra de esa cuenta, el más nuevo primero. */
 export async function franMails(emailRaw: string): Promise<FranMail[]> {
   const email = emailRaw.trim().toLowerCase();
@@ -172,7 +176,9 @@ export async function franMails(emailRaw: string): Promise<FranMail[]> {
   if (hit && Date.now() - hit.at < REUSE_MS) return hit.mails;
   const data = await ask({ action: "see_email", email, pin: creds().pin });
   const message = String(data.message ?? "").replace(/<[^>]+>/g, " ").replace(/[^\s"'<>]+@[^\s"'<>]+/g, "ese correo").replace(/\s+/g, " ").trim().slice(0, 160);
-  if (!Array.isArray(data.emails)) {
+  lastAnswer = { message, keys: Object.keys(data).join(","), mail: Array.isArray(data.emails) && data.emails[0] ? Object.keys(data.emails[0]).join(",") : "" };
+  // Una lista vacía con un aviso distinto al de siempre (ej. PIN incorrecto) es un problema, no «no hay correos».
+  if (!Array.isArray(data.emails) || (!data.emails.length && message && !/obtenidos correctamente|ning[uú]n (e-?mail|correo)|no hay/i.test(message))) {
     if (/no existe/i.test(message)) throw new ProviderError("provider", "FranKorosu no tiene este correo en su página: revisa que esté bien escrito.", false, true);
     if (/\bpin\b/i.test(message)) throw new ProviderError("provider", `FranKorosu pide un PIN válido («${message}»). Ponlo en Configuración › FranKorosu.`, false, true);
     throw new ProviderError("provider", message ? `FranKorosu: «${message}»` : "FranKorosu no devolvió la lista de correos.");
@@ -200,23 +206,24 @@ export function franMarkViewed(ref: string, subject: string, value: string, isCo
   logged.add(ref);
   if (logged.size > 2000) logged.delete(logged.values().next().value!);
   // Sin esperar respuesta: si falla, el código igual se entrega.
-  void open().then(s => visit(s, "functions.php", new URLSearchParams({ action: "log_view", ref, kind: isCode ? "CODIGO" : "ENLACE", content: value.slice(0, 600), subject }))).catch(() => undefined);
+  void open().then(s => visit(s, "functions.php", new URLSearchParams({ action: "log_view", ref, kind: isCode ? "CODIGO" : "ENLACE", content: value.slice(0, 600), subject }), true)).catch(() => undefined);
 }
 
 /** Botón «Probar»: entra y, si se dio un correo, cuenta lo que llega. Solo guarda totales. */
-export async function franTest(emailRaw: string): Promise<{ total: number | null; codes: number; links: number; other: number }> {
+export async function franTest(emailRaw: string): Promise<{ total: number | null; codes: number; links: number; other: number; hasPin: boolean }> {
   const email = emailRaw.trim();
   const last = (ok: boolean, message: string) => setAdminSetting(K_LAST, JSON.stringify({ at: new Date().toISOString(), ok, message }));
+  lastAnswer = { message: "", keys: "", mail: "" };
   try {
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ProviderError("provider", "Ese correo de prueba no está bien escrito.");
     session = null; cache.clear();
     await open();
-    if (!email) { last(true, "entró, sin correo de prueba"); return { total: null, codes: 0, links: 0, other: 0 }; }
+    if (!email) { last(true, "entró, sin correo de prueba"); return { total: null, codes: 0, links: 0, other: 0, hasPin: !!creds().pin }; }
     const mails = await franMails(email);
     const codes = mails.filter(m => m.body.includes("data-exact-code")).length, links = mails.filter(m => m.body.includes("data-exact-link")).length;
-    const out = { total: mails.length, codes, links, other: mails.length - codes - links };
-    last(true, `correos ${out.total}, códigos ${codes}, enlaces ${links}, otros ${out.other}, con fecha ${mails.filter(m => m.receivedAt).length}, zona ${zone()}`);
+    const out = { total: mails.length, codes, links, other: mails.length - codes - links, hasPin: !!creds().pin };
+    last(true, `aviso «${lastAnswer.message}» campos ${lastAnswer.keys} / ${lastAnswer.mail} · correos ${out.total}, códigos ${codes}, enlaces ${links}, otros ${out.other}, con fecha ${mails.filter(m => m.receivedAt).length}, zona ${zone()}`);
     return out;
-  } catch (err) { last(false, describeLookupError(err).message.slice(0, 200)); throw err; }
+  } catch (err) { last(false, `${describeLookupError(err).message.slice(0, 200)} · campos ${lastAnswer.keys}`); throw err; }
 }
 
