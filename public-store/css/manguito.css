@@ -205,6 +205,8 @@ body.mg {
 .mg-act:hover { background: var(--hover); color: var(--text); }
 .mg-act svg { width: 15px; height: 15px; }
 .mg-note { font-size: 13.5px; color: var(--danger); background: var(--danger-soft); border-radius: 10px; padding: 8px 12px; margin-top: 8px; }
+.mg-note button + button { margin-left: 10px; }
+.mg-wait { font-size: 13px; color: var(--muted); margin-top: 8px; }
 .mg-note button { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; font-weight: 800; text-decoration: underline; }
 .mg-img-gone { display: inline-flex; align-items: center; justify-content: center; width: 112px; height: 112px; border-radius: 12px; border: 1px dashed var(--line-2); color: var(--muted); font-size: 12px; text-align: center; padding: 8px; }
 
@@ -223,6 +225,14 @@ body.mg {
 .mg-answer h2 { font-size: 20px; } .mg-answer h3 { font-size: 18px; } .mg-answer h4, .mg-answer h5 { font-size: 16px; }
 .mg-answer ul, .mg-answer ol { margin: 0 0 12px; padding-left: 22px; }
 .mg-answer li { margin: 4px 0; }
+.mg-answer li > ul, .mg-answer li > ol { margin: 4px 0; }
+.mg-answer li > p, .mg-answer li > .mg-code, .mg-answer li > .mg-table { margin: 6px 0; }
+/* Fórmulas (js/manguito-math.js): las largas se deslizan dentro, no se cortan */
+.mg-math[data-d="1"] { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.mg-math-row { margin: 0 0 12px; }
+.mg-math .katex { overflow-wrap: normal; }
+.mg-math .katex-display { margin: 0; text-align: left; }
+.mg-math .katex-display > .katex { text-align: left; }
 .mg-answer li::marker { color: var(--muted); }
 .mg-answer a { color: var(--accent-ink); font-weight: 700; }
 .mg-answer blockquote { margin: 0 0 12px; padding: 2px 14px; border-left: 3px solid var(--accent); color: var(--text-2); }
@@ -237,7 +247,7 @@ body.mg {
 .mg-code pre code { background: none; border: 0; padding: 0; color: var(--code-ink); font-size: 13.5px; line-height: 1.55; white-space: pre; }
 .mg-table { overflow-x: auto; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 10px; }
 .mg-answer table { border-collapse: collapse; font-size: 14px; width: 100%; }
-.mg-answer th, .mg-answer td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; }
+.mg-answer th, .mg-answer td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; min-width: 72px; overflow-wrap: break-word; }
 .mg-answer tr:last-child td { border-bottom: 0; }
 .mg-answer th { background: var(--hover); font-weight: 700; }
 
@@ -623,7 +633,7 @@ body.mg-shared { overflow: auto; }
   .mg-sugg span { font-size: 12px; }
 
   /* Mensajes y bloques anchos: se deslizan dentro, la página no se mueve */
-  .mg-answer pre, .mg-answer table { max-width: 100%; }
+  .mg-answer pre { max-width: 100%; }
   .mg-answer .mg-table, .mg-answer pre { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 }
 @media (max-width: 380px) { .mg-plans h2 { font-size: 21px; } }

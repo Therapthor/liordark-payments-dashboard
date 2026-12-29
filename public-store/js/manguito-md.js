@@ -6,23 +6,41 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ── Markdown seguro (todo se escapa antes de dar formato) ──
+  // Primero se apartan el código y las fórmulas (su contenido no lleva formato).
+  // Fórmulas: $$…$$, \[…\], \(…\) y $…$; el $ suelto solo si parece matemática
+  // («$10 y $20» es dinero).
+  const PARTS = /(`[^`\n]+`)|\$\$([^\n]+?)\$\$|\\\[([^\n]+?)\\\]|\\\(([^\n]+?)\\\)|(^|[^\w$\\])\$([^\s$](?:[^$\n]*[^\s$\\])?)\$(?![\w$])/g;
+  const looksMath = t => /[\\^_=+<>]|&[lg]t;/.test(t) || /^[A-Za-z](?:\s*[,'*/-]\s*[A-Za-z0-9])*$/.test(t);
+  const math = (tex, block) => `<span class="mg-math" data-d="${block ? 1 : 0}">${tex.replace(/\u0001/g, "|")}</span>`;
   function inline(s) {
-    return s.split(/(`[^`\n]+`)/g).map(part => {
-      if (/^`[^`\n]+`$/.test(part)) return "<code>" + part.slice(1, -1) + "</code>";
-      return part
-        .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
-        .replace(/(^|[\s(¿¡])\*([^*\n]+?)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
-        .replace(/(^|[\s(])_([^_\n]+?)_(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
-        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    }).join("");
+    const kept = [];
+    const keep = h => "\u0000" + (kept.push(h) - 1) + "\u0000";
+    const t = s.replace(/\u0000/g, "").replace(PARTS, (all, code, d1, d2, i1, pre, i2) => {
+      if (code) return keep("<code>" + code.slice(1, -1) + "</code>");
+      if (d1 || d2) return keep(math(d1 || d2, true));
+      if (i1) return keep(math(i1, false));
+      return looksMath(i2) ? pre + keep(math(i2, false)) : all;
+    })
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">`) + label + keep("</a>"))
+      // Enlaces sueltos (sin el punto, la coma o el paréntesis del final).
+      .replace(/(^|[\s(«¡¿:*]|&quot;)(https?:\/\/(?:(?!&(?:quot|lt|gt|#39);)[^\s<>\u0000»*])+)/g, (_, pre, raw) => {
+        const url = raw.replace(/(?:[.,;:!?)\]_]|~~)+$/, "");
+        return pre + keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`) + raw.slice(url.length);
+      })
+      .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[\s(¿¡])\*([^*\n]+?)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
+      .replace(/(^|[\s(])_([^_\n]+?)_(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
+      .replace(/~~([^~\n]+?)~~/g, "<del>$1</del>");
+    return t.replace(/\u0000(\d+)\u0000/g, (_, n) => kept[n]).replace(/\u0001/g, "|");
   }
   const isFence = l => /^\s*```/.test(l);
   const isUl = l => /^\s*[-*+]\s+/.test(l);
   const isOl = l => /^\s*\d+[.)]\s+/.test(l);
   const isTableRow = l => /^\s*\|.*\|\s*$/.test(l);
   const isTableSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
-  const isBlockStart = l => isFence(l) || isUl(l) || isOl(l) || /^#{1,4}\s/.test(l) || /^>\s?/.test(l) || isTableRow(l);
-  const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => inline(esc(c.trim())));
+  const isMath = l => /^\s*(\$\$|\\\[)/.test(l);
+  const isBlockStart = l => isFence(l) || isUl(l) || isOl(l) || /^#{1,4}\s/.test(l) || /^>\s?/.test(l) || isTableRow(l) || isMath(l);
+  const cells = l => l.trim().replace(/\\\|/g, "\u0001").replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => inline(esc(c.trim())));
 
   // Archivo para descargar (```archivo:nombre.ext): la tarjeta lleva el
   // contenido escapado; manguito-files.js arma el archivo al tocar «Descargar».
@@ -62,8 +80,46 @@
       "<pre><code>" + body + "</code></pre></div>";
   }
 
-  function md(src, opt) {
-    const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+  // Listas con sublistas: lo que va con sangría bajo un punto (texto, otra lista,
+  // código, tabla) queda dentro de ese punto; la numeración respeta la escrita.
+  const indent = l => l.replace(/\t/g, "    ").match(/^ */)[0].length;
+  const unindent = (l, n) => { const t = l.replace(/^[\t ]+/, x => x.replace(/\t/g, "    ")); return t.slice(Math.min(n, indent(t))); };
+  const LIST_DEPTH = 8;
+  const itemText = l => l.replace(/^\s*(?:\d+[.)]|[-*+])\s+/, "").replace(/^\[( |x|X)\]\s+/, (_, x) => (x === " " ? "☐ " : "☑ "));
+  function list(lines, i, opt, depth) {
+    const base = indent(lines[i]), ordered = isOl(lines[i]), items = [];
+    const mine = l => (ordered ? isOl(l) : isUl(l)) && Math.abs(indent(l) - base) < 2;
+    const first = ordered ? Number(lines[i].match(/\d+/)[0]) : 1;
+    while (i < lines.length && mine(lines[i])) {
+      const head = [itemText(lines[i++])], rest = [];
+      let pad = 0;
+      while (i < lines.length) {
+        const l = lines[i];
+        if (!l.trim()) {
+          let j = i; while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length && !mine(lines[j]) && indent(lines[j]) >= base + 2) { rest.push(""); i = j; continue; }
+          if (j < lines.length && mine(lines[j])) i = j; // puntos separados por una línea en blanco: la misma lista
+          break;
+        }
+        if (indent(l) < base + 2) break;
+        if (!pad) pad = indent(l);
+        if (isFence(l)) { // bloque de código dentro del punto: entero, hasta su cierre
+          rest.push(unindent(l, pad)); i++;
+          while (i < lines.length) { const c = lines[i++]; rest.push(unindent(c, pad)); if (/^\s*```\s*$/.test(c)) break; }
+          continue;
+        }
+        if (!rest.length && !isBlockStart(l)) head.push(l.trim()); else rest.push(unindent(l, pad));
+        i++;
+      }
+      items.push("<li>" + head.map(t => inline(esc(t))).join("<br>") + (rest.length ? blocks(rest, opt, depth + 1) : "") + "</li>");
+    }
+    const tag = ordered ? "ol" : "ul";
+    return { i, html: `<${tag}${ordered && first !== 1 ? ` start="${first}"` : ""}>` + items.join("") + `</${tag}>` };
+  }
+
+  function md(src, opt) { return blocks(String(src || "").replace(/\r\n/g, "\n").split("\n"), opt, 0); }
+
+  function blocks(lines, opt, depth) {
     const out = [];
     let i = 0;
     while (i < lines.length) {
@@ -95,19 +151,25 @@
           rows.map(r => "<tr>" + r.map(c => "<td>" + c + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>");
         continue;
       }
-      if (isUl(line) || isOl(line)) {
-        const ordered = isOl(line);
-        const items = [];
-        while (i < lines.length && (ordered ? isOl(lines[i]) : isUl(lines[i]))) {
-          items.push(inline(esc(lines[i].replace(ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/, ""))));
-          i++;
-          while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !isUl(lines[i]) && !isOl(lines[i])) {
-            items[items.length - 1] += "<br>" + inline(esc(lines[i].trim())); i++;
-          }
-        }
-        const tag = ordered ? "ol" : "ul";
-        out.push(`<${tag}>` + items.map(t => "<li>" + t + "</li>").join("") + `</${tag}>`);
+      if ((isUl(line) || isOl(line)) && depth < LIST_DEPTH) {
+        const r = list(lines, i, opt, depth);
+        out.push(r.html); i = r.i;
         continue;
+      }
+      if (isMath(line)) { // fórmula en su propio bloque (una o varias líneas)
+        const dollar = /^\s*\$\$/.test(line), end = dollar ? "$$" : "\\]";
+        const body = line.replace(/^\s*(\$\$|\\\[)/, "");
+        const buf = [];
+        let j = i, l = body, at = l.indexOf(end);
+        while (at < 0 && j + 1 < lines.length && j - i < 60) { buf.push(l); l = lines[++j]; at = l.indexOf(end); }
+        if (at >= 0) {
+          buf.push(l.slice(0, at));
+          const tail = l.slice(at + 2).trim();
+          out.push('<div class="mg-math-row">' + math(esc(buf.join("\n").trim()), true) + (tail ? inline(esc(tail)) : "") + "</div>");
+          i = j + 1;
+          continue;
+        }
+        if (!(opt && opt.final)) break; // aún la está escribiendo
       }
       if (/^>\s?/.test(line)) {
         const buf = [];

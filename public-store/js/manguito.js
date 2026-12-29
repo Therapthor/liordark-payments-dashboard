@@ -23,7 +23,7 @@
     convId: null,
     conversations: [],
     streaming: false,
-    controller: null,
+    run: null,        // respuesta que se está escribiendo en este chat
     pending: [],      // { key, url (vista previa), id (subida), loading }
     authed: false,
     allowed: false,
@@ -227,15 +227,17 @@
     tier.textContent = m.label || "";
     const answer = el.querySelector(".mg-answer");
     if (m.typing && !m.text) answer.innerHTML = loaderHtml() + (m.queued ? '<div class="mg-queued">⏳ En cola: empieza apenas termine tu respuesta anterior</div>' : "");
-    else answer.innerHTML = md(m.text, { final: !m.typing }) || "";
+    else answer.innerHTML = md(m.text, { final: !m.live }) || "";
+    if (m.wait) answer.insertAdjacentHTML("beforeend", `<div class="mg-wait">${esc(m.wait)}</div>`);
     if (m.status === "stopped") answer.insertAdjacentHTML("beforeend", '<div class="mg-note">Respuesta detenida.</div>');
     if (m.status === "error") {
       const buy = m.code && /^(no_balance|no_access)$/.test(m.code) && state.store && state.store.enabled;
       answer.insertAdjacentHTML("beforeend", `<div class="mg-note">${esc(m.error || "No se pudo responder. Intenta de nuevo.")}` +
-        (buy ? ` <button type="button" data-open-plans>${m.code === "no_access" ? "Ver paquetes" : "Recargar"}</button>` : "") + "</div>");
+        (buy ? ` <button type="button" data-open-plans>${m.code === "no_access" ? "Ver paquetes" : "Recargar"}</button>` : "") +
+        (m.retry && !m.typing ? ' <button type="button" data-retry>Reintentar</button>' : "") + "</div>");
     }
     const meta = el.querySelector(".mg-meta");
-    meta.innerHTML = !m.typing && m.text
+    meta.innerHTML = !m.typing && !m.live && m.text
       ? `<button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-share-msg>${IC.share}Compartir</button>` +
         (state.mode === "code" && window.MangoCode && window.MangoCode.extractFiles(m.text).length > 1 ? `<button class="mg-act" type="button" data-zip-msg>📦 Descargar proyecto</button>` : "")
       : "";
@@ -246,7 +248,7 @@
     if (force || t.scrollHeight - t.scrollTop - t.clientHeight < 160) t.scrollTop = t.scrollHeight;
   }
 
-  function renderMessages(list, conv) {
+  function renderMessages(list, conv, live) {
     const box = $("mg-messages");
     box.innerHTML = "";
     if (conv && conv.summary && conv.compacted > 0) {
@@ -255,7 +257,14 @@
       d.innerHTML = `<summary>📦 ${conv.compacted} mensaje(s) anteriores resumidos para ahorrar espacio</summary><div>${esc(conv.summary)}</div>`;
       box.appendChild(d);
     }
-    for (const m of list) box.appendChild(m.role === "user" ? userMessageEl(m) : assistantMessageEl(m));
+    list.forEach((m, i) => {
+      if (m.role === "user") { box.appendChild(userMessageEl(m)); return; }
+      const el = assistantMessageEl(i === list.length - 1 && m.status === "error" ? { ...m, retry: true } : m);
+      box.appendChild(el);
+    });
+    // El último mensaje se quedó sin respuesta (se reinició el servidor a la mitad): se puede reintentar.
+    const end = list[list.length - 1];
+    if (end && end.role === "user" && !live) box.appendChild(assistantMessageEl({ text: "", status: "error", retry: true, error: "La respuesta a este mensaje no llegó." }));
     $("mg-hello").hidden = list.length > 0 || !!(conv && conv.compacted > 0);
     $("mg-share").hidden = !state.convId;
     $("mg-chatmem-btn").hidden = !state.convId;
@@ -345,23 +354,27 @@
   }
 
   async function openConversation(id) {
-    if (state.streaming) return;
+    leaveRun();
     closeSide();
     showView("chat");
+    const turn = state.opening = {}; // si toca otro chat mientras carga, gana el último
     try {
       const data = await api("/conversations/" + id);
+      if (state.opening !== turn || state.streaming) return;
       state.convId = data.conversation.id;
       applyMode(data.conversation.mode === "code" ? "code" : "chat");
       $("mg-title").textContent = data.conversation.title || "Manguito Pro";
       state.serverFiles = Array.isArray(data.files) ? data.files : [];
-      renderMessages(data.messages || [], data.conversation);
+      renderMessages(data.messages || [], data.conversation, !!data.run);
       renderConversations();
       try { localStorage.setItem("mg_conv", String(state.convId)); } catch { /* sin storage */ }
+      if (data.run) resumeRun(data.run, data.messages || []);
     } catch (err) { toast(err.message); }
   }
 
   function newConversation() {
-    if (state.streaming) return;
+    leaveRun();
+    state.opening = null;
     state.convId = null;
     state.serverFiles = [];
     showView("chat");
@@ -907,9 +920,208 @@
     $("mg-stop").hidden = !on;
     updateSend();
   }
-  $("mg-stop").addEventListener("click", () => { if (state.controller) state.controller.abort(); });
+  // ── Una respuesta ──
+  // El servidor la termina aunque aquí se recargue, se cambie de app o se corte el
+  // internet: cada pedido lleva un id (rid) y con él se retoma lo que falta.
+  const newRid = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+  /** Espera, pero despierta antes si vuelve el internet, si vuelve a la página o si se detiene. */
+  const pause = (ms, signal) => new Promise(z => {
+    const go = () => {
+      clearTimeout(t); removeEventListener("online", go); document.removeEventListener("visibilitychange", go);
+      signal.removeEventListener("abort", go); z();
+    };
+    const t = setTimeout(go, ms);
+    addEventListener("online", go); document.addEventListener("visibilitychange", go); signal.addEventListener("abort", go);
+  });
+  const QUIET_MS = 45000; // el servidor da señales cada 15 s: más callado que esto = conexión muerta
 
-  $("mg-composer").addEventListener("submit", async e => {
+  $("mg-stop").addEventListener("click", () => {
+    const run = state.run;
+    if (!run) return;
+    run.stopped = true;
+    api("/chat/stop", { ...jsonBody("POST", { rid: run.rid }), keepalive: true }).catch(() => {});
+    run.controller.abort();
+  });
+
+  /** Cambia de chat sin cortar la respuesta: sigue escribiéndose y queda guardada en su chat. */
+  function leaveRun() {
+    const run = state.run;
+    if (!run) return;
+    run.left = true; state.run = null; // no se corta la conexión: así el pedido llega aunque recién salga
+    state.streamText = "";
+    setStreaming(false);
+  }
+
+  function startRun(rid, msg) {
+    const reply = assistantMessageEl({ text: "", typing: true });
+    $("mg-messages").appendChild(reply);
+    scrollToEnd(true);
+    let frame = 0, lastLive = 0;
+    const run = state.run = { rid, msg, reply, controller: new AbortController(), stopped: false, left: false, final: false };
+    run.paint = () => {
+      frame = 0;
+      if (run.left) return;
+      setAssistant(reply, msg); scrollToEnd(false);
+      if (state.mode === "code" && !run.final) { state.streamText = msg.text; const t = Date.now(); if (t - lastLive > 300) { lastLive = t; refreshFiles(); } }
+    };
+    run.schedule = () => { if (!frame && !run.left) frame = requestAnimationFrame(run.paint); };
+    run.cancel = () => { if (frame) cancelAnimationFrame(frame); frame = 0; };
+    setStreaming(true);
+    return run;
+  }
+
+  /** Ya se sabe en qué chat va (uno nuevo recién recibe su número). */
+  function setRunConversation(id, title) {
+    if (state.convId || !id) return;
+    state.convId = id;
+    try { localStorage.setItem("mg_conv", String(id)); } catch { /* sin storage */ }
+    loadConversations();
+    $("mg-title").textContent = (title || "Imagen").slice(0, 60);
+    $("mg-share").hidden = false;
+    $("mg-chatmem-btn").hidden = false;
+  }
+
+  /** Se perdió la conexión (o recargó): pregunta por la respuesta hasta que termine. */
+  async function followRun(run, title) {
+    const { msg } = run;
+    for (let fails = 0; !run.left && !run.stopped;) {
+      let r;
+      try { r = await api(`/chat/run/${run.rid}?from=${msg.text.length}`, { signal: run.controller.signal }); }
+      catch (err) {
+        if (run.left || run.stopped) return;
+        if (err.status && err.status < 500) throw err;
+        fails++;
+        msg.wait = "Sin conexión. Apenas vuelva tu internet, sigo aquí mismo.";
+        run.schedule();
+        await pause(Math.min(6000, 1500 * fails), run.controller.signal);
+        continue;
+      }
+      if (run.left || run.stopped) return;
+      fails = 0; msg.wait = "";
+      if (!r.found) {
+        if (run.got) { run.reload = true; return; } // terminó hace rato: está guardada en el chat
+        throw new Error("No se pudo enviar tu mensaje. Revisa tu internet y vuelve a intentar.");
+      }
+      run.got = true;
+      setRunConversation(r.conversationId, title);
+      msg.queued = r.queued;
+      if (r.label) msg.label = r.label;
+      if (r.text) { msg.text += r.text; msg.typing = false; }
+      if (!r.active) {
+        msg.typing = false; msg.queued = false; msg.status = r.status || "ok"; msg.id = r.messageId || undefined;
+        if (r.status === "error") msg.error = r.message;
+        return;
+      }
+      run.schedule();
+      await pause(1200, run.controller.signal);
+    }
+  }
+
+  async function readRun(run, payload, title) {
+    const { msg } = run;
+    const res = await fetch(API + "/chat", {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, rid: run.rid }),
+      signal: run.controller.signal,
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      const err = new Error(d.message || "No se pudo enviar. Intenta de nuevo.");
+      err.code = d.code || ""; err.status = res.status;
+      throw err;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", last = Date.now(), ended = false;
+    const watch = setInterval(() => { if (Date.now() - last > QUIET_MS) reader.cancel().catch(() => {}); }, 5000);
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        last = Date.now();
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          if (!line.trim() || run.left) continue;
+          let ev; try { ev = JSON.parse(line); } catch { continue; }
+          if (ev.type === "start") { run.got = true; setRunConversation(ev.conversationId, title); } // el servidor ya lo tiene
+          else if (ev.type === "meta") { msg.label = ev.label; msg.queued = false; setRunConversation(ev.conversationId, title); run.schedule(); }
+          else if (ev.type === "queued") { msg.queued = true; run.schedule(); }
+          else if (ev.type === "text") { msg.text += ev.text; msg.typing = false; msg.queued = false; run.schedule(); }
+          else if (ev.type === "done") {
+            ended = true;
+            msg.typing = false; msg.queued = false; msg.status = ev.status; msg.id = ev.messageId || undefined;
+            if (ev.status === "error") msg.error = ev.message;
+          }
+        }
+      }
+    } finally { clearInterval(watch); }
+    return ended;
+  }
+
+  /** payload = pedido nuevo · null = retomar uno en curso (run.rid). */
+  async function playRun(run, payload, title) {
+    const { msg } = run;
+    try {
+      let ended = false;
+      if (payload) {
+        try { ended = await readRun(run, payload, title); }
+        catch (err) { if (run.left || run.stopped || (err.status && err.code !== "running")) throw err; }
+      }
+      if (!ended && !run.left && !run.stopped) await followRun(run, title);
+    } catch (err) {
+      if (err.code === "answered") run.reload = true; // ya tenía respuesta (otra pestaña)
+      else if (!run.left && !run.stopped) { msg.status = "error"; msg.error = err.message; msg.code = err.code || ""; }
+    }
+    if (run.left) return; // está mirando otro chat; esta quedó guardada en el suyo
+    msg.typing = false; msg.live = false; msg.queued = false; msg.wait = "";
+    if (run.stopped) msg.status = "stopped";
+    if (msg.status === "error") {
+      msg.retry = !/^(no_balance|no_access|images_only)$/.test(msg.code || "");
+      run.reply._payload = payload || { conversationId: state.convId };
+    }
+    run.final = true;
+    run.cancel();
+    state.run = null;
+    state.streamText = "";
+    setStreaming(false);
+    run.paint();
+    refreshFiles(true);
+    loadConversations();
+    refreshMeter();
+    if (run.reload && state.convId) { openConversation(state.convId); return; }
+    if (msg.status === "ok" && run.creates && window.MangoMedia && window.MangoMedia.fromAnswer) window.MangoMedia.fromAnswer(msg.text, title);
+  }
+
+  function sendRun(payload, title) {
+    const rid = newRid();
+    try { sessionStorage.setItem("mg_rid", rid); } catch { /* sin storage */ }
+    const run = startRun(rid, { text: "", typing: true, live: true, label: "", status: "ok" });
+    run.creates = true; run.got = false;
+    return playRun(run, payload, title);
+  }
+
+  /** Abrió el chat y su respuesta todavía se está escribiendo. */
+  function resumeRun(rid, list) {
+    const run = startRun(rid, { text: "", typing: true, live: true, label: "", status: "ok" });
+    // Si pidió una imagen, la crea solo la pestaña que lo envió (no dos a la vez).
+    try { run.creates = sessionStorage.getItem("mg_rid") === rid; } catch { run.creates = false; }
+    run.got = true;
+    const user = [...list].reverse().find(m => m.role === "user");
+    playRun(run, null, user ? user.text : "");
+  }
+
+  $("mg-messages").addEventListener("click", e => {
+    const b = e.target.closest("[data-retry]");
+    if (!b || state.streaming) return;
+    const el = b.closest(".mg-msg"), payload = el._payload || { conversationId: state.convId };
+    el.remove();
+    sendRun({ ...payload, conversationId: state.convId, retry: true, fast: fastActive() || undefined }, payload.text || "");
+  });
+
+  $("mg-composer").addEventListener("submit", e => {
     e.preventDefault();
     if (state.streaming) return;
     const text = input.value.trim();
@@ -929,81 +1141,9 @@
       : { kind: p.docKind, name: p.name, bytes: p.bytes });
     $("mg-hello").hidden = true;
     $("mg-messages").appendChild(userMessageEl({ text, images: imgs.map(p => p.url), files: shownFiles }));
-    const reply = assistantMessageEl({ text: "", typing: true });
-    $("mg-messages").appendChild(reply);
-    scrollToEnd(true);
     input.value = ""; autosize();
     state.pending = []; renderThumbs();
-
-    const msg = { text: "", typing: true, label: "", status: "ok" };
-    let frame = 0, lastLive = 0;
-    const paint = () => { frame = 0; setAssistant(reply, msg); scrollToEnd(false); if (state.mode === "code") { state.streamText = msg.text; const t = Date.now(); if (t - lastLive > 300) { lastLive = t; refreshFiles(); } } };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
-
-    setStreaming(true);
-    state.controller = new AbortController();
-    try {
-      const res = await fetch(API + "/chat", {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }),
-        signal: state.controller.signal,
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        const err = new Error(d.message || "No se pudo enviar. Intenta de nuevo.");
-        err.code = d.code || "";
-        throw err;
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
-          if (!line.trim()) continue;
-          let ev; try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.type === "meta") {
-            msg.label = ev.label; msg.queued = false;
-            if (!state.convId) {
-              state.convId = ev.conversationId;
-              try { localStorage.setItem("mg_conv", String(state.convId)); } catch { /* sin storage */ }
-              loadConversations();
-              $("mg-title").textContent = (text || "Imagen").slice(0, 60);
-              $("mg-share").hidden = false;
-              $("mg-chatmem-btn").hidden = false;
-            }
-            schedule();
-          } else if (ev.type === "queued") {
-            msg.queued = true; schedule();
-          } else if (ev.type === "text") {
-            msg.text += ev.text; msg.typing = false; msg.queued = false; schedule();
-          } else if (ev.type === "done") {
-            msg.typing = false; msg.queued = false; msg.status = ev.status; msg.id = ev.messageId;
-            if (ev.status === "error") msg.error = ev.message;
-          }
-        }
-      }
-      if (msg.typing) { msg.typing = false; }
-      if (msg.status !== "error" && window.MangoMedia && window.MangoMedia.fromAnswer) window.MangoMedia.fromAnswer(msg.text, text);
-    } catch (err) {
-      msg.typing = false;
-      if (err.name === "AbortError") msg.status = "stopped";
-      else { msg.status = "error"; msg.error = err.message; msg.code = err.code || ""; }
-    } finally {
-      state.controller = null;
-      setStreaming(false);
-      state.streamText = "";
-      if (frame) cancelAnimationFrame(frame);
-      paint();
-      refreshFiles(true);
-      loadConversations();
-      refreshMeter();
-    }
+    sendRun({ conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }, text);
   });
 
   // ── Saldo: medidor de la barra lateral y avisos ──

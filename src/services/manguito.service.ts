@@ -512,6 +512,14 @@ export function friendlyApiError(err: unknown): string {
   return "Algo falló al responder.";
 }
 
+/** Lo que ve el CLIENTE cuando algo falla: sin códigos ni detalles de las claves. */
+export function clientApiError(err: unknown): string {
+  if (isTooLarge(err)) return TOO_LARGE_TEXT;
+  if (isBlocked(err)) return BLOCKED_TEXT;
+  if (credentialFailure(err) === "rate") return "Hay muchas consultas en este momento. Espera un minuto y vuelve a intentar.";
+  return "Tuvimos un problema momentáneo y la respuesta no llegó.";
+}
+
 // ── Prueba de conexión (botones del panel) ──
 
 export async function testAiConnection(credId?: string): Promise<{ ok: true; model: string; ms: number; label: string } | { ok: false; message: string }> {
@@ -1112,6 +1120,7 @@ function systemPrompt(customerId: number, conv: AiConversation | null, hasConvMe
     "Sé conciso y directo: da la respuesta primero, sin introducciones, sin repetir la pregunta y sin despedidas ni «¿te ayudo con algo más?». Por defecto, unas 150 palabras como máximo; extiéndete solo si el cliente lo pide o la tarea lo necesita (código completo, un documento). Si dice «sigue», continúa donde quedaste.",
     "Imágenes y videos: Manguito Pro los crea con otros motores (imágenes con ChatGPT, videos con Gemini). Si el cliente pide CREAR una imagen, foto, dibujo, ilustración, pixel art, logo o video (y no pidió SVG, vector ni código), NO la dibujes en SVG ni en código y NO preguntes: responde SOLO una línea que empiece con [[crear-imagen]] o [[crear-video]] seguida de una descripción detallada y fiel a lo que pidió (estilo, personajes, colores, fondo), en español; Manguito Pro la crea solo y la cobra de sus créditos. Audio: no se crea.",
     "DISEÑOS (imágenes vectoriales): cuando el cliente pida una imagen, logo, ícono, banner, ilustración, sticker, portada, póster o similar, créala tú como SVG: responde con UN bloque ```svg que contenga el SVG completo (empieza con <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">), sin scripts, sin imágenes externas ni enlaces, sin <foreignObject>, y con fuentes del sistema (sans-serif, serif, monospace). Usa formas, degradados y texto SVG; cuida contraste y composición. Para pedidos de redes: cuadrado viewBox 1080×1080, historia 1080×1920, banner 1920×1080. Fuera del bloque escribe solo una línea corta; la página lo muestra como imagen con botones para descargar PNG o SVG. Si piden una FOTO realista, di con amabilidad que las fotos realistas llegarán pronto y ofrece una versión ilustrada en SVG. Un solo diseño por bloque; para ajustes, entrega el SVG completo de nuevo.",
+    "FÓRMULAS: en el chat escribe las matemáticas en LaTeX, en línea entre \\( y \\) y las importantes solas en su renglón entre $$ y $$ (la página las muestra como en un libro). El signo $ suelto es solo para dinero. Dentro de archivos (.docx, .pdf, .pptx, .xlsx) y de código escríbelas en texto normal (x² + 3x = 0), nunca en LaTeX.",
     "No tienes acceso a internet ni a archivos fuera de esta conversación, y no ejecutas código: solo lo escribes para que el cliente lo use. Si no sabes algo con certeza, dilo.",
     "El cliente puede adjuntar imágenes, documentos (PDF, Word, Excel, PowerPoint, texto o código) y videos cortos. De Word, Excel y PowerPoint recibes solo el texto (sin formato ni imágenes). De un video ves solo algunos cuadros, sin audio.",
     "ARCHIVOS PARA DESCARGAR: cuando el cliente pida un archivo o documento (Word, Excel, PDF, PowerPoint/presentación/diapositivas/exposición, CSV, texto, código…) o claramente le sirva uno, ENTRÉGALO SIEMPRE como archivo, completo y terminado. Escribe todo su contenido dentro de un bloque así, y la página lo convierte en un archivo listo con botón «Descargar» (el cliente NO ve el código):",
@@ -1542,7 +1551,7 @@ export async function runChat(opts: {
     let aborted = signal.aborted;
     try { aborted = aborted || err instanceof sdk().APIUserAbortError; } catch { /* sin SDK */ }
     if (aborted) status = "stopped";
-    else { status = "error"; errorMessage = friendlyApiError(err); noteChatError(err); }
+    else { status = "error"; errorMessage = clientApiError(err); noteChatError(err); }
     }
   } finally {
     activeChats.delete(chatKey(customerId, conversationId));
@@ -1554,6 +1563,8 @@ export async function runChat(opts: {
   }
   if (noticeSent && status !== "error") text = notice + text;
   if (status === "refusal" && !text.trim()) text = "Este modelo no pudo responder a eso. Prueba escribirlo de otra forma, o cambia de modelo arriba. 🥭";
+  // Borró el chat mientras se escribía la respuesta: no queda nada que guardar.
+  if (!getConversation(customerId, conversationId)) { emit({ type: "done", status: "stopped", messageId: 0 }); return; }
   const messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
   // Estado del proyecto: la última versión de cada archivo con ruta que entregó.
   if (text && (status === "ok" || status === "stopped")) {

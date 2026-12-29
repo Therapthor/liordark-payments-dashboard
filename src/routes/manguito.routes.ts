@@ -4,13 +4,13 @@ import path from "path";
 import { Router } from "express";
 import multer from "multer";
 import {
-  addMessage, createConversation, deleteConversation, deleteUploadRows, getConversation, getUpload,
+  addMessage, deleteMessage, createConversation, deleteConversation, deleteUploadRows, getConversation, getUpload,
   listConversations, listMessages, saveUpload, touchConversation, deleteAllConversations, deleteAllShares,
   recentUploadBytes, wallet, countConversations, getConvMemory, type AiFile, type UploadKind,
 } from "../db/manguito.repository";
 import {
   TIERS, UPLOAD_DIR, chatGate, chatQueueFull, acquireChatSlot, isAiConfigured, newUploadId, runChat, uploadPath,
-  getMemory, clearMemory, getConversationMemoryView, getConversationFiles, compactMemory, isChatBusy, friendlyApiError, modelChoicesView, setModelChoice, isImagesOnly, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
+  getMemory, clearMemory, getConversationMemoryView, getConversationFiles, compactMemory, isChatBusy, clientApiError, modelChoicesView, setModelChoice, isImagesOnly, customerMeter, hasAiAccess, publicStoreInfo, startAiPurchase, aiPurchaseStatus, lapsedInfo,
   type ChatEvent, type Tier,
 } from "../services/manguito.service";
 import { createShareFor, mySharesView, removeShare, continueShare, SHARE_TOKEN_RE } from "../services/manguito-share.service";
@@ -155,7 +155,7 @@ router.post("/conversations/:id/compact", async (req, res) => {
     if (!ok) { res.status(502).json({ message: "No se pudo compactar ahora. Inténtalo de nuevo en un momento." }); return; }
     res.json({ ok: true, ...getConversationMemoryView(customerId, id) });
   } catch (err) {
-    res.status(502).json({ message: friendlyApiError(err) });
+    res.status(502).json({ message: clientApiError(err) });
   }
 });
 
@@ -163,7 +163,9 @@ router.get("/conversations/:id", (req, res) => {
   const conv = getConversation(customerOf(req)!.id, Number(req.params.id));
   if (!conv) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
   res.setHeader("Cache-Control", "no-store");
+  const live = activeRun(customerOf(req)!.id, conv.id);
   res.json({
+    run: live ? live.rid : null, // respuesta que se está escribiendo ahora mismo
     conversation: { id: conv.id, title: conv.title, summary: conv.summary || (conv.compacted > 0 && getConvMemory(conv.id)?.memory ? "El detalle de los mensajes anteriores está en la 🧠 Memoria de este chat." : ""), compacted: conv.compacted, mode: conv.mode },
     // Estado del proyecto guardado en el servidor (los mensajes viejos pueden haberse limpiado).
     files: getConversationFiles(customerOf(req)!.id, conv.id).filter(f => f.code.length <= 120_000),
@@ -180,6 +182,7 @@ router.get("/conversations/:id", (req, res) => {
 // Borrar todo el historial de golpe (y, si lo pide, la memoria y sus links).
 router.delete("/conversations", (req, res) => {
   const customerId = customerOf(req)!.id;
+  stopRuns(customerId);
   const images = deleteAllConversations(customerId);
   for (const id of images) {
     const up = getUpload(id);
@@ -214,6 +217,7 @@ router.post("/shares/:token/continue", (req, res) => {
 });
 
 router.delete("/conversations/:id", (req, res) => {
+  stopRuns(customerOf(req)!.id, Number(req.params.id));
   const images = deleteConversation(customerOf(req)!.id, Number(req.params.id));
   if (!images) { res.status(404).json({ message: "Conversación no encontrada." }); return; }
   for (const id of images) {
@@ -342,13 +346,62 @@ router.get("/uploads/:id", (req, res) => {
   res.sendFile(uploadPath(id, up.mediaType), (e: any) => { if (e && !res.headersSent) res.status(404).end(); });
 });
 
+// ── Respuestas en curso ──
+// La respuesta sigue escribiéndose aunque el cliente recargue, cambie de app o se
+// le corte el internet: cada pedido trae un id (rid) y la página lo retoma con
+// GET /chat/run/:rid. Solo se corta con «Detener» (POST /chat/stop).
+type Run = {
+  rid: string; customerId: number; conversationId: number; controller: AbortController; text: string; label: string;
+  queued: boolean; active: boolean; status: string; message: string; messageId: number; endedAt: number;
+};
+const RID_RE = /^[a-f0-9]{32}$/;
+const RUN_KEEP_MS = 30 * 60e3;
+const runs = new Map<string, Run>();
+const runKey = (customerId: number, rid: string) => `${customerId}:${rid}`;
+const pruneRuns = () => { for (const [k, r] of runs) if (!r.active && Date.now() - r.endedAt > RUN_KEEP_MS) runs.delete(k); };
+function activeRun(customerId: number, conversationId: number): Run | null {
+  let last: Run | null = null;
+  for (const r of runs.values()) {
+    if (!r.active || r.customerId !== customerId || r.conversationId !== conversationId) continue;
+    if (!r.queued) return r;
+    last ??= r;
+  }
+  return last;
+}
+function stopRuns(customerId: number, conversationId?: number): void {
+  for (const r of runs.values()) if (r.active && r.customerId === customerId && (conversationId === undefined || r.conversationId === conversationId)) r.controller.abort();
+}
+
+router.get("/chat/run/:rid", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const r = runs.get(runKey(customerOf(req)!.id, String(req.params.rid)));
+  if (!r) { res.json({ found: false }); return; }
+  const from = Math.max(0, Math.floor(Number(req.query.from) || 0));
+  res.json({
+    found: true, active: r.active, queued: r.queued, conversationId: r.conversationId, label: r.label,
+    text: r.text.slice(from), status: r.status, message: r.message, messageId: r.messageId,
+  });
+});
+
+router.post("/chat/stop", (req, res) => {
+  const r = runs.get(runKey(customerOf(req)!.id, String(req.body?.rid ?? "")));
+  if (r?.active) r.controller.abort();
+  res.json({ ok: true });
+});
+
 // POST /api/store/ai/chat — { conversationId?, text, images: [ids], docs: [ids],
 //   video: { name, bytes, duration, frames: [ids] } }.
 // Responde en líneas JSON (una por evento) a medida que escribe.
 router.post("/chat", async (req, res) => {
   const customer = customerOf(req)!;
-  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
-  const images: string[] = Array.isArray(req.body?.images) ? req.body.images.map(String).slice(0, MAX_IMAGES + 1) : [];
+  let text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  const rid = RID_RE.test(String(req.body?.rid ?? "")) ? String(req.body.rid) : "";
+  if (rid && runs.has(runKey(customer.id, rid))) { res.status(409).json({ message: "Ese mensaje ya se está respondiendo.", code: "running" }); return; }
+  // «Reintentar»: si el mensaje ya quedó guardado sin respuesta (o con una fallida), se
+  // usa ese mismo en vez de guardarlo dos veces. Si no llegó a guardarse, sigue como nuevo.
+  const again = req.body?.retry === true ? pendingMessage(customer.id, Number(req.body?.conversationId), typeof req.body?.text === "string" ? text : null) : null;
+  if (req.body?.retry === true && typeof req.body?.text !== "string" && !again) { res.status(409).json({ message: "Ese mensaje ya tiene respuesta. Recarga la página.", code: "answered" }); return; }
+  let images: string[] = again ? [] : Array.isArray(req.body?.images) ? req.body.images.map(String).slice(0, MAX_IMAGES + 1) : [];
   if (text.length > MAX_TEXT) { res.status(400).json({ message: "El mensaje es muy largo (máx. 100 000 caracteres)." }); return; }
   if (images.length > MAX_IMAGES) { res.status(400).json({ message: `Máximo ${MAX_IMAGES} imágenes por mensaje.` }); return; }
   const own = (id: string, kinds: UploadKind[]) => {
@@ -358,8 +411,8 @@ router.post("/chat", async (req, res) => {
   for (const id of images) {
     if (!own(id, ["image"])) { res.status(400).json({ message: "Una de las imágenes ya no está disponible." }); return; }
   }
-  const files: AiFile[] = [];
-  const docIds: string[] = Array.isArray(req.body?.docs) ? req.body.docs.map(String).slice(0, MAX_DOCS + 1) : [];
+  let files: AiFile[] = [];
+  const docIds: string[] = !again && Array.isArray(req.body?.docs) ? req.body.docs.map(String).slice(0, MAX_DOCS + 1) : [];
   if (docIds.length > MAX_DOCS) { res.status(400).json({ message: `Máximo ${MAX_DOCS} documentos por mensaje.` }); return; }
   let pdfBytes = 0;
   for (const id of docIds) {
@@ -369,7 +422,7 @@ router.post("/chat", async (req, res) => {
     files.push({ kind: up.kind as "pdf" | "text", id, name: up.name || (up.kind === "pdf" ? "documento.pdf" : "documento.txt"), bytes: up.bytes });
   }
   // PDF leído en el navegador: pdfs = [{ doc: id del texto, pages: [{ id, n }] }]
-  const pdfs: any[] = Array.isArray(req.body?.pdfs) ? req.body.pdfs.slice(0, MAX_DOCS) : [];
+  const pdfs: any[] = !again && Array.isArray(req.body?.pdfs) ? req.body.pdfs.slice(0, MAX_DOCS) : [];
   for (const g of pdfs) {
     const f = files.find(x => x.kind === "text" && x.id === String(g?.doc));
     const pages: { id: string; n: number }[] = Array.isArray(g?.pages) ? g.pages.slice(0, MAX_PDF_PAGES_SHOWN + 1).map((q: any) => ({ id: String(q?.id), n: Math.floor(Number(q?.n)) })) : [];
@@ -380,13 +433,14 @@ router.post("/chat", async (req, res) => {
     if (pages.length) f.pages = pages;
   }
   if (pdfBytes > MAX_PDF_BYTES_PER_MESSAGE) { res.status(400).json({ message: "Los PDF de un mensaje suman más de 15 MB. Envíalos por separado." }); return; }
-  const v = req.body?.video;
+  const v = again ? null : req.body?.video;
   if (v && typeof v === "object") {
     const frames: string[] = Array.isArray(v.frames) ? v.frames.map(String).slice(0, MAX_FRAMES + 1) : [];
     const bytes = Number(v.bytes) || 0, duration = Number(v.duration) || 0;
     if (!frames.length || frames.length > MAX_FRAMES || frames.some(id => !own(id, ["frame"]))) { res.status(400).json({ message: "El video ya no está disponible. Vuelve a adjuntarlo." }); return; }
     files.push({ kind: "video", name: cleanName(v.name) || "video", bytes, duration: Math.max(0, Math.min(duration, 6 * 3600)), frames });
   }
+  if (again) { text = again.user.text; images = again.user.images; files = again.user.files; }
   if (!text && !images.length && !files.length) { res.status(400).json({ message: "Escribe un mensaje." }); return; }
   const gate0 = chatGate(customer.id, Number(req.body?.conversationId) || undefined);
   if (!gate0.ok) { res.status(gate0.status).json({ message: gate0.message, code: gate0.code || "" }); return; }
@@ -403,31 +457,70 @@ router.post("/chat", async (req, res) => {
   res.flushHeaders();
 
   const controller = new AbortController();
-  res.on("close", () => { if (!res.writableEnded) controller.abort(); });
-  const emit = (e: ChatEvent) => { if (!res.writableEnded) res.write(JSON.stringify(e) + "\n"); };
+  // Con rid, si se corta la conexión la respuesta sigue; sin rid (página abierta desde antes), se detiene.
+  res.on("close", () => { if (!res.writableEnded && !rid) controller.abort(); });
+  const send = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + "\n"); };
+  const run: Run = {
+    rid, customerId: customer.id, conversationId: conv.id, controller, text: "", label: "",
+    queued: false, active: true, status: "", message: "", messageId: 0, endedAt: 0,
+  };
+  pruneRuns();
+  if (rid) runs.set(runKey(customer.id, rid), run);
+  const endRun = () => {
+    if (!run.active) return;
+    run.active = false; run.queued = false; run.endedAt = Date.now();
+    run.status ||= controller.signal.aborted ? "stopped" : "error";
+  };
+  const emit = (e: ChatEvent) => {
+    if (e.type === "text") run.text += e.text;
+    else if (e.type === "meta") { run.label = e.label; run.queued = false; }
+    else if (e.type === "queued") run.queued = true;
+    else { run.status = e.status; run.message = e.message || ""; run.messageId = e.messageId; endRun(); }
+    send(e);
+  };
+  if (rid) send({ type: "start", conversationId: conv.id });
   // Latido cada 15 s: mientras el modelo piensa o lee archivos grandes no sale
   // texto, y nginx corta una conexión callada a los 60 s («se traba»).
-  const beat = setInterval(() => { if (!res.writableEnded) res.write("{\"type\":\"ping\"}\n"); }, 15_000);
+  const beat = setInterval(() => send({ type: "ping" }), 15_000);
   res.on("close", () => clearInterval(beat));
   res.on("finish", () => clearInterval(beat));
 
   // Una respuesta a la vez por cliente: si hay otra en curso, este mensaje espera su turno.
   const release = await acquireChatSlot(customer.id, controller.signal, position => emit({ type: "queued", position }));
-  if (!release) { clearInterval(beat); if (!res.writableEnded) res.end(); return; }
+  if (!release) { endRun(); clearInterval(beat); if (!res.writableEnded) res.end(); return; }
   try {
     // El saldo se revisa de nuevo: la respuesta anterior pudo gastar los créditos.
     const gate = chatGate(customer.id, conv.id);
     if (!gate.ok) { emit({ type: "done", status: "error", messageId: 0, message: gate.message }); clearInterval(beat); if (!res.writableEnded) res.end(); release(); return; }
     const prev = listMessages(conv.id).filter(m => m.role === "assistant" && m.tier).pop();
-    addMessage({ conversationId: conv.id, role: "user", text, images, files });
+    // El turno pudo tardar: se vuelve a mirar que siga sin respuesta y que el chat exista.
+    if (!getConversation(customer.id, conv.id)) { emit({ type: "done", status: "stopped", messageId: 0 }); return; }
+    const still = again ? pendingMessage(customer.id, conv.id, text) : null;
+    if (still) { for (const m of still.failed) deleteMessage(conv.id, m.id); }
+    else addMessage({ conversationId: conv.id, role: "user", text, images, files });
     touchConversation(conv.id);
     await runChat({
       customerId: customer.id, conversationId: conv.id, text, imageCount: images.length + files.length, source: gate.source,
       prevTier: (prev?.tier as Tier) || null, signal: controller.signal, emit, fast: req.body?.fast === true, release,
     });
     touchConversation(conv.id);
-  } finally { release(); }
-  if (!res.writableEnded) res.end();
+  } catch (err) {
+    console.error("⚠️ Manguito Pro: falló una respuesta:", (err as Error)?.message);
+    if (run.active) emit({ type: "done", status: "error", messageId: 0, message: clientApiError(err) });
+  } finally {
+    endRun(); release(); clearInterval(beat);
+    if (!res.writableEnded) res.end();
+  }
 });
+
+/** Último mensaje del cliente que se quedó sin respuesta (o con una que falló). */
+function pendingMessage(customerId: number, conversationId: number, text: string | null) {
+  const conv = conversationId ? getConversation(customerId, conversationId) : null;
+  if (!conv) return null;
+  const list = listMessages(conv.id), failed: typeof list = [];
+  while (list.length && list[list.length - 1]!.role === "assistant" && list[list.length - 1]!.status === "error") failed.push(list.pop()!);
+  const user = list.pop();
+  return user && user.role === "user" && (text === null || user.text === text) ? { user, failed } : null;
+}
 
 export default router;

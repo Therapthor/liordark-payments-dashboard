@@ -314,6 +314,11 @@ export function addMessage(m: {
   return Number(r.lastInsertRowid);
 }
 
+/** Quita una respuesta que falló (al reintentar). */
+export function deleteMessage(conversationId: number, id: number): void {
+  db.prepare(`DELETE FROM ai_messages WHERE id = ? AND conversation_id = ?`).run(id, conversationId);
+}
+
 /** Guarda el resumen de los archivos de un mensaje (para no volver a leerlos). */
 export function setMessageDigest(messageId: number, digest: string): void {
   db.prepare(`UPDATE ai_messages SET digest = ? WHERE id = ?`).run(digest, messageId);
