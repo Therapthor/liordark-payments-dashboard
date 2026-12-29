@@ -119,6 +119,7 @@
     share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>',
     trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
     up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11v9H4v-9zM7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9H19a2 2 0 0 1 2 2.4l-1.3 7A2 2 0 0 1 17.7 20H7"/></svg>',
+    again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></svg>',
     pen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   };
 
@@ -207,8 +208,9 @@
     el.innerHTML = (imgs ? `<div class="mg-msg-imgs">${imgs}</div>` : "") +
       (files ? `<div class="mg-msg-files">${files}</div>` : "") +
       (m.text ? `<div class="mg-bubble">${esc(m.text)}</div>` : "") +
-      (m.text ? `<div class="mg-meta"><button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button></div>` : "");
+      (m.text ? `<div class="mg-meta"><button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-edit>${IC.pen}Editar</button></div>` : "");
     el._raw = m.text || "";
+    if (m.id) el.dataset.id = m.id;
     return el;
   }
 
@@ -233,14 +235,37 @@
     catch (err) { paint(on ? Number(btn.dataset.rate) : 0); toast(err.message); }
   }
 
+  // ‹ 2 de 2 › entre las versiones de una respuesta, y de dónde salió la información.
+  const verHtml = m => !(m.versions > 1) ? "" : `<span class="mg-ver"><button type="button" data-ver="${m.version - 1}" aria-label="Respuesta anterior"${m.version > 0 ? "" : " disabled"}>‹</button>` +
+    `<span>${m.version + 1} de ${m.versions}</span><button type="button" data-ver="${m.version + 1}" aria-label="Respuesta siguiente"${m.version < m.versions - 1 ? "" : " disabled"}>›</button></span>`;
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+  const srcHtml = m => {
+    const list = (m.sources || []).filter(s => /^https?:\/\//i.test(s.url) && host(s.url));
+    return !list.length ? "" : `<div class="mg-src"><b>🌐 Fuentes</b>${list.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer nofollow" title="${esc(s.title || s.url)}">${esc(host(s.url))}</a>`).join("")}</div>`;
+  };
+  /** «Editar» y «Otra respuesta» solo van en el último intercambio (y no en imágenes o videos creados). */
+  function markLast() {
+    const all = [...$("mg-messages").querySelectorAll(".mg-msg")], last = all[all.length - 1];
+    const reply = last && last.classList.contains("assistant") ? last : null, user = reply ? all[all.length - 2] : last;
+    const media = !!reply && /\[\[mgmedia:/.test(reply._raw || "");
+    all.forEach(el => {
+      const e = el.querySelector("[data-edit]"), a = el.querySelector("[data-again]");
+      if (e) e.hidden = el !== user || !el.dataset.id || media || state.streaming;
+      if (a) a.hidden = el !== reply || !el.dataset.id || media || state.streaming || !user || !user.classList.contains("user");
+    });
+  }
+
+  new MutationObserver(markLast).observe($("mg-messages"), { childList: true });
+
   function setAssistant(el, m) {
     el._raw = m.text || "";
+    el._m = m;
     if (m.id) el.dataset.id = m.id;
     const tier = el.querySelector(".mg-tier");
     tier.hidden = !m.label;
     tier.textContent = m.label || "";
     const answer = el.querySelector(".mg-answer");
-    if (m.typing && !m.text) answer.innerHTML = loaderHtml() + (m.queued ? '<div class="mg-queued">⏳ En cola: empieza apenas termine tu respuesta anterior</div>' : "");
+    if (m.typing && !m.text) answer.innerHTML = loaderHtml() + (m.web ? '<div class="mg-queued">🌐 Buscando en internet…</div>' : "") + (m.queued ? '<div class="mg-queued">⏳ En cola: empieza apenas termine tu respuesta anterior</div>' : "");
     else answer.innerHTML = md(m.text, { final: !m.live }) || "";
     if (m.wait) answer.insertAdjacentHTML("beforeend", `<div class="mg-wait">${esc(m.wait)}</div>`);
     if (m.status === "stopped") answer.insertAdjacentHTML("beforeend", '<div class="mg-note">Respuesta detenida.</div>');
@@ -250,9 +275,11 @@
         (buy ? ` <button type="button" data-open-plans>${m.code === "no_access" ? "Ver paquetes" : "Recargar"}</button>` : "") +
         (m.retry && !m.typing ? ' <button type="button" data-retry>Reintentar</button>' : "") + "</div>");
     }
+    if (!m.typing && !m.live && m.text) answer.insertAdjacentHTML("beforeend", srcHtml(m));
     const meta = el.querySelector(".mg-meta");
     meta.innerHTML = !m.typing && !m.live && m.text
-      ? `<button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-share-msg>${IC.share}Compartir</button>` +
+      ? verHtml(m) + `<button class="mg-act" type="button" data-copy>${IC.copy}Copiar</button><button class="mg-act" type="button" data-share-msg>${IC.share}Compartir</button>` +
+        (m.id && m.status !== "error" ? `<button class="mg-act" type="button" data-again hidden title="Responde lo mismo de otra forma. Se cobra como una respuesta normal.">${IC.again}Otra respuesta</button>` : "") +
         (state.mode === "code" && window.MangoCode && window.MangoCode.extractFiles(m.text).length > 1 ? `<button class="mg-act" type="button" data-zip-msg>📦 Descargar proyecto</button>` : "") + rateHtml(m) + costHtml(m)
       : "";
   }
@@ -282,6 +309,7 @@
     $("mg-hello").hidden = list.length > 0 || !!(conv && conv.compacted > 0);
     $("mg-share").hidden = !state.convId;
     $("mg-chatmem-btn").hidden = !state.convId;
+    if (!live) markLast();
     scrollToEnd(true);
     refreshFiles();
   }
@@ -329,6 +357,12 @@
     if (btn) { copyText(btn.closest(".mg-msg")._raw || ""); return; }
     const sh = e.target.closest("[data-share-msg]");
     if (sh) { openShare(sh.closest(".mg-msg")); return; }
+    const ver = e.target.closest("[data-ver]");
+    if (ver) { showVersion(ver.closest(".mg-msg"), Number(ver.dataset.ver)); return; }
+    const again = e.target.closest("[data-again]");
+    if (again) { otherAnswer(again.closest(".mg-msg")); return; }
+    const ed = e.target.closest("[data-edit]");
+    if (ed) { editMessage(ed.closest(".mg-msg")); return; }
     const rt = e.target.closest("[data-rate]");
     if (rt) { rate(rt); return; }
     if (e.target.closest("[data-open-plans]")) { showPlans(true); return; }
@@ -408,7 +442,7 @@
       renderMessages(data.messages || [], data.conversation, !!data.run);
       renderConversations();
       try { localStorage.setItem("mg_conv", String(state.convId)); } catch { /* sin storage */ }
-      if (data.run) resumeRun(data.run, data.messages || []);
+      if (data.run) resumeRun(data.run, data.messages || [], data.replacing);
     } catch (err) { toast(err.message); }
   }
 
@@ -949,6 +983,7 @@
     setPop(plusBtn, plusMenu, false);
     const k = it.dataset.plus;
     if (k === "file") $("mg-file").click();
+    else if (k === "web") { setWeb(!state.web); if (state.web) input.focus(); }
     else if (k === "image" || k === "video") { const src = $(k === "image" ? "mgm-img" : "mgm-vid"); if (src && !src.disabled) src.click(); }
   });
   document.addEventListener("click", e => {
@@ -957,8 +992,24 @@
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape") { setPop(moreBtn, moreMenu, false); setPop(plusBtn, plusMenu, false); } });
 
+  // 🌐 Buscar en internet: para el próximo mensaje (si hace falta, Manguito también busca solo).
+  function setWeb(on) {
+    state.web = !!on && state.webPrice > 0;
+    $("mg-web").hidden = !state.web;
+    plusMenu.querySelector('[data-plus="web"]').setAttribute("aria-checked", String(state.web));
+  }
+  $("mg-web").addEventListener("click", () => setWeb(false));
+  function setWebPrice(v) {
+    state.webPrice = Number(v) || 0;
+    const it = plusMenu.querySelector('[data-plus="web"]');
+    it.hidden = !(state.webPrice > 0);
+    it.title = `S/ ${state.webPrice.toFixed(2)} por búsqueda. Si no encuentra nada, no se cobra.`;
+    it.querySelector("span").innerHTML = `Buscar en internet <small>S/ ${state.webPrice.toFixed(2)}</small>`;
+  }
+
   function setStreaming(on) {
     state.streaming = on;
+    markLast();
     $("mg-send").hidden = on;
     $("mg-stop").hidden = !on;
     updateSend();
@@ -995,9 +1046,9 @@
     setStreaming(false);
   }
 
-  function startRun(rid, msg) {
-    const reply = assistantMessageEl({ text: "", typing: true });
-    $("mg-messages").appendChild(reply);
+  function startRun(rid, msg, over) {
+    const reply = over || assistantMessageEl({ text: "", typing: true });
+    if (over) setAssistant(reply, msg); else $("mg-messages").appendChild(reply);
     scrollToEnd(true);
     let frame = 0, lastLive = 0;
     const run = state.run = { rid, msg, reply, controller: new AbortController(), stopped: false, left: false, final: false };
@@ -1048,16 +1099,41 @@
       }
       run.got = true;
       setRunConversation(r.conversationId, title);
-      msg.queued = r.queued;
+      msg.queued = r.queued; msg.web = r.searching;
       if (r.label) msg.label = r.label;
       if (r.text) { msg.text += r.text; msg.typing = false; }
       if (!r.active) {
-        msg.typing = false; msg.queued = false; msg.status = r.status || "ok"; msg.id = r.messageId || undefined; msg.cost = r.cost;
+        msg.typing = false; msg.queued = false; msg.status = r.status || "ok"; endMsg(run, r);
         if (r.status === "error") msg.error = r.message;
         return;
       }
       run.schedule();
       await pause(1200, run.controller.signal);
+    }
+  }
+
+  function endMsg(run, r) {
+    const { msg } = run;
+    msg.id = r.messageId || undefined; msg.cost = r.cost; msg.sources = r.sources || []; msg.versions = r.versions || 1; msg.version = r.version || 0;
+    // Con datos de internet nunca se crea una imagen sola: se deja el texto listo para pegar.
+    if (msg.sources.length) msg.text = msg.text.replace(/\[\[crear-(imagen|video)\]\]\s*/g, "🎨 Para crearlo, toca «+» y pega: ");
+    if (r.userId) { const us = $("mg-messages").querySelectorAll(".mg-msg.user"); if (us.length) us[us.length - 1].dataset.id = r.userId; }
+  }
+
+  /** Detenida: lo que quedó guardado (hasta dónde llegó, su costo y con qué número). */
+  async function settle(run) {
+    const { msg, reply } = run;
+    for (let i = 0; i < 8; i++) {
+      await new Promise(z => setTimeout(z, 350));
+      if (state.streaming || !reply.isConnected) return;
+      let r; try { r = await api(`/chat/run/${run.rid}?from=0`); } catch { continue; }
+      if (!r.found) return;
+      if (r.active) continue;
+      if (state.streaming || !reply.isConnected) return;
+      if (run.old && !(r.text || "").trim()) setAssistant(reply, run.old);
+      else { msg.text = r.text || msg.text; msg.status = r.status || "stopped"; if (r.label) msg.label = r.label; endMsg(run, r); setAssistant(reply, msg); }
+      markLast();
+      return;
     }
   }
 
@@ -1093,10 +1169,11 @@
           if (ev.type === "start") { run.got = true; setRunConversation(ev.conversationId, title); } // el servidor ya lo tiene
           else if (ev.type === "meta") { msg.label = ev.label; msg.queued = false; setRunConversation(ev.conversationId, title); run.schedule(); }
           else if (ev.type === "queued") { msg.queued = true; run.schedule(); }
-          else if (ev.type === "text") { msg.text += ev.text; msg.typing = false; msg.queued = false; run.schedule(); }
+          else if (ev.type === "web") { msg.web = true; run.schedule(); }
+          else if (ev.type === "text") { msg.text += ev.text; msg.typing = false; msg.queued = false; msg.web = false; run.schedule(); }
           else if (ev.type === "done") {
             ended = true;
-            msg.typing = false; msg.queued = false; msg.status = ev.status; msg.id = ev.messageId || undefined; msg.cost = ev.cost;
+            msg.typing = false; msg.queued = false; msg.status = ev.status; endMsg(run, ev);
             if (ev.status === "error") msg.error = ev.message;
           }
         }
@@ -1120,7 +1197,7 @@
       else if (!run.left && !run.stopped) { msg.status = "error"; msg.error = err.message; msg.code = err.code || ""; }
     }
     if (run.left) return; // está mirando otro chat; esta quedó guardada en el suyo
-    msg.typing = false; msg.live = false; msg.queued = false; msg.wait = "";
+    msg.typing = false; msg.live = false; msg.queued = false; msg.wait = ""; msg.web = false;
     if (run.stopped) msg.status = "stopped";
     if (msg.status === "error") {
       msg.retry = !/^(no_balance|no_access|images_only)$/.test(msg.code || "");
@@ -1130,14 +1207,67 @@
     run.cancel();
     state.run = null;
     state.streamText = "";
+    // «Otra respuesta» que no salió: vuelve la que había. Detenida: el servidor guardó hasta donde llegó.
+    if (run.old && msg.status === "error") { setAssistant(run.reply, run.old); toast(msg.error); }
+    else run.paint();
     setStreaming(false);
-    run.paint();
+    if (run.stopped) settle(run);
     refreshFiles(true);
     loadConversations();
     refreshMeter();
     window.MangoVoz.answerEnd(msg);
     if (run.reload && state.convId) { openConversation(state.convId); return; }
     if (msg.status === "ok" && run.creates && window.MangoMedia && window.MangoMedia.fromAnswer) window.MangoMedia.fromAnswer(msg.text, title);
+  }
+
+  /** Otra versión de la última respuesta, encima de la que hay. */
+  async function otherAnswer(el) {
+    if (state.streaming || !el.dataset.id) return;
+    const rid = newRid(), old = el._m;
+    const run = startRun(rid, { text: "", typing: true, live: true, label: "", status: "ok", id: old.id }, el);
+    run.old = old; run.creates = false; run.got = false;
+    await playRun(run, { conversationId: state.convId, regen: Number(el.dataset.id), text: "", fast: fastActive() || undefined }, "");
+  }
+
+  async function showVersion(el, i) {
+    if (state.streaming || el._busy) return;
+    el._busy = true;
+    try {
+      setAssistant(el, await api(`/conversations/${state.convId}/messages/${el.dataset.id}/version`, jsonBody("POST", { index: i })));
+      markLast(); refreshFiles();
+    } catch (err) { toast(err.message); }
+    el._busy = false;
+  }
+
+  /** Editar el último mensaje: la burbuja se vuelve un cuadro; al enviar, se responde de nuevo. */
+  function editMessage(el) {
+    if (state.streaming || el.querySelector(".mg-edit")) return;
+    const reply = el.nextElementSibling, box = document.createElement("form");
+    box.className = "mg-edit";
+    box.innerHTML = '<textarea rows="1" maxlength="100000" aria-label="Edita tu mensaje"></textarea><div><button type="button" class="mg-edit-no">Cancelar</button><button type="submit" class="mg-edit-ok">Enviar</button></div>';
+    const ta = box.querySelector("textarea");
+    const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 260) + "px"; };
+    const close = () => { box.remove(); el.classList.remove("editing"); if (reply) reply.classList.remove("mg-dim"); };
+    el.classList.add("editing"); el.appendChild(box);
+    if (reply) reply.classList.add("mg-dim");
+    ta.value = el._raw; fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.addEventListener("input", fit);
+    ta.addEventListener("keydown", e => {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+      else if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover: hover)").matches) { e.preventDefault(); box.requestSubmit(); }
+    });
+    box.querySelector(".mg-edit-no").addEventListener("click", close);
+    box.addEventListener("submit", e => {
+      e.preventDefault();
+      const text = ta.value.trim();
+      if (!text || state.streaming) return;
+      if (text === el._raw.trim()) { close(); return; }
+      close();
+      el._raw = text;
+      el.querySelector(".mg-bubble").textContent = text;
+      while (el.nextElementSibling) el.nextElementSibling.remove();
+      sendRun({ conversationId: state.convId, edit: Number(el.dataset.id), text, fast: fastActive() || undefined }, text);
+    });
   }
 
   function sendRun(payload, title) {
@@ -1149,8 +1279,10 @@
   }
 
   /** Abrió el chat y su respuesta todavía se está escribiendo. */
-  function resumeRun(rid, list) {
-    const run = startRun(rid, { text: "", typing: true, live: true, label: "", status: "ok" });
+  function resumeRun(rid, list, replacing) {
+    const els = $("mg-messages").querySelectorAll(".mg-msg.assistant"), over = replacing ? els[els.length - 1] : null, old = over && over._m;
+    const run = startRun(rid, { text: "", typing: true, live: true, label: "", status: "ok" }, over);
+    if (old) run.old = old;
     // Si pidió una imagen, la crea solo la pestaña que lo envió (no dos a la vez).
     try { run.creates = sessionStorage.getItem("mg_rid") === rid; } catch { run.creates = false; }
     run.got = true;
@@ -1174,7 +1306,7 @@
     const ready = state.pending.filter(p => !p.loading && (p.id || (p.frames && p.frames.length)));
     if (!text && !ready.length) return;
     // Pide una imagen o un video: se crea directo (ChatGPT / Gemini), sin pasar por el chat.
-    if (window.MangoMedia && window.MangoMedia.intercept && window.MangoMedia.intercept(text)) return;
+    if (!state.web && window.MangoMedia && window.MangoMedia.intercept && window.MangoMedia.intercept(text)) return;
 
     const imgs = ready.filter(p => p.kind === "image");
     const images = imgs.map(p => p.id);
@@ -1189,7 +1321,9 @@
     $("mg-messages").appendChild(userMessageEl({ text, images: imgs.map(p => p.url), files: shownFiles }));
     input.value = ""; autosize();
     state.pending = []; renderThumbs();
-    sendRun({ voice: window.MangoVoz.active() || undefined, conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }, text);
+    const web = state.web || undefined;
+    setWeb(false);
+    sendRun({ web, voice: window.MangoVoz.active() || undefined, conversationId: state.convId, text, images, docs, pdfs, video, mode: state.convId ? undefined : state.mode, fast: fastActive() || undefined }, text);
   });
 
   window.MangoVoz.bind({
@@ -1702,6 +1836,7 @@
     state.authed = true;
     state.allowed = !!access.allowed;
     state.store = access.store || state.store;
+    setWebPrice(access.webPrice);
     state.lapsed = access.lapsed || null;
     document.body.classList.toggle("mg-guest", !state.allowed);
     if (!state.allowed) { showPlans(false); return true; }
@@ -1755,6 +1890,7 @@
     state.authed = true;
     state.allowed = !!access.allowed;
     state.store = access.store || null;
+    setWebPrice(access.webPrice);
     state.lapsed = access.lapsed || null;
     // Entró para usarlo (no a mirar paquetes desde la tienda) y su correo no tiene saldo: se le dice.
     state.sinSaldo = !state.allowed && !state.lapsed && !/^#(tienda|planes)$/.test(location.hash) ? access.email || "" : "";

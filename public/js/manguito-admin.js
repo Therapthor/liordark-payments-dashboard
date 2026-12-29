@@ -13,7 +13,7 @@
     const m = Math.round((Date.now() - ms) / 60000);
     return m < 1 ? "recién" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`;
   };
-  const TIER_NAMES = { rapido: "⚡ Rápido (Haiku)", equilibrado: "🧠 Equilibrado (Sonnet)", experto: "🏆 Experto (Opus)", router: "🧭 Selector de modelo", compact: "📦 Compactar conversaciones", memory: "🧠 Memoria de clientes", test: "🔌 Pruebas de conexión", pdfpage: "🖼️ Describir páginas de PDF", digest: "📖 Lectura de archivos" };
+  const TIER_NAMES = { rapido: "⚡ Rápido (Haiku)", equilibrado: "🧠 Equilibrado (Sonnet)", experto: "🏆 Experto (Opus)", router: "🧭 Selector de modelo", compact: "📦 Compactar conversaciones", memory: "🧠 Memoria de clientes", test: "🔌 Pruebas de conexión", pdfpage: "🖼️ Describir páginas de PDF", digest: "📖 Lectura de archivos", web: "🌐 Búsquedas en internet" };
 
   const msg = (text, id) => { const el = $(id || "mg2-msg"); if (el) el.textContent = text || ""; };
   const soles = n => "S/ " + (Number(n) || 0).toFixed(2);
@@ -358,6 +358,7 @@
     $("mgs-enabled").checked = !!st.enabled;
     $("mgs-rate").value = st.rate;
     $("mgs-mult").value = st.multiplier;
+    $("mgs-web").value = st.webPrice;
     let rows = "";
     for (let i = 0; i < PACK_ROWS; i++) {
       const p = st.packs[i] || { priceSoles: "", usd: "" };
@@ -512,7 +513,7 @@
         }
         try {
           render(await call("POST", "/store", {
-            enabled: $("mgs-enabled").checked, rate: $("mgs-rate").value, multiplier: $("mgs-mult").value, packs,
+            enabled: $("mgs-enabled").checked, rate: $("mgs-rate").value, multiplier: $("mgs-mult").value, webPrice: $("mgs-web").value, packs,
           }));
           msg("✅ Guardado.", "mgs-msg");
         } catch (err) { msg("⚠️ " + err.message, "mgs-msg"); }

@@ -1,7 +1,7 @@
 import { db } from "../db/db";
 import { findCustomerById } from "../db/customer.repository";
 import { sendEmail } from "./email.service";
-import { MANGO, esc, infoBox, infoRows, mangoEmail, note } from "./mango-email";
+import { MANGO, esc, infoBox, infoRows, mangoEmail } from "./mango-email";
 import { unsubUrl } from "./promo-mail.service";
 import { isSafeEmail } from "../utils/email.util";
 
@@ -47,8 +47,7 @@ export function firstUseEmail(credits: number, unsub: string): { subject: string
       kicker: "Manguito Pro",
       title: "¿Por dónde empiezo?",
       intro: "Ya tienes tu saldo listo y todavía no lo estrenas. Toca una de estas ideas: se abre el chat con el mensaje escrito, lo completas y lo envías.",
-      body: ideas + infoBox(infoRows([{ label: "Tu saldo", value: `S/ ${credits.toFixed(2)}`, strong: true }]))
-        + note("También puedes <b>hablarle</b>: toca el micrófono, o usa «Manos libres» para conversar con la voz."),
+      body: ideas + infoBox(infoRows([{ label: "Tu saldo", value: `S/ ${credits.toFixed(2)}`, strong: true }])),
       cta: { label: "Abrir Manguito Pro", url: URL },
       footnote: `<a href="${esc(unsub)}" style="color: ${MANGO.muted}; text-decoration: underline;">No recibir más correos como este</a>`,
     }),

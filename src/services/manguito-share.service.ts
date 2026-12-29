@@ -53,7 +53,9 @@ export function createShareFor(customerId: number, body: any): { ok: true; token
   let total = 0;
   const messages: AiShareMessage[] = [];
   for (const m of chosen) {
-    const text = m.text.length > MAX_TEXT ? m.text.slice(0, MAX_TEXT) + "\n[…]" : m.text;
+    // De dónde salió lo que se buscó en internet: va también en lo compartido.
+    const src = m.role === "assistant" ? (m.web?.sources ?? []).map(x => `[${new URL(x.url).hostname.replace(/^www\./, "")}](${x.url.replace(/[()]/g, c => c === "(" ? "%28" : "%29")})`).join(" · ") : "";
+    const text = (m.text.length > MAX_TEXT ? m.text.slice(0, MAX_TEXT) + "\n[…]" : m.text) + (src ? `\n\n🌐 Fuentes: ${src}` : "");
     total += text.length;
     if (total > MAX_TOTAL) break;
     messages.push({ role: m.role, text, ...(m.role === "assistant" && tierLabel(m.tier) ? { label: tierLabel(m.tier) } : {}), ...(m.images.length + m.files.length ? { images: m.images.length + m.files.length } : {}) });

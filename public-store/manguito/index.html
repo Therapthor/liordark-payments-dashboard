@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/assets/manguito-pro-180.png">
 <link rel="preload" href="/fonts/outfit-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/mango-base.css">
-<link rel="stylesheet" href="/css/manguito.css?v=20261229a">
+<link rel="stylesheet" href="/css/manguito.css?v=20261229b">
 <link rel="stylesheet" href="/css/correo.css">
 <link rel="stylesheet" href="/css/manguito-portada.css?v=1">
 <script src="/js/manguito-carga.js?v=1"></script>
@@ -232,6 +232,7 @@
           <div class="mg-plus-menu" id="mg-plus-menu" role="menu" hidden>
             <button type="button" role="menuitem" data-plus="file">📎 <span>Adjuntar archivo</span></button>
             <button type="button" role="menuitem" data-plus="image">🎨 <span>Crear imagen</span></button>
+            <button type="button" role="menuitemcheckbox" aria-checked="false" data-plus="web" hidden>🌐 <span>Buscar en internet</span></button>
             <button type="button" role="menuitem" data-plus="hands">🎧 <span>Manos libres (hablar)</span></button>
             <button type="button" role="menuitem" data-plus="video">🎬 <span>Crear video</span></button>
           </div>
@@ -239,6 +240,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15 7.6"/></svg>
             <input type="file" id="mg-file" multiple hidden>
           </label>
+          <button class="mg-web-chip" id="mg-web" type="button" aria-label="Quitar la búsqueda en internet" hidden>🌐 Internet <i aria-hidden="true">×</i></button>
           <span class="mg-box-hint" id="mg-box-hint">Enter para enviar · Shift+Enter nueva línea</span>
           <span class="mg-wave" id="mg-wave" aria-live="polite"><i></i><i></i><i></i><i></i><i></i><em id="mg-wave-txt">Te escucho…</em></span>
           <button class="mg-mic" id="mg-mic" type="button" aria-pressed="false" aria-label="Dictar" title="Dictar: habla y se escribe solo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
@@ -349,6 +351,6 @@
 <script src="/js/manguito-entrar.js"></script>
 <script src="/js/manguito-ideas.js?v=1"></script>
 <script src="/js/manguito-voz.js?v=1"></script>
-<script src="/js/manguito.js?v=x16"></script>
+<script src="/js/manguito.js?v=x17"></script>
 </body>
 </html>

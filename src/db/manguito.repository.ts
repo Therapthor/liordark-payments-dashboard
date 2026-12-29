@@ -240,6 +240,16 @@ if (!(db.prepare(`PRAGMA table_info(ai_usage)`).all() as { name: string }[]).som
   const cols = (db.prepare(`PRAGMA table_info(ai_messages)`).all() as { name: string }[]).map(c => c.name);
   if (!cols.includes("cost_pen")) db.exec(`ALTER TABLE ai_messages ADD COLUMN cost_pen REAL NOT NULL DEFAULT -1`);
   if (!cols.includes("rating")) db.exec(`ALTER TABLE ai_messages ADD COLUMN rating INTEGER NOT NULL DEFAULT 0`);
+  // Internet: en el mensaje del cliente, lo que se encontró; en la respuesta, sus fuentes.
+  if (!cols.includes("web")) db.exec(`ALTER TABLE ai_messages ADD COLUMN web TEXT NOT NULL DEFAULT ''`);
+  // «Otra respuesta»: todas las versiones (JSON) y cuál está puesta; la puesta también vive en las columnas de siempre.
+  if (!cols.includes("versions")) db.exec(`ALTER TABLE ai_messages ADD COLUMN versions TEXT NOT NULL DEFAULT ''`);
+  if (!cols.includes("version")) db.exec(`ALTER TABLE ai_messages ADD COLUMN version INTEGER NOT NULL DEFAULT 0`);
+  // Memoria del chat antes del último intercambio: se vuelve a ella al editar o pedir otra respuesta.
+  if (!(db.prepare(`PRAGMA table_info(ai_conv_memory)`).all() as { name: string }[]).some(c => c.name === "memory_prev")) db.exec(`
+    ALTER TABLE ai_conv_memory ADD COLUMN memory_prev TEXT NOT NULL DEFAULT '';
+    ALTER TABLE ai_conv_memory ADD COLUMN memory_msg INTEGER NOT NULL DEFAULT 0; -- última respuesta que ya está en la memoria
+  `);
 }
 
 export type AiConversation = { id: number; title: string; createdAt: string; updatedAt: string; summary: string; compacted: number; summaryUpto: number; mode: "chat" | "code" };
@@ -249,6 +259,8 @@ export type AiFile =
       /** PDF leído en el navegador: `id` es su texto; `pages` son capturas (kind pdfpage) de las páginas con imágenes. */
       fromPdf?: boolean; pages?: { id: string; n: number }[] }
   | { kind: "video"; name: string; bytes: number; duration: number; frames: string[] };
+export type AiWeb = { text?: string; sources: { url: string; title: string }[]; at?: number };
+export type AiVersion = { text: string; tier: string; model: string; status: string; costPen: number; rating: number; web: AiWeb | null };
 export type AiMessage = {
   id: number; conversationId: number; role: "user" | "assistant"; text: string;
   images: string[]; files: AiFile[]; tier: string; model: string; status: string; createdAt: string;
@@ -257,8 +269,12 @@ export type AiMessage = {
   /** Lo que se le cobró en soles (−1 = no se sabe o no se cobra). */
   costPen: number;
   rating: number;
+  web: AiWeb | null;
+  versions: AiVersion[];
+  version: number;
 };
 
+const parseJson = <T>(v: unknown, def: T): T => { try { return v ? JSON.parse(String(v)) as T : def; } catch { return def; } };
 function toMessage(r: any): AiMessage {
   let images: string[] = [];
   let files: AiFile[] = [];
@@ -268,6 +284,7 @@ function toMessage(r: any): AiMessage {
     id: r.id, conversationId: r.conversation_id, role: r.role, text: r.text, images, files: Array.isArray(files) ? files : [],
     tier: r.tier, model: r.model, status: r.status, createdAt: r.created_at, digest: String(r.digest || ""),
     costPen: Number(r.cost_pen ?? -1), rating: Number(r.rating) || 0,
+    web: parseJson<AiWeb | null>(r.web, null), versions: parseJson<AiVersion[]>(r.versions, []), version: Number(r.version) || 0,
   };
 }
 
@@ -332,6 +349,52 @@ export function usageMark(): number {
 export function chargedSince(customerId: number, mark: number): number {
   return (db.prepare(`SELECT COALESCE(SUM(charged_pen), 0) AS n FROM ai_usage WHERE id > ? AND customer_id = ? AND source = 'credits'`).get(mark, customerId) as { n: number }).n;
 }
+export function setMessageWeb(id: number, web: AiWeb | null): void {
+  db.prepare(`UPDATE ai_messages SET web = ? WHERE id = ?`).run(web ? JSON.stringify(web) : "", id);
+}
+
+// ── Versiones de una respuesta («Otra respuesta») ──
+const MAX_VERSIONS = 5;
+const versionOf = (m: AiMessage): AiVersion => ({ text: m.text, tier: m.tier, model: m.model, status: m.status, costPen: m.costPen, rating: m.rating, web: m.web });
+function putVersions(id: number, list: AiVersion[], i: number): void {
+  const v = list[i]!;
+  db.prepare(`UPDATE ai_messages SET text = ?, tier = ?, model = ?, status = ?, cost_pen = ?, rating = ?, web = ?, versions = ?, version = ? WHERE id = ?`)
+    .run(v.text, v.tier, v.model, v.status, v.costPen, v.rating, v.web ? JSON.stringify(v.web) : "", JSON.stringify(list), i, id);
+}
+/** La puesta se guarda en su sitio (pudo cambiar su 👍 o su costo) antes de mover nada. */
+const currentVersions = (m: AiMessage): AiVersion[] => m.versions.length ? m.versions.map((v, i) => i === m.version ? versionOf(m) : v) : [versionOf(m)];
+export const addVersion = db.transaction((m: AiMessage, v: AiVersion): void => {
+  const list = [...currentVersions(m), v].slice(-MAX_VERSIONS);
+  putVersions(m.id, list, list.length - 1);
+});
+export const chooseVersion = db.transaction((m: AiMessage, i: number): boolean => {
+  const list = currentVersions(m);
+  if (!list[i]) return false;
+  putVersions(m.id, list, i);
+  return true;
+});
+
+/** Último intercambio del chat: el mensaje del cliente y lo que se le respondió después. */
+export function lastExchange(conversationId: number): { user: AiMessage; replies: AiMessage[] } | null {
+  const list = listMessages(conversationId), replies: AiMessage[] = [];
+  while (list.length && list[list.length - 1]!.role === "assistant") replies.unshift(list.pop()!);
+  const user = list.pop();
+  return user ? { user, replies } : null;
+}
+/** Cambia el último mensaje del cliente: se van sus respuestas y la memoria vuelve a como estaba antes. */
+export const editLastMessage = db.transaction((conversationId: number, userId: number, text: string, replyIds: number[]): void => {
+  db.prepare(`UPDATE ai_messages SET text = ?, web = '' WHERE id = ? AND conversation_id = ?`).run(text, userId, conversationId);
+  for (const id of replyIds) deleteMessage(conversationId, id);
+  restoreMemory(conversationId, replyIds);
+});
+export function keepMemory(conversationId: number, prev: string, msgId: number): void {
+  db.prepare(`UPDATE ai_conv_memory SET memory_prev = ?, memory_msg = ? WHERE conversation_id = ?`).run(prev, msgId, conversationId);
+}
+/** Quita de la memoria el último intercambio, solo si ya estaba en ella (y no se compactó después). */
+export function restoreMemory(conversationId: number, replyIds: number[]): void {
+  for (const id of replyIds) db.prepare(`UPDATE ai_conv_memory SET memory = memory_prev, memory_msg = 0 WHERE conversation_id = ? AND memory_msg = ?`).run(conversationId, id);
+}
+
 export function setMessageCost(id: number, pen: number): void {
   db.prepare(`UPDATE ai_messages SET cost_pen = ? WHERE id = ?`).run(pen, id);
 }
@@ -396,7 +459,7 @@ export type UsageSource = "plan" | "credits" | "free";
 
 /** Guarda el gasto; si salió de los créditos, los descuenta (nunca bajan de 0). */
 export const logUsage = db.transaction((u: {
-  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage" | "digest" | "media" | "read"; tier?: string; model: string; credId?: string;
+  customerId: number; kind: "chat" | "router" | "test" | "compact" | "memory" | "pdfpage" | "digest" | "media" | "read" | "web"; tier?: string; model: string; credId?: string;
   inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUsd: number; chargedPen?: number; source?: UsageSource;
 }): void => {
   const charged = u.chargedPen ?? u.costUsd * chargeMultiplier() * chargeRate();
@@ -943,7 +1006,7 @@ export function setConvMemory(conversationId: number, memory: string, ctxFrom?: 
     INSERT INTO ai_conv_memory (conversation_id, memory, ctx_from) VALUES (?, ?, ?)
     ON CONFLICT(conversation_id) DO UPDATE SET memory = excluded.memory,
       ctx_from = CASE WHEN ? IS NULL THEN ai_conv_memory.ctx_from ELSE MAX(ai_conv_memory.ctx_from, ?) END,
-      updated_at = datetime('now')
+      memory_msg = 0, updated_at = datetime('now')
   `).run(conversationId, memory, ctxFrom ?? 0, ctxFrom ?? null, ctxFrom ?? null);
 }
 

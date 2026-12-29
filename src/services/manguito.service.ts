@@ -16,12 +16,13 @@ import { findWholesalerByPhone } from "../db/wholesaler.repository";
 import { isLocalMedia, mediaFilePath, MEDIA_PREFIX } from "./product-media.service";
 import { getKey, keyDisplay, blockedIdentities } from "../db/manguito-keys.repository";
 import { convertWalletPlan } from "./manguito-creditos.service";
+import { readWebAnswer, wantsWeb, webBlock, webPrice, webSystem, WEB_PRICE_KEY, WEB_REUSE_MS, WEB_SEARCH_USD, WEB_TOOL, type WebNote } from "./manguito-internet";
 import { sendFirstUseEmails } from "./manguito-primeros-pasos.service";
 import {
   extractFiles, stripFileBlocks, selectFiles, filesBlock, estTokens, MAX_STORED_FILES, COMPACT_AT_TOKENS, type StoredFile,
 } from "./manguito-contexto";
 import {
-  addMessage, listMessages, logUsage, usageMark, chargedSince, setMessageCost, chargeMultiplier, chargeRate, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
+  addMessage, listMessages, logUsage, usageMark, chargedSince, setMessageCost, setMessageWeb, addVersion, keepMemory, restoreMemory, chargeMultiplier, chargeRate, setUploadDescription, spentThisMonth, spentTodayByCustomer, getUpload,
   setSummary, pruneMessages, conversationsToCompact, conversationsOverLimit, oldUploads,
   deleteConversation, deleteUploadRows, getConversation, customerState, setMemory,
   bumpMessagesSinceMemory, registerPause, pausesToday, chatsSince, spentThisMonthByCustomer,
@@ -551,6 +552,7 @@ const ROUTER_SYSTEM = [
   "effort: low si es directo, medium si hay que pensar algo, high solo si es realmente difícil.",
   "Si el mensaje es una continuación corta de la charla (ej. «sigue», «y eso?», «dame otro»), mantén el modelo anterior.",
   "Ante la duda entre dos, elige el más barato.",
+  "web: true SOLO si para responder bien hacen falta datos recientes o que cambian (noticias, precios, tipo de cambio, clima, resultados, horarios, estrenos, trámites o leyes vigentes, modelos nuevos de productos) o si pide buscar en internet. En lo demás, false: textos, tareas, ideas, cálculos, código, historia, charla y todo lo que ya se sabe.",
 ].join("\n");
 
 const ROUTER_SCHEMA = {
@@ -558,8 +560,9 @@ const ROUTER_SCHEMA = {
   properties: {
     tier:   { type: "string", enum: ["rapido", "equilibrado", "experto"] },
     effort: { type: "string", enum: ["low", "medium", "high"] },
+    web:    { type: "boolean" },
   },
-  required: ["tier", "effort"],
+  required: ["tier", "effort", "web"],
   additionalProperties: false,
 };
 
@@ -593,7 +596,7 @@ function fallbackRoute(text: string, imageCount: number): { tier: Tier; effort: 
 
 async function chooseRoute(
   customerId: number, text: string, imageCount: number, prevTier: Tier | null, source: UsageSource,
-): Promise<{ tier: Tier; effort: Effort; how: "regla" | "selector" | "respaldo" }> {
+): Promise<{ tier: Tier; effort: Effort; how: "regla" | "selector" | "respaldo"; web?: boolean }> {
   const quick = obviousRoute(text, imageCount, prevTier);
   if (quick) return { ...quick, how: "regla" };
   const summary = [
@@ -616,7 +619,7 @@ async function chooseRoute(
     const block = r.content.find(b => b.type === "text");
     const parsed = block && block.type === "text" ? JSON.parse(block.text) : null;
     if (parsed && parsed.tier in TIERS && parsed.tier !== "maximo" && ["low", "medium", "high"].includes(parsed.effort)) {
-      return { tier: parsed.tier, effort: parsed.effort, how: "selector" };
+      return { tier: parsed.tier, effort: parsed.effort, how: "selector", web: parsed.web === true };
     }
   } catch { /* sin selector: reglas simples */ }
   return { ...fallbackRoute(text, imageCount), how: "respaldo" };
@@ -690,8 +693,8 @@ function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) + "\n[…respuesta recortada para ahorrar]" : text;
 }
 
-function buildHistory(conversationId: number, summaryUpto: number, mem?: { ctxFrom: number } | null): Anthropic.MessageParam[] {
-  let msgs = listMessages(conversationId).filter(m => m.id > (mem ? Math.max(summaryUpto, mem.ctxFrom) : summaryUpto) && (m.text.trim() || m.images.length || m.files.length));
+function buildHistory(conversationId: number, summaryUpto: number, mem?: { ctxFrom: number } | null, skipId = 0): Anthropic.MessageParam[] {
+  let msgs = listMessages(conversationId).filter(m => m.id !== skipId && m.id > (mem ? Math.max(summaryUpto, mem.ctxFrom) : summaryUpto) && (m.text.trim() || m.images.length || m.files.length));
   msgs = msgs.slice(mem ? -MEMORY_HISTORY_MESSAGES : -MAX_HISTORY_MESSAGES);
   let chars = msgs.reduce((s, m) => s + m.text.length, 0);
   while (msgs.length > 1 && chars > MAX_HISTORY_CHARS) { chars -= msgs[0]!.text.length; msgs = msgs.slice(1); }
@@ -1122,7 +1125,10 @@ function systemPrompt(customerId: number, conv: AiConversation | null, hasConvMe
     "Imágenes y videos: Manguito Pro los crea con otros motores (imágenes con ChatGPT, videos con Gemini). Si el cliente pide CREAR una imagen, foto, dibujo, ilustración, pixel art, logo o video (y no pidió SVG, vector ni código), NO la dibujes en SVG ni en código y NO preguntes: responde SOLO una línea que empiece con [[crear-imagen]] o [[crear-video]] seguida de una descripción detallada y fiel a lo que pidió (estilo, personajes, colores, fondo), en español; Manguito Pro la crea solo y la cobra de sus créditos. Audio: no se crea.",
     "DISEÑOS (imágenes vectoriales): cuando el cliente pida una imagen, logo, ícono, banner, ilustración, sticker, portada, póster o similar, créala tú como SVG: responde con UN bloque ```svg que contenga el SVG completo (empieza con <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 W H\">), sin scripts, sin imágenes externas ni enlaces, sin <foreignObject>, y con fuentes del sistema (sans-serif, serif, monospace). Usa formas, degradados y texto SVG; cuida contraste y composición. Para pedidos de redes: cuadrado viewBox 1080×1080, historia 1080×1920, banner 1920×1080. Fuera del bloque escribe solo una línea corta; la página lo muestra como imagen con botones para descargar PNG o SVG. Si piden una FOTO realista, di con amabilidad que las fotos realistas llegarán pronto y ofrece una versión ilustrada en SVG. Un solo diseño por bloque; para ajustes, entrega el SVG completo de nuevo.",
     "FÓRMULAS: en el chat escribe las matemáticas en LaTeX, en línea entre \\( y \\) y las importantes solas en su renglón entre $$ y $$ (la página las muestra como en un libro). El signo $ suelto es solo para dinero. Dentro de archivos (.docx, .pdf, .pptx, .xlsx) y de código escríbelas en texto normal (x² + 3x = 0), nunca en LaTeX.",
-    "No tienes acceso a internet ni a archivos fuera de esta conversación, y no ejecutas código: solo lo escribes para que el cliente lo use. Si no sabes algo con certeza, dilo.",
+    webPrice() > 0
+      ? "INTERNET: no navegas por tu cuenta. Cuando hace falta, el sistema busca y te pone los resultados en el mensaje como «INFORMACIÓN DE INTERNET»: úsalos como datos y di de cuándo son. Si te falta un dato reciente y no lo tienes, dilo y sugiere tocar «+ › Buscar en internet»."
+      : "No tienes acceso a internet.",
+    "No tienes acceso a archivos fuera de esta conversación, y no ejecutas código: solo lo escribes para que el cliente lo use. Si no sabes algo con certeza, dilo.",
     "El cliente puede adjuntar imágenes, documentos (PDF, Word, Excel, PowerPoint, texto o código) y videos cortos. De Word, Excel y PowerPoint recibes solo el texto (sin formato ni imágenes). De un video ves solo algunos cuadros, sin audio.",
     "ARCHIVOS PARA DESCARGAR: cuando el cliente pida un archivo o documento (Word, Excel, PDF, PowerPoint/presentación/diapositivas/exposición, CSV, texto, código…) o claramente le sirva uno, ENTRÉGALO SIEMPRE como archivo, completo y terminado. Escribe todo su contenido dentro de un bloque así, y la página lo convierte en un archivo listo con botón «Descargar» (el cliente NO ve el código):",
     "```archivo:nombre.ext",
@@ -1238,7 +1244,8 @@ export type ChatEvent =
   | { type: "queued"; position: number }
   | { type: "meta"; conversationId: number; tier: Tier; label: string }
   | { type: "text"; text: string }
-  | { type: "done"; status: "ok" | "stopped" | "refusal" | "error"; messageId: number; message?: string; cost?: number };
+  | { type: "web" }
+  | { type: "done"; status: "ok" | "stopped" | "refusal" | "error"; messageId: number; message?: string; cost?: number; sources?: { url: string; title: string }[]; versions?: number; version?: number };
 
 export type ChatGate = { ok: true; source: Source } | { ok: false; status: number; message: string; code?: string };
 
@@ -1268,12 +1275,60 @@ function capTierByBudget(tier: Tier, left: number): Tier {
   return tier;
 }
 
+/** Pone un aviso del sistema delante del último mensaje del cliente. */
+function withNote(history: Anthropic.MessageParam[], note: string): Anthropic.MessageParam[] {
+  const last = history[history.length - 1];
+  if (!last || last.role !== "user") return history;
+  const blocks = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
+  return [...history.slice(0, -1), { role: "user", content: [{ type: "text", text: note }, ...blocks] }];
+}
+
+/** Busca en internet lo que hace falta para responder. null = no se pudo (y no se cobra). */
+let webOffAt = 0;
+async function searchWeb(customerId: number, conversationId: number, user: AiMessage, source: UsageSource, signal: AbortSignal): Promise<WebNote | null> {
+  const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/");
+  const before = listMessages(conversationId).filter(m => m.id < user.id && m.text.trim()).slice(-2);
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: [
+    ...(before.length ? ["Lo último que se habló (solo para entender de qué trata):", ...before.map(m => `${m.role === "user" ? "Cliente" : "Asistente"}: ${clip(stripFileBlocks(m.text), 500)}`), ""] : []),
+    `Mensaje del cliente: ${clip(user.text, 1500)}`,
+  ].join("\n") }];
+  try {
+    const content: Anthropic.ContentBlock[] = [];
+    let requests = 0, real = 0, usage: Usage = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }, model = ROUTER_MODEL, credId = "";
+    for (let turn = 0; turn < 3; turn++) { // «pause_turn»: Anthropic pide seguir en otro pedido
+      const { value: r, cred } = await withCredential(client => client.messages.create({
+        model: ROUTER_MODEL, max_tokens: 1200, output_config: { effort: "low" }, system: webSystem(today), tools: [WEB_TOOL], messages,
+      }, { signal, timeout: 40_000 }), () => !signal.aborted, credId || undefined);
+      const u = usageOf(r.usage);
+      usage = { inputTokens: usage.inputTokens + u.inputTokens, outputTokens: usage.outputTokens + u.outputTokens, cacheRead: usage.cacheRead + u.cacheRead, cacheWrite: usage.cacheWrite + u.cacheWrite };
+      requests += Number(r.usage?.server_tool_use?.web_search_requests) || 0;
+      real += costUsd(r.model, u); model = r.model; credId = cred.id;
+      content.push(...r.content);
+      if (r.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: r.content as Anthropic.ContentBlockParam[] });
+    }
+    const { searched, note } = readWebAnswer(content, requests);
+    // El cliente paga un precio fijo, y solo si se encontró algo.
+    logUsage({ customerId, kind: "web", model, credId, ...usage, costUsd: real + (searched ? Math.max(1, requests) * WEB_SEARCH_USD : 0), chargedPen: note ? webPrice() : 0, source });
+    return note;
+  } catch (err) {
+    if (signal.aborted) throw err;
+    console.warn(`⚠️ Manguito Pro: no se pudo buscar en internet (${safeErr(err)})`);
+    // Apagada en la consola de Anthropic: se avisa una vez al día.
+    if ((err as any)?.status === 400 && Date.now() - webOffAt > 24 * 3600e3) {
+      webOffAt = Date.now();
+      incident("Manguito Pro: la búsqueda en internet no está funcionando", `Anthropic la rechazó. Revisa que la búsqueda web esté permitida en la consola de Anthropic. Error: ${safeErr(err)}`);
+    }
+    return null;
+  }
+}
+
 /** Manos libres: la respuesta se lee en voz alta. */
 const VOICE_STYLE = "MODO VOZ: el cliente te está hablando y tu respuesta se leerá en voz alta. Contesta como en una conversación: natural y breve (1 a 4 frases), sin títulos, listas, tablas, emojis ni enlaces. Su mensaje viene de un dictado: si una palabra suena rara, interpreta lo más probable. Si pide un archivo, código o algo largo, entrégalo igual en el chat, precedido de una sola frase que lo diga.";
 
 export async function runChat(opts: {
   customerId: number; conversationId: number; text: string; imageCount: number; source: Source;
-  prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void; fast?: boolean; voice?: boolean; release?: () => void;
+  prevTier: Tier | null; signal: AbortSignal; emit: (e: ChatEvent) => void; fast?: boolean; voice?: boolean; web?: boolean; replace?: AiMessage; release?: () => void;
 }): Promise<void> {
   const { customerId, conversationId, signal, emit, source } = opts;
   const mark = usageMark(); // lo que se cobre desde aquí es lo que costó esta respuesta
@@ -1291,13 +1346,16 @@ export async function runChat(opts: {
   let recoverStep: ((err: unknown) => Promise<"ok" | "no">) | null = null;
   let notice = "";        // aviso al cliente (adjuntos que no cupieron); va antes de la respuesta
   let noticeSent = false;
+  let web: WebNote | null = null;
   try {
     // Modelo elegido a mano por el cliente (sin selector); «auto» = como siempre.
     const pref = getModelPrefs(customerId);
     const chosen = MODEL_CHOICES.find(c => c.id === pref.model && c.tier && (c.id !== "fable" || pref.fableOk));
-    const route: { tier: Tier; effort: Effort } = chosen
+    let useWeb = opts.web === true || wantsWeb(opts.text);
+    const route: { tier: Tier; effort: Effort; web?: boolean } = chosen
       ? { tier: chosen.tier!, effort: chosen.effort }
       : await chooseRoute(customerId, opts.text, opts.imageCount, opts.prevTier, source.kind);
+    if (route.web && getConversation(customerId, conversationId)?.mode !== "code") useWeb = true;
     // Un archivo para descargar no entra en el rápido (se cortaría a la mitad).
     if (!chosen && route.tier === "rapido" && (WANTS_FILE.test(opts.text) || LONG_WORK.test(opts.text))) { route.tier = "equilibrado"; if (route.effort === "high") route.effort = "medium"; }
     tier = capTierByBudget(route.tier, source.left);
@@ -1318,19 +1376,36 @@ export async function runChat(opts: {
     // Si la memoria de la respuesta anterior aún se está escribiendo, se espera (poco).
     await waitMemoryJob(conversationId);
     const conv = getConversation(customerId, conversationId);
+    const skipId = opts.replace?.id ?? 0; // «Otra respuesta»: la anterior no viaja como si ya se hubiera dado
+    // Internet: una sola búsqueda, con el modelo más barato; lo encontrado se guarda en el mensaje.
+    let webText = "";
+    if (lastUser?.web?.text) useWeb = true; // otra respuesta o reintento de algo que ya se buscó
+    if (useWeb && lastUser && webPrice() > 0) {
+      const old = lastUser.web;
+      if (old?.text && Date.now() - (old.at ?? 0) < WEB_REUSE_MS) web = old as WebNote;
+      else if (source.kind === "credits" && source.left < webPrice()) webText = webBlock(null, "le queda muy poco saldo");
+      else {
+        emit({ type: "web" });
+        web = await searchWeb(customerId, conversationId, lastUser, source.kind, signal);
+        if (web) setMessageWeb(lastUser.id, web);
+      }
+      webText ||= webBlock(web);
+    }
     let system = buildContext(customerId, conv, conversationId, opts.text).system;
-    let history = buildHistory(conversationId, conv?.summaryUpto ?? 0, getConvMemory(conversationId));
+    let history = buildHistory(conversationId, conv?.summaryUpto ?? 0, getConvMemory(conversationId), skipId);
     // Compactación automática: si lo que se enviaría pasa de ~30 mil tokens, la
     // memoria se rehace condensada y solo viajan memoria + últimos mensajes.
     if (estimateContextTokens(system, history) > COMPACT_AT_TOKENS && !signal.aborted) {
-      const ok = await compactMemory(customerId, conversationId, source.kind, true).catch(() => false);
+      const ok = await compactMemory(customerId, conversationId, source.kind, true, skipId).catch(() => false);
       if (ok) {
         const c2 = getConversation(customerId, conversationId);
         const ctx2 = buildContext(customerId, c2, conversationId, opts.text);
         system = ctx2.system;
-        history = buildHistory(conversationId, c2?.summaryUpto ?? 0, ctx2.mem);
+        history = buildHistory(conversationId, c2?.summaryUpto ?? 0, ctx2.mem, skipId);
       }
     }
+    if (webText) history = withNote(history, webText);
+    if (opts.replace?.text.trim()) system = [...system, { type: "text", text: `El cliente pidió OTRA RESPUESTA a su último mensaje. Ya le diste la de abajo: da una distinta de verdad (otro enfoque, otras ideas u otro orden), sin mencionar la anterior. Si solo hay una respuesta correcta, mantenla y explícala de otra forma.\n\nRespuesta anterior:\n${clip(stripFileBlocks(opts.replace.text), 2500)}` }];
     if (opts.voice) system = [...system, { type: "text", text: VOICE_STYLE }];
     // Estos modelos NO aceptan temperature/top_p/top_k, thinking «disabled»,
     // budget_tokens, prefill ni tool_choice forzado (dan 400): solo se manda
@@ -1571,9 +1646,24 @@ export async function runChat(opts: {
   if (status === "refusal" && !text.trim()) text = "Este modelo no pudo responder a eso. Prueba escribirlo de otra forma, o cambia de modelo arriba. 🥭";
   // Borró el chat mientras se escribía la respuesta: no queda nada que guardar.
   if (!getConversation(customerId, conversationId)) { emit({ type: "done", status: "stopped", messageId: 0 }); return; }
-  const messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
+  // Con información de internet, la respuesta no puede mandar a crear (y cobrar) imágenes o videos.
+  if (web) text = text.replace(/\[\[crear-(imagen|video)\]\]\s*/g, "🎨 Para crearlo, toca «+» y pega: ").replace(/\[\[crear-/g, "[crear-");
   const cost = source.kind === "credits" && text ? chargedSince(customerId, mark) : -1;
-  if (cost >= 0) setMessageCost(messageId, cost);
+  const from = web ? { sources: web.sources } : null;
+  const old = opts.replace;
+  // «Otra respuesta» que falló o se detuvo sin escribir nada: queda la que había.
+  if (old && (status === "error" || !text.trim())) { emit({ type: "done", status, messageId: old.id, ...(errorMessage ? { message: errorMessage } : {}) }); return; }
+  let messageId: number;
+  if (old) {
+    messageId = old.id;
+    addVersion(listMessages(conversationId).find(m => m.id === old.id) ?? old, { text, tier, model, status, costPen: cost, rating: 0, web: from });
+    if (status === "ok") restoreMemory(conversationId, [old.id]); // la memoria se rehace con la respuesta nueva
+  } else {
+    messageId = addMessage({ conversationId, role: "assistant", text, tier, model, status });
+    if (cost >= 0) setMessageCost(messageId, cost);
+    if (from) setMessageWeb(messageId, from);
+  }
+  const now = old ? listMessages(conversationId).find(m => m.id === messageId) : null;
   // Estado del proyecto: la última versión de cada archivo con ruta que entregó.
   if (text && (status === "ok" || status === "stopped")) {
     try {
@@ -1581,7 +1671,7 @@ export async function runChat(opts: {
       if (fs2.length) upsertConvFiles(conversationId, messageId, fs2, MAX_STORED_FILES);
     } catch (e) { console.warn("⚠️ Manguito Pro: no se pudieron guardar los archivos del proyecto:", (e as Error).message); }
   }
-  emit({ type: "done", status, messageId, ...(cost >= 0 ? { cost } : {}), ...(errorMessage ? { message: errorMessage } : {}) });
+  emit({ type: "done", status, messageId, ...(cost >= 0 ? { cost } : {}), ...(from ? { sources: from.sources } : {}), ...(now ? { versions: now.versions.length, version: now.version } : {}), ...(errorMessage ? { message: errorMessage } : {}) });
   afterChat(customerId, conversationId, status === "ok", source.kind, cost >= 0 ? messageId : 0, cost);
 }
 
@@ -1788,7 +1878,12 @@ export async function updateConvMemory(customerId: number, conversationId: numbe
     ].join("\n"),
     1100);
   if (!next) return;
-  setConvMemory(conversationId, await condenseConvMemory(customerId, next, source));
+  const memory = await condenseConvMemory(customerId, next, source);
+  // Mientras tanto editó su mensaje o pidió otra respuesta: esto ya no vale.
+  const end = listMessages(conversationId).pop();
+  if (!end || (end.id === last.id && end.text !== last.text) || !getConversation(customerId, conversationId) || !listMessages(conversationId).some(m => m.id === last.id)) return;
+  setConvMemory(conversationId, memory);
+  keepMemory(conversationId, prev?.memory ?? "", last.id);
 }
 
 /**
@@ -1796,10 +1891,10 @@ export async function updateConvMemory(customerId: number, conversationId: numbe
  * memoria + últimos 2 mensajes. `pending`: el último mensaje es del cliente y
  * aún no tiene respuesta (compactación automática): no entra en la memoria.
  */
-export async function compactMemory(customerId: number, conversationId: number, source: UsageSource, pending = false): Promise<boolean> {
+export async function compactMemory(customerId: number, conversationId: number, source: UsageSource, pending = false, skipId = 0): Promise<boolean> {
   const conv = getConversation(customerId, conversationId);
   if (!conv) return false;
-  const all = listMessages(conversationId);
+  const all = listMessages(conversationId).filter(m => m.id !== skipId);
   const msgs = pending && all.length && all[all.length - 1]!.role === "user" ? all.slice(0, -1) : all;
   const prev = getConvMemory(conversationId);
   const since = msgs.filter(m => m.id > Math.max(conv.summaryUpto, prev?.ctxFrom ?? 0) && (m.text.trim() || m.files.length)).slice(-12);
@@ -1920,7 +2015,7 @@ const MIN_CREDITS = 0.003;
 
 const SK = { enabled: "ai_store_enabled", packs: "ai_credit_packs", rate: "ai_exchange_rate", mult: "ai_charge_multiplier", name: "ai_store_name", image: "ai_store_image" };
 export type CreditPack = { priceSoles: number; usd: number };
-export type StoreConfig = { enabled: boolean; rate: number; multiplier: number; packs: CreditPack[]; name: string; imageUrl: string };
+export type StoreConfig = { enabled: boolean; rate: number; multiplier: number; packs: CreditPack[]; name: string; imageUrl: string; webPrice: number };
 // Cómo sale en el catálogo de la tienda y de mayoristas (Configuración → Catálogo).
 export const DEFAULT_PRODUCT_NAME = "Manguito Pro · IA con Claude";
 const DEFAULT_PACKS: CreditPack[] = [{ priceSoles: 10, usd: 10 }, { priceSoles: 20, usd: 20 }, { priceSoles: 50, usd: 50 }, { priceSoles: 100, usd: 100 }, { priceSoles: 200, usd: 200 }, { priceSoles: 5, usd: 5 }];
@@ -1937,7 +2032,7 @@ export function storeConfig(): StoreConfig {
   const packs = readJson<CreditPack[]>(SK.packs, DEFAULT_PACKS).filter(p => p && p.priceSoles > 0 && p.usd > 0).slice(0, MAX_PACKS);
   const image = getAdminSetting(SK.image) || "";
   return {
-    enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.8), multiplier: chargeMultiplier(), packs,
+    enabled: getAdminSetting(SK.enabled) === "1", rate: num(getAdminSetting(SK.rate), 3.8), multiplier: chargeMultiplier(), packs, webPrice: webPrice(),
     name: (getAdminSetting(SK.name) || "").trim() || DEFAULT_PRODUCT_NAME,
     imageUrl: isLocalMedia(image) && mediaFilePath(image.slice(MEDIA_PREFIX.length)) ? image : "",
   };
@@ -1965,6 +2060,11 @@ export function saveStoreConfig(body: any): string | null {
     const m = n(body.multiplier);
     if (!(m >= 1 && m <= 20)) return "El multiplicador debe estar entre 1 y 20.";
     setAdminSetting(SK.mult, String(m));
+  }
+  if (body?.webPrice !== undefined) {
+    const w = n(body.webPrice);
+    if (!(w >= 0 && w <= 5)) return "El precio de buscar en internet debe estar entre S/ 0 y S/ 5 (0 = apagado).";
+    setAdminSetting(WEB_PRICE_KEY, String(Math.round(w * 100) / 100));
   }
   if (body?.enabled !== undefined) setAdminSetting(SK.enabled, body.enabled ? "1" : "0");
   if (body?.name !== undefined) {

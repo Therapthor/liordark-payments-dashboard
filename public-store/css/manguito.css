@@ -1401,3 +1401,29 @@ body.mg.mg-switching .mg-mode-pill { transition: transform .38s var(--ease-ios),
   .mg-wave i, .mg-dictando .mg-mic::after, .mg-voz .mg-voz-orb i, .mg-voz .mg-voz-orb img { animation-duration: 3s !important; }
   .mg-dictando .mg-mic::after { animation: none; }
 }
+
+/* ═══ Otra respuesta · Editar · Internet ═══ */
+.mg-ver { display: inline-flex; align-items: center; color: var(--text-2); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.mg-ver button { width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
+.mg-ver button:hover:not(:disabled) { background: var(--hover); }
+.mg-ver button:disabled { opacity: .3; cursor: default; }
+.mg-dim { opacity: .35; pointer-events: none; transition: opacity .2s var(--ease); }
+.mg-msg.editing .mg-bubble, .mg-msg.editing > .mg-meta { display: none; }
+.mg-edit { width: min(92%, 560px); margin-left: auto; padding: 12px 14px; border: 1.5px solid var(--accent); border-radius: 18px; background: var(--surface); box-shadow: 0 0 0 4px rgba(245, 163, 10, .14); animation: mg-view-in .22s var(--ease-ios) both; }
+.mg-edit textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: none; color: var(--text); font: inherit; font-size: 16px; line-height: 1.45; padding: 0; }
+.mg-edit textarea:focus, .mg-edit textarea:focus-visible { outline: 0 !important; box-shadow: none; }
+.mg-edit > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.mg-edit button { border: 0; border-radius: 999px; padding: 9px 16px; font-size: 14px; font-weight: 700; cursor: pointer; background: none; color: var(--text-2); }
+.mg-edit button.mg-edit-ok { background: var(--primary); color: var(--primary-ink); }
+.mg-web-chip { flex-shrink: 0; border: 0; border-radius: 999px; padding: 7px 11px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12.5px; font-weight: 700; white-space: nowrap; cursor: pointer; animation: mg-view-in .22s var(--ease-ios) both; }
+.mg-web-chip i { font-style: normal; font-size: 15px; margin-left: 3px; }
+.mg-dictando .mg-web-chip { display: none; }
+.mg-box-bar:has(.mg-web-chip:not([hidden])) :is(#mg-packs-chip, .pi-chip, .mg-box-hint) { display: none !important; }
+.mg-plus-menu small { font-size: 12px; font-weight: 600; opacity: .65; margin-left: 4px; }
+.mg-plus-menu [aria-checked="true"] { background: var(--accent-soft); }
+.mg-src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; font-size: 12.5px; }
+.mg-src b { color: var(--muted); font-weight: 700; margin-right: 2px; }
+.mg-src a { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-2); font-weight: 600; text-decoration: none; }
+.mg-src a:hover { border-color: var(--accent); }
+[data-edit][hidden], [data-again][hidden], .mg-web-chip[hidden], .mg-plus-menu button[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .mg-edit, .mg-web-chip { animation: none; } }
