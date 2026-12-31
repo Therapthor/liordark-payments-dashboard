@@ -701,14 +701,14 @@ const transferError = (res: import("express").Response, err: any) => {
   res.status(err instanceof BulkError ? err.status : 500).json({ message: err instanceof BulkError ? err.message : "No se pudo traspasar. No se movió a nadie." });
 };
 router.get("/accounts/:id/transfer", (req, res) => {
-  try { res.json(transferInfo(Number(req.params.id))); } catch (err) { transferError(res, err); }
+  try { res.json(transferInfo(Number(req.params.id), req.query.vencidos === "1")); } catch (err) { transferError(res, err); }
 });
 router.post("/accounts/:id/transfer", (req, res) => {
-  try { res.json(transferAccount(Number(req.params.id), Number(req.body?.targetAccountId), req.body?.pauseSource === true)); } catch (err) { transferError(res, err); }
+  try { res.json(transferAccount(Number(req.params.id), Number(req.body?.targetAccountId), req.body?.pauseSource === true, req.body?.withExpired === true)); } catch (err) { transferError(res, err); }
 });
 router.post("/accounts/:id/transfer/undo", (req, res) => {
-  const ids = (Array.isArray(req.body?.undoIds) ? req.body.undoIds : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 50);
-  try { res.json(undoTransfer(Number(req.params.id), ids, req.body?.resumeSale === true)); } catch (err) { transferError(res, err); }
+  const list = (v: unknown) => (Array.isArray(v) ? v : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 100);
+  try { res.json(undoTransfer(Number(req.params.id), list(req.body?.undoIds), list(req.body?.resumeIds), list(req.body?.createdIds))); } catch (err) { transferError(res, err); }
 });
 
 // ↩️ Reversa: deshace un cambio de cuenta (el último del cliente, hasta 7 días).

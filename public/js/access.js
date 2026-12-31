@@ -1927,6 +1927,16 @@
     document.getElementById("replace-all-email").focus();
   }
 
+  /** Vuelve a cargar la plataforma abierta (cambiaron varias cuentas a la vez). */
+  async function reloadOpenPlatform() {
+    if (!activePlatformDetail) return refresh();
+    const open = openPlatformAccountIds;
+    const { accounts } = await api("/platforms/" + encodeURIComponent(activePlatformDetail) + "/accounts");
+    activePlatformAccounts = accounts;
+    openPlatformAccountIds = open;
+    renderPlatformAccounts();
+  }
+
   function initReplaceAllModal() {
     const modal = document.getElementById("replace-all-modal");
     document.getElementById("replace-all-cancel").addEventListener("click", () => { modal.hidden = true; });
@@ -1948,13 +1958,7 @@
         }) });
         modal.hidden = true;
         // Las tarjetas cambiaron de correo: se vuelve a cargar la plataforma abierta.
-        if (activePlatformDetail) {
-          const open = openPlatformAccountIds;
-          const { accounts } = await api("/platforms/" + encodeURIComponent(activePlatformDetail) + "/accounts");
-          activePlatformAccounts = accounts;
-          openPlatformAccountIds = open;
-          renderPlatformAccounts();
-        } else { await refresh(); }
+        await reloadOpenPlatform();
         loadPasswordChangePending();
         if (window.MP && MP.toast) MP.toast(`🔁 ${res.updated} cuenta(s) reemplazadas${res.merged ? ` (se juntaron ${res.merged} del otro grupo)` : ""} · ${res.notified} cliente(s) avisados`, 4200);
       } catch (err) {
@@ -2939,6 +2943,7 @@
 
   window.LiordarkAccess = {
     api, waLink,
+    reloadOpenPlatform,
     async refreshAccounts(ids) { for (const id of new Set(ids)) await refreshAccountInPlace(id); },
     init, load, loadProviderRenewals, loadPasswordChangePending, openComboOrderModal, openBulkAdd };
 })();
