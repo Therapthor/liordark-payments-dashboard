@@ -85,7 +85,7 @@ export const DEFAULT_KNOWLEDGE = `CÓMO FUNCIONA LIORDARK (liordark.com)
 - Avisos de vencimiento: por correo 3 días y 1 día antes (a las 6 am) y en la campanita 🔔. Sin correo registrado no llegan avisos: pedir que lo registre en «Mis cuentas».
 - Códigos de inicio de sesión: en el menú «Códigos» ve todos los que llegaron en las últimas 24 horas y toca «Actualizar» para buscar nuevos, las veces que quiera (sin límite). También se pueden pedir aquí en el chat.
 - Garantía: todas las cuentas tienen garantía mientras estén vigentes; si fallan se reportan en Soporte y se reparan o se reemplazan.
-- Combos: el cliente puede armar su combo con descuento según cuántos servicios lleve.
+- Combos: «Arma tu combo» en el catálogo, con todo por 1, 3, 6 o 12 meses. Descuento de 1 mes: 5 % con 2, 15 % con 3 o 4, 20 % con 5 o más; de 3 meses: 5 % con 2, 10 % con 3 o más; de 6 y 12 meses: 5 %. En planes de varios meses algunos no llevan descuento (se ve al armarlo). También puede sumar un plan anual como extra a precio normal en el mismo pago; ese se renueva aparte.
 - Mayoristas: mayorista.liordark.com (membresía) para revender a precio mayorista.
 - WhatsApp: nuestro número anterior fue restringido; compras y soporte ahora solo en la web (chat de Soporte, campanita y correo).
 - Ingreso a la tienda: con correo y un código de 4 dígitos. Clientes antiguos: celular y PIN; si olvidó el PIN, «¿Olvidaste tu PIN?» le manda un SMS para crear uno nuevo. Si su acceso se bloqueó por intentos, puede pedir el desbloqueo desde la misma pantalla.

@@ -12,6 +12,7 @@ import {
   pickBestFitProfile,
   replaceClientAccount,
   assignClientToFreeProfile,
+  sellProfile,
   listAccountSubscribers,
   listPlacementSlots,
   type AccessAccountWithProfiles,
@@ -467,6 +468,18 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
       }
     }
 
+    // Combo de varios meses en una plataforma sin ciclo de perfiles (ChatGPT, Spotify, Claude…): ninguna cuenta
+    // dura hasta su fecha; se entrega igual que una venta con ese plan, por los días que le quedan.
+    const left = daysBetween(today, pend.expiresAt);
+    if (pend.planMonths && !aligned && left > 31) {
+      const sold = sellProfile(pend.platform, pend.clientPhone, pend.orderRef, null, { days: left, months: pend.planMonths });
+      if (!sold) { result.notPlaced.push({ ...base, reason: `No hay cupos libres de ${pend.platform}` }); continue; }
+      markPendingAssigned(pend.id, sold.accountId);
+      slotsByPlatform.delete(pend.platform); // se tomó un cupo: se vuelve a leer
+      result.assignedList.push({ ...base, accountId: sold.accountId, accountEmail: sold.email, accountExpiresAt: sold.expiresAt });
+      continue;
+    }
+
     let placed: { id: number; email: string; expiresAt: string | null; free: number; renewing: boolean; dropping: boolean } | null = null;
     let placedDate = pend.expiresAt;
     for (;;) {
@@ -492,6 +505,7 @@ export const assignPendingClients = db.transaction((): AssignPendingResult => {
         accountId: target.id, clientPhone: pend.clientPhone, wholesalerId: pend.wholesalerId, expiresAt: date,
       });
       if (profileId) {
+        if (pend.planMonths) db.prepare(`UPDATE access_profiles SET plan_months = ?, order_ref = ? WHERE id = ?`).run(pend.planMonths, pend.orderRef, profileId);
         target.free--; placed = target; placedDate = date;
         if (date !== pend.expiresAt) recordGift("mudanza", pend.platform, target.id, profileId, pend.expiresAt, date);
         break;

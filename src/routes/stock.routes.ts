@@ -27,6 +27,7 @@ import {
   findClientProfileForRenewal,
 } from "../db/access.repository";
 import { findPlanOrder, planFor, plansFor } from "../services/plans.service";
+import { comboPlanItem } from "../services/combo-plans.service";
 import { isBrainPlatform, extendClientDate } from "../db/brain-platforms";
 import { db } from "../db/db";
 import { renewAccount, accountStatus, daysLeft, limaTodayISO, addDaysISO } from "../services/access.service";
@@ -148,9 +149,10 @@ router.post("/sell", (req, res) => {
 
   // Plan por meses elegido en la tienda (Crunchyroll, Netflix, ChatGPT, CapCut).
   const planOrder = ref ? findPlanOrder(ref) : null;
-  const plan = planOrder ? planFor(platform, planOrder.months) : null;
+  const inCombo = planOrder ? null : comboPlanItem(ref, platform); // combo por meses o extra anual
+  const plan = planOrder ? planFor(platform, planOrder.months) : inCombo?.plan ?? null;
 
-  const sold = sellProfile(platform, clientPhone, ref, null, plan ? { days: plan.days, months: plan.months } : undefined);
+  const sold = sellProfile(platform, clientPhone, inCombo?.orderRef ?? ref, null, plan ? { days: plan.days, months: plan.months } : undefined);
   if (!sold) {
     res.status(409).json({ success: false, message: "Sin stock disponible en esa plataforma." });
     return;
@@ -230,7 +232,7 @@ router.post("/release-by-order-ref", (req, res) => {
 // plataforma de un combo YA PAGADO como pendiente de cuenta nueva (se asigna sola
 // al subir stock) y avisa al cliente en la campanita.
 router.post("/pending-assignment", (req, res) => {
-  const { platform, clientPhone, days } = req.body ?? {};
+  const { platform, clientPhone, orderRef, days } = req.body ?? {};
   const plat = typeof platform === "string" ? platform.trim() : "";
   const phone = typeof clientPhone === "string" ? normalizePeruPhone(clientPhone) : "";
   const d = days === undefined || days === null ? 30 : Number(days);
@@ -242,9 +244,11 @@ router.post("/pending-assignment", (req, res) => {
     res.status(400).json({ message: "days inválido." });
     return;
   }
+  const item = comboPlanItem(typeof orderRef === "string" ? orderRef : "", plat); // pagó varios meses: conserva su plan
   createPendingAssignment({
     platform: plat, clientPhone: phone, wholesalerId: null, profileName: "",
-    expiresAt: addDaysISO(limaTodayISO(), d), fromEmail: "",
+    expiresAt: addDaysISO(limaTodayISO(), item?.plan.days ?? d), fromEmail: "",
+    ...(item ? { planMonths: item.plan.months, orderRef: item.orderRef } : {}),
   });
   try {
     createCustomerNotification(phone, "support_update", plat, "",
@@ -362,7 +366,7 @@ router.post("/canva-orders", (req, res) => {
 
   // Plan por meses (GEMINI, CANVA): lo eligió el cliente al crear el pedido web.
   const planOrder = findPlanOrder(String(orderName));
-  const plan = planOrder ? planFor(platformTag, planOrder.months) : null;
+  const plan = planOrder ? planFor(platformTag, planOrder.months) : comboPlanItem(String(orderName), platformTag)?.plan ?? null;
   const planDays = plan ? plan.days : manualActivationPlanDays(platformTag);
 
   if (email) {

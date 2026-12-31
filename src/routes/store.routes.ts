@@ -66,6 +66,7 @@ import { listReportableAccounts, reportClientProblem, listClientTicketViews, CLI
 import { findOpenTicketForAccount } from "../db/support-tickets.repository";
 import { emitDashboardEvent } from "../utils/live-events.util";
 import { plansFor, planFor, savePlanOrder, money } from "../services/plans.service";
+import { COMBO_MONTHS, comboLabel, comboNoDiscount, comboTotal, saveComboPlan } from "../services/combo-plans.service";
 import { isSafeEmail, cleanEmail } from "../utils/email.util";
 import { suspiciousReason, autoBlockCustomer, clientIp } from "../services/security.service";
 import { CUSTOMER_SESSION_COOKIE } from "../services/customer-auth.service";
@@ -126,14 +127,9 @@ function noStockMessage(title: string): string {
 // descuento por cantidad de productos distintos, no por catálogo fijo.
 // ─────────────────────────────────────────────────────────────
 
-const MIN_CUSTOM_COMBO_ITEMS = 2;
+// (reglas y meses en services/combo-plans.service.ts).
 
-function customComboDiscountRate(itemCount: number): number {
-  if (itemCount >= 5) return 0.20;
-  if (itemCount >= 3) return 0.15;
-  if (itemCount === 2) return 0.05;
-  return 0;
-}
+const MIN_CUSTOM_COMBO_ITEMS = 2;
 
 // ─────────────────────────────────────────────────────────────
 // TIENDA WEB (liordark.com) — el catálogo (/catalog, más abajo) es
@@ -638,7 +634,7 @@ router.post("/renewals/combo", requireCustomerSession, (req, res) => {
   const changed = changeCombo(combo, list(req.body?.remove), add);
   if (!changed.ok) return res.status(409).json({ message: changed.message });
   if (req.body?.quote === true) {
-    return res.json({ price: changed.combo.price, before: combo.price, sum: changed.sum.toFixed(2), pct: Math.round(changed.rate * 100), changed: changed.combo !== combo,
+    return res.json({ price: changed.combo.price, before: combo.price, sum: changed.sum.toFixed(2), pct: Math.round(changed.rate * 100), changed: changed.combo !== combo, oneMonth: combo.priceSource === "catalog_sum",
       items: (combo.parts ?? []).map(p => ({ platform: p.platform, label: p.label, price: p.price.toFixed(2) })) });
   }
   cleanOldPayLinks();
@@ -753,7 +749,8 @@ export function publicCatalog() {
     inStock: c.items.every(i => availableFor(i.platform, available) >= i.quantity),
   }));
 
-  return { products, combos, now: Date.now() };
+  // Sin descuento en los combos de varios meses (los de 1 mes no cambian).
+  return { products, combos, comboNoLongDiscount: comboNoDiscount(products.map(p => p.platform)), now: Date.now() };
 }
 router.get("/catalog", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -1389,6 +1386,12 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
   const customComboPlatforms: string[] | undefined = rawCustomCombo
     ? [...new Set(rawCustomCombo.map((p: unknown) => String(p).trim().toUpperCase()).filter((s: string) => s.length > 0))]
     : undefined;
+  // Meses del combo entero y extras anuales (a precio normal, fuera del combo).
+  const comboMonths = Number(req.body?.comboMonths ?? 1);
+  const comboExtras: string[] = customComboPlatforms && Array.isArray(req.body?.comboExtras)
+    ? [...new Set<string>(req.body.comboExtras.map((p: unknown) => String(p).trim().toUpperCase()).filter((s: string) => s.length > 0))]
+    : [];
+  const comboAll = customComboPlatforms ? [...customComboPlatforms, ...comboExtras] : undefined;
 
   if (!platform && !comboId && !customComboPlatforms) {
     return res.status(400).json({ message: "Falta 'platform', 'comboId' o 'customComboPlatforms'." });
@@ -1427,22 +1430,28 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
     if (!inStock) {
       return res.status(409).json({ message: "Estamos subiendo stock de " + combo.name + ". Vuelve en un rato.", noStock: true });
     }
-  } else if (customComboPlatforms) {
+  } else if (customComboPlatforms && comboAll) {
+    if (!COMBO_MONTHS.includes(comboMonths)) {
+      return res.status(400).json({ message: "Elige un combo de 1, 3, 6 o 12 meses." });
+    }
+    if (comboExtras.some(p => customComboPlatforms.includes(p))) {
+      return res.status(400).json({ message: "Un producto está en tu combo y también como extra. Quita uno de los dos." });
+    }
     if (customComboPlatforms.length < MIN_CUSTOM_COMBO_ITEMS) {
       return res.status(400).json({ message: `Un combo armado necesita al menos ${MIN_CUSTOM_COMBO_ITEMS} productos.` });
     }
     // CANVA, GEMINI AI PRO y YOUTUBE PREMIUM dentro de un combo armado —
     // mismo correo (y, si incluye YOUTUBE, contraseña) que se les pide en
     // la compra suelta, acá para todo el combo de una vez.
-    if (customComboPlatforms.some(isManualActivationPlatform) && !clientEmail) {
+    if (comboAll.some(isManualActivationPlatform) && !clientEmail) {
       return res.status(400).json({ message: "Falta el correo para activar las plataformas de tu combo." });
     }
-    if (customComboPlatforms.some(requiresPasswordPlatform) && !clientPassword) {
+    if (comboAll.some(requiresPasswordPlatform) && !clientPassword) {
       return res.status(400).json({ message: "Falta la contraseña para activar YouTube Premium en tu combo." });
     }
     const catalog = listCatalogProducts(true);
-    let sum = 0;
-    for (const plat of customComboPlatforms) {
+    const items: { platform: string; monthly: number }[] = [];
+    for (const plat of comboAll) {
       const product = catalog.find(p => p.platform.trim().toUpperCase() === plat);
       if (!product) {
         return res.status(404).json({ message: "Producto no encontrado: " + plat });
@@ -1450,10 +1459,14 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
       if (availableFor(plat, available) <= 0) {
         return res.status(409).json({ message: noStockMessage(product.title), noStock: true });
       }
-      sum += promoMap.get(plat)?.promoPrice ?? parseFloat(product.price);
+      if (!comboExtras.includes(plat)) items.push({ platform: plat, monthly: promoMap.get(plat)?.promoPrice ?? parseFloat(product.price) });
     }
-    const rate = customComboDiscountRate(customComboPlatforms.length);
-    customComboTotalPrice = Math.round(sum * (1 - rate) * 100) / 100;
+    const priced = comboTotal(items, comboMonths, comboExtras);
+    if (!priced.ok) {
+      const title = catalog.find(p => p.platform.trim().toUpperCase() === priced.platform)?.title || priced.platform;
+      return res.status(400).json({ message: title + " no tiene ese plan. Quítalo o elige otra duración." });
+    }
+    customComboTotalPrice = priced.total;
   }
 
   // Saldo a favor (prorrateos): se descuenta SOLO del precio de una plataforma suelta.
@@ -1521,23 +1534,24 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
         ...(plan ? { planPrice: finalPlatformPrice ?? unitPlanPrice, planMonths: plan.months }
           : finalPlatformPrice !== undefined ? { planPrice: finalPlatformPrice }
           : promo ? { planPrice: promo.promoPrice } : {}),
-        customCombo: customComboPlatforms
+        customCombo: customComboPlatforms && comboAll
           ? {
-              platforms:  customComboPlatforms,
+              platforms:  comboAll,
               totalPrice: customComboTotalPrice,
-              comboName:  "Combo armado (" + customComboPlatforms.length + ")",
+              comboName:  comboLabel(customComboPlatforms.length, comboMonths, comboExtras),
             }
           : undefined,
       },
       { headers: { "x-dashboard-key": env.DASHBOARD_API_KEY }, timeout: 15_000 }
     );
     if (plan && platform && response.data?.orderName) savePlanOrder(String(response.data.orderName), platform, plan.months);
+    if (customComboPlatforms && response.data?.orderName) saveComboPlan(String(response.data.orderName), customComboPlatforms, comboMonths, comboExtras);
     // Si guardar el dueño del pedido falla, la compra sigue igual (solo no
     // se podrá mostrar «¡Pago aprobado!» para esa reserva).
     if (response.data?.orderName) {
       try {
         const soldItems = platform ? [{ platform }]
-          : customComboPlatforms ? customComboPlatforms.map(pl => ({ platform: pl }))
+          : customComboPlatforms ? (comboMonths === 1 ? customComboPlatforms : []).map(pl => ({ platform: pl })) // promos: solo 1 mes
           : (listCombos(true).find(c => c.id === comboId)?.items ?? []).map(i => ({ platform: i.platform, qty: i.quantity }));
         recordStoreSale(soldItems);
       } catch (err) { console.error("promos stock:", err); }
@@ -1555,7 +1569,7 @@ async function runCheckout(req: any, res: any, customerArg: Customer | null, gue
       try { holdCredit(String(response.data.orderName), customer.phone, creditUsed); } catch (err) { console.error("saldo:", err); }
     }
     const metaProducts = platform ? [platform]
-      : customComboPlatforms ?? (listCombos(true).find(c => c.id === comboId)?.items ?? []).map(i => i.platform);
+      : comboAll ?? (listCombos(true).find(c => c.id === comboId)?.items ?? []).map(i => i.platform);
     const meta = trackMetaOrder(req, String(response.data?.orderName || ""), response.data?.amount, metaProducts);
     if (guest) {
       // Sin nombre de pedido (lleva el celular del cliente): el navegador recibe un id propio y un secreto.

@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/mango-base.css">
 <link rel="stylesheet" href="/css/cat.css">
-<link rel="stylesheet" href="/css/mango-store.css?v=20261222c">
+<link rel="stylesheet" href="/css/mango-store.css?v=20261231a">
 <link rel="stylesheet" href="/css/combo-renovar.css?v=20261227a">
 <link rel="stylesheet" href="/css/codigos-lista.css">
 <link rel="stylesheet" href="/css/promos.css">
@@ -577,21 +577,30 @@ try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-m
 
       <div class="build-combo-head">
         <h2 class="build-combo-head-title">Arma tu combo</h2>
-        <p class="build-combo-head-sub">2 cuentas = 5% · 3 a 4 = 15% · 5 o más = 20% dcto</p>
-        <div class="build-combo-progress">
-          <div class="build-combo-seg" id="build-combo-seg-1"></div>
-          <div class="build-combo-seg" id="build-combo-seg-2"></div>
-          <div class="build-combo-seg" id="build-combo-seg-3"></div>
-          <div class="build-combo-seg" id="build-combo-seg-4"></div>
-        </div>
-        <div class="build-combo-tiers"><span>1</span><span>5% OFF</span><span>15% OFF</span><span>20% OFF</span></div>
+        <p class="build-combo-head-sub" id="build-combo-sub">2 cuentas = 5% · 3 a 4 = 15% · 5 o más = 20% dcto</p>
+        <div class="build-combo-progress" id="build-combo-progress"></div>
+        <div class="build-combo-tiers" id="build-combo-tiers"></div>
       </div>
 
       <div class="build-combo-body">
-        <div id="build-combo-catalog" class="build-combo-catalog"></div>
+        <div class="build-combo-pick">
+          <p class="build-combo-pick-label" id="build-combo-months-label">¿Por cuánto tiempo?</p>
+          <div class="build-combo-switch" id="build-combo-months" role="group" aria-labelledby="build-combo-months-label">
+            <button type="button" data-months="1">1 mes<small>hasta −20%</small></button>
+            <button type="button" data-months="3">3 meses<small>hasta −10%</small></button>
+            <button type="button" data-months="6">6 meses<small>−5%</small></button>
+            <button type="button" data-months="12">12 meses<small>−5%</small></button>
+          </div>
+          <div class="build-combo-switch build-combo-tabs" id="build-combo-tabs" role="group" aria-label="Qué agregar">
+            <button type="button" data-tab="combo">Mi combo</button>
+            <button type="button" data-tab="extra">+ Extra anual</button>
+          </div>
+          <p class="build-combo-extra-note" id="build-combo-extra-note" hidden>12 meses a su precio normal, en el mismo pago. No cambia tu descuento.</p>
+          <div id="build-combo-catalog" class="build-combo-catalog"></div>
+        </div>
 
         <div class="build-combo-cart">
-          <h3>Tu combo</h3>
+          <h3 id="build-combo-cart-title">Tu combo</h3>
           <div id="build-combo-cart-list" class="build-combo-cart-list"></div>
           <p class="muted small" id="build-combo-cart-empty">Todavía no agregaste productos.</p>
 
@@ -700,8 +709,8 @@ try { if (!sessionStorage.getItem("lq_carga") && !matchMedia("(prefers-reduced-m
 <script src="/js/codigos-lista.js"></script>
 <script src="/js/correos.js"></script>
 <script src="/js/correo-malo.js"></script>
-<script src="/js/combo-renovar.js?v=20261227a"></script>
-<script src="/js/app.js?v=20261229a"></script>
+<script src="/js/combo-renovar.js?v=20261231a"></script>
+<script src="/js/app.js?v=20261231a"></script>
 <script src="/js/temporadas.js"></script>
 <script src="/js/animaciones.js"></script>
 <script src="/js/compras-recientes.js"></script>

@@ -5,6 +5,7 @@ import { isBrainPlatform, extendClientDate } from "./brain-platforms";
 import { createCustomerNotification } from "./customer-notifications.repository";
 import { createWholesalerNotification } from "./wholesaler-notifications.repository";
 import { listComboMembersByPhone } from "./access-history.repository";
+import { isPlanCombo } from "./combo-plans.repository";
 import { createPendingAssignment } from "./pending-assignments.repository";
 import { createSupportTicket, createSystemIncident } from "./support-tickets.repository";
 
@@ -345,7 +346,8 @@ export function listPayLinkCandidates(
     const left = daysLeftOf(earliest);
     const tags = list.map(r => r.platformTag || r.platform);
     const own = (db.prepare(`SELECT price FROM combo_prices WHERE order_ref = ?`).get(orderRef) as { price: string } | undefined)?.price;
-    const paid = own ? parseFloat(own) : paidAmountForOrder(orderName);
+    // Combo de varios meses o con extras: lo que pagó no es el precio de 1 mes más.
+    const paid = own ? parseFloat(own) : isPlanCombo(orderName) ? null : paidAmountForOrder(orderName);
     const catalogSum = list.reduce((s, r) => s + (parseFloat(String(r.price || "").replace(",", ".")) || 0), 0);
     const price = paid ?? Math.round(catalogSum * (1 - comboRate(list.length)) * 100) / 100;
     // Combo ya pagado: unas esperan al proveedor o al corte y a las demás ya se les sumaron los días.

@@ -285,6 +285,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_pending_assignments_open ON pending_account_assignments(assigned_at);
 `);
+ensureColumn("pending_account_assignments", "plan_months", "plan_months INTEGER");
+ensureColumn("pending_account_assignments", "order_ref",   "order_ref TEXT NOT NULL DEFAULT ''");
 
 // LINK DE PAGO DE RENOVACIÓN (Reno-manual) — varias cuentas del mismo
 // cliente en un solo pago Yape. Vale hasta la medianoche del día en que

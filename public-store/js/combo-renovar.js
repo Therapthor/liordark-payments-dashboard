@@ -73,7 +73,7 @@
         if (mine !== seq || !el.isConnected) return;
         if (!items.length) { items = q.items; rows(); }
         $(".cr-price").innerHTML = (q.changed && q.before !== q.price ? `<s>S/ ${esc(q.before)}</s> ` : "") + `S/ ${esc(q.price)}`;
-        $(".cr-note").textContent = !q.changed ? "El mismo precio que pagaste" : q.pct ? `Incluye ${q.pct}% de descuento por combo` : "Con 1 producto no hay descuento de combo";
+        $(".cr-note").textContent = !q.changed ? (q.oneMonth ? "1 mes más de tu combo" : "El mismo precio que pagaste") : q.pct ? `Incluye ${q.pct}% de descuento por combo` : "Con 1 producto no hay descuento de combo";
         go.textContent = `Renovar por S/ ${q.price}`;
         go.disabled = false;
       } catch (e) {

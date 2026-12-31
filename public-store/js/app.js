@@ -1494,7 +1494,8 @@
     }
   }
 
-  function setCatalog({ products, now }) {
+  function setCatalog({ products, now, comboNoLongDiscount }) {
+    if (Array.isArray(comboNoLongDiscount)) comboNoLong = comboNoLongDiscount;
     if (now) promoSkew = Number(now) - Date.now();
     // Orden de siempre: por precio (de menor a mayor). Solo si el dueño
     // ordenó a mano con ▲▼ (algún sortOrder > 0) se usa ese orden.
@@ -1589,6 +1590,10 @@
 
   const MIN_CUSTOM_COMBO_ITEMS = 2;
   let comboBuilderCart = []; // platforms elegidas, sin repetir
+  let comboMonths = 1;       // todo el combo dura lo mismo: 1, 3, 6 o 12 meses
+  let comboExtras = [];      // planes anuales a precio normal, fuera del combo
+  let comboTab = "combo";    // «combo» | «extra»
+  let comboNoLong = [];      // sin descuento en los combos de varios meses (lo manda el servidor)
 
   // Propuestas de banner (vista previa con ?banner=1..5, sin tocar la
   // tienda real). 0 = el banner de siempre. Para dejar una fija, cambiar
@@ -1778,41 +1783,85 @@
     `;
   }
 
-  function comboDiscountRate(count) {
-    if (count >= 5) return 0.20;
-    if (count >= 3) return 0.15;
-    if (count === 2) return 0.05;
-    return 0;
+  // Mismas reglas que el servidor (services/combo-plans.service.ts), que es quien pone el precio.
+  function comboDiscountRate(count, months = 1) {
+    if (count < 2) return 0;
+    if (months === 1) return count >= 5 ? 0.20 : count >= 3 ? 0.15 : 0.05;
+    if (months === 3) return count >= 3 ? 0.10 : 0.05;
+    return 0.05;
   }
+  const comboNum = (v) => parseFloat(String(v ?? "").replace(",", ".")) || 0;
+  const comboMonthsLabel = (m) => m === 12 ? "12 meses" : m === 1 ? "1 mes" : m + " meses";
+  /** Precio del producto con esa duración; 0 = no tiene ese plan. */
+  function comboPrice(p, months) {
+    if (months === 1) return comboNum(effPrice(p));
+    const pl = (p.plans || []).find(x => Number(x.months) === months);
+    return pl ? comboNum(pl.price) : 0;
+  }
+  const comboFind = (platform) => cachedProducts.find(p => p.platform === platform);
 
   function comboBuilderSelection() {
-    const items = comboBuilderCart
-      .map(platform => cachedProducts.find(p => p.platform === platform))
-      .filter(Boolean);
-    const sum  = items.reduce((s, p) => s + parseFloat(effPrice(p)), 0);
-    const rate = comboDiscountRate(items.length);
-    const total = sum * (1 - rate);
-    return { items, sum, rate, total };
+    const items  = comboBuilderCart.map(comboFind).filter(p => p && comboPrice(p, comboMonths) > 0);
+    const extras = comboExtras.map(comboFind).filter(p => p && comboPrice(p, 12) > 0);
+    const rate = comboDiscountRate(items.length, comboMonths);
+    const noDisc = (p) => comboMonths > 1 && comboNoLong.includes(p.platform);
+    const sum  = items.reduce((s, p) => s + comboPrice(p, comboMonths), 0);
+    const net  = items.reduce((s, p) => s + comboPrice(p, comboMonths) * (noDisc(p) ? 1 : 1 - rate), 0);
+    const total = Math.round((net + extras.reduce((s, p) => s + comboPrice(p, 12), 0)) * 100) / 100;
+    return { items, extras, sum, rate, total, off: sum - net, noDisc };
   }
 
   function renderComboBuilderCatalog() {
     const container = document.getElementById("build-combo-catalog");
-    const inStock = cachedProducts.filter(p => !isOutOfStock(p, "platform"));
-    container.innerHTML = inStock.map(p => {
-      const added = comboBuilderCart.includes(p.platform);
+    const extraTab = comboTab === "extra", months = extraTab ? 12 : comboMonths;
+    const { rate, noDisc } = comboBuilderSelection();
+    // Como extra no se ofrece lo que ya va en el combo.
+    const list = cachedProducts.filter(p => !isOutOfStock(p, "platform") && comboPrice(p, months) > 0
+      && !(extraTab && comboBuilderCart.includes(p.platform)));
+    container.innerHTML = list.map(p => {
+      const added = (extraTab ? comboExtras : comboBuilderCart).includes(p.platform);
+      const price = comboPrice(p, months);
+      const priceHtml = months > 1
+        ? `S/ ${soles(price)} <span class="build-combo-item-month">· S/ ${(price / months).toFixed(2)} al mes</span>`
+        : promoLive(p) ? `<s class="promo-old">S/ ${escapeHtml(p.price)}</s> <b class="promo-new">🔥 S/ ${escapeHtml(promoLive(p).price)}</b>` : "S/ " + escapeHtml(p.price);
       return `
         <div class="build-combo-item">
           ${platformChip(p.platform, "sm")}
           <div class="build-combo-item-info">
             <span class="build-combo-item-name">${escapeHtml(p.title)}</span>
-            <span class="build-combo-item-price">${promoLive(p) ? `<s class="promo-old">S/ ${escapeHtml(p.price)}</s> <b class="promo-new">🔥 S/ ${escapeHtml(promoLive(p).price)}</b>` : "S/ " + escapeHtml(p.price)}</span>
+            <span class="build-combo-item-price">${priceHtml}</span>
+            ${!extraTab && rate > 0 && noDisc(p) ? '<span class="build-combo-item-note">Sin descuento en este plan</span>' : ""}
           </div>
-          <button class="build-combo-add-btn" data-platform="${escapeHtml(p.platform)}" type="button" ${added ? "disabled" : ""} aria-label="${added ? "Agregado" : "Agregar"}">
+          <button class="build-combo-add-btn" data-platform="${escapeHtml(p.platform)}" type="button" ${added ? "disabled" : ""} aria-label="${added ? "Agregado: " : "Agregar "}${escapeHtml(p.title)}">
             ${added ? "✓" : "+"}
           </button>
         </div>
       `;
-    }).join("");
+    }).join("") || '<p class="muted small">No hay productos con ese plan por ahora.</p>';
+  }
+
+  function renderComboBuilderHead(count) {
+    const m = comboMonths;
+    document.querySelectorAll("#build-combo-months button").forEach(b => {
+      const on = Number(b.dataset.months) === m;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    document.getElementById("build-combo-sub").textContent = m === 1 ? "2 cuentas = 5% · 3 a 4 = 15% · 5 o más = 20% dcto"
+      : m === 3 ? "2 cuentas = 5% · 3 o más = 10% dcto" : "5% de descuento desde 2 cuentas";
+    // Barra de progreso: un tramo por cada escalón de esa duración.
+    const steps = m === 1 ? [[1, "1"], [2, "5% OFF"], [3, "15% OFF"], [5, "20% OFF"]] : m === 3 ? [[1, "1"], [2, "5% OFF"], [3, "10% OFF"]] : [[1, "1"], [2, "5% OFF"]];
+    document.getElementById("build-combo-progress").innerHTML = steps.map(([n]) => `<div class="build-combo-seg${count >= n ? " on" : ""}"></div>`).join("");
+    document.getElementById("build-combo-tiers").innerHTML = steps.map(([, t]) => `<span>${t}</span>`).join("");
+    // Con el combo anual no hace falta el extra: todo ya es de 12 meses.
+    const tabs = document.getElementById("build-combo-tabs");
+    tabs.hidden = m === 12;
+    tabs.querySelectorAll("button").forEach(b => {
+      const on = b.dataset.tab === comboTab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    document.getElementById("build-combo-extra-note").hidden = comboTab !== "extra";
   }
 
   function renderComboBuilderCart() {
@@ -1821,53 +1870,41 @@
     const discountLabel = document.getElementById("build-combo-discount-label");
     const totalEl        = document.getElementById("build-combo-total");
     const buyBtn          = document.getElementById("build-combo-buy-btn");
-    const { items, rate, total } = comboBuilderSelection();
+    const { items, extras, rate, total, off, noDisc } = comboBuilderSelection();
+    const n = items.length, pct = Math.round(rate * 100);
 
-    if (items.length === 0) {
-      list.innerHTML = "";
-      empty.hidden = false;
-    } else {
-      empty.hidden = true;
-      list.innerHTML = items.map(p => `
+    const row = (p, price, tag, extra) => `
         <div class="build-combo-cart-row">
-          <span>${escapeHtml(p.title)}</span>
-          <span>S/ ${escapeHtml(effPrice(p))}</span>
-          <button class="build-combo-remove-btn" data-platform="${escapeHtml(p.platform)}" type="button" aria-label="Quitar">✕</button>
-        </div>
-      `).join("");
-    }
+          <span>${escapeHtml(p.title)}${tag ? ` <i class="build-combo-tag">${tag}</i>` : ""}</span>
+          <span>S/ ${price}</span>
+          <button class="build-combo-remove-btn" data-platform="${escapeHtml(p.platform)}"${extra ? ' data-extra="1"' : ""} type="button" aria-label="Quitar ${escapeHtml(p.title)}">✕</button>
+        </div>`;
+    empty.hidden = n + extras.length > 0;
+    const before = list.childElementCount;
+    list.innerHTML = items.map(p => row(p, comboMonths === 1 ? escapeHtml(effPrice(p)) : soles(comboPrice(p, comboMonths)), rate > 0 && noDisc(p) ? "sin dcto" : "", false)).join("")
+      + extras.map(p => row(p, soles(comboPrice(p, 12)), "extra anual", true)).join("");
+    if (list.childElementCount > before) list.scrollLeft = list.scrollWidth; // en el celular, a la vista lo último
+    document.getElementById("build-combo-cart-title").textContent = "Tu combo" + (comboMonths > 1 ? " · " + comboMonthsLabel(comboMonths) : "");
 
-    if (items.length === 0) {
-      discountLabel.textContent = "";
-      totalEl.textContent = "";
-    } else if (items.length < MIN_CUSTOM_COMBO_ITEMS) {
-      discountLabel.textContent = "Agrega 1 más para desbloquear 5% dcto";
-      totalEl.textContent = "S/ " + total.toFixed(2);
-    } else if (rate < 0.15) {
-      discountLabel.textContent = "5% de descuento — agrega 1 más para 15%";
-      totalEl.textContent = "S/ " + total.toFixed(2);
-    } else if (rate < 0.20) {
-      const falta = 5 - items.length;
-      discountLabel.textContent = "15% de descuento — agrega " + falta + " más para 20%";
-      totalEl.textContent = "S/ " + total.toFixed(2);
-    } else {
-      discountLabel.textContent = "🎉 20% de descuento aplicado";
-      totalEl.textContent = "S/ " + total.toFixed(2);
+    let label = "";
+    if (n === 0) label = extras.length ? "Agrega 2 productos a tu combo" : "";
+    else if (n < MIN_CUSTOM_COMBO_ITEMS) label = "Agrega 1 más para desbloquear 5% dcto";
+    else {
+      const next = [n + 1, 3, 5].filter(k => k > n && comboDiscountRate(k, comboMonths) > rate).sort((a, b) => a - b)[0];
+      label = off > 0.004 ? `${pct}% de descuento: ahorras S/ ${off.toFixed(2)}` : "Estos productos no llevan descuento en este plan";
+      if (next) label += ` — agrega ${next - n} más para ${Math.round(comboDiscountRate(next, comboMonths) * 100)}%`;
+      else if (off > 0.004) label = "🎉 " + label;
     }
-
-    buyBtn.disabled = items.length < MIN_CUSTOM_COMBO_ITEMS;
-
-    // Barra de progreso del header — 1 seg prendido por cada producto
-    // agregado: 1, 2 (5%), 3–4 (15%), 5+ (20%).
-    const litSegs = items.length >= 5 ? 4 : Math.min(items.length, 3);
-    for (let i = 1; i <= 4; i++) {
-      document.getElementById("build-combo-seg-" + i).classList.toggle("on", i <= litSegs);
-    }
+    discountLabel.textContent = label;
+    totalEl.textContent = n + extras.length ? "S/ " + total.toFixed(2) : "";
+    buyBtn.disabled = n < MIN_CUSTOM_COMBO_ITEMS;
+    buyBtn.textContent = extras.length ? "Comprar todo" : "Comprar combo";
+    renderComboBuilderHead(n);
 
     // Canva / Gemini AI Pro (y YouTube Premium, que además pide contraseña)
     // se activan a mano con el correo del cliente — se pide una sola vez
     // para todo el combo, aunque incluya más de una de estas plataformas.
-    const manualItems = items.filter(p => isManualActivationPlatform(p.platform));
+    const manualItems = [...items, ...extras].filter(p => isManualActivationPlatform(p.platform));
     document.getElementById("build-combo-manual-fields").hidden = manualItems.length === 0;
     document.getElementById("build-combo-manual-platforms").textContent =
       manualItems.map(p => p.title).join(" y ");
@@ -1877,8 +1914,25 @@
     renderComboBuilderCatalog();
   }
 
+  /** Cambia la duración: lo que no tenga ese plan sale del combo y se avisa. */
+  function setComboMonths(months) {
+    comboMonths = months;
+    const out = comboBuilderCart.map(comboFind).filter(p => p && !(comboPrice(p, months) > 0));
+    comboBuilderCart = comboBuilderCart.filter(x => !out.some(p => p.platform === x));
+    let moved = [];
+    if (months === 12) { // el combo ya es anual: los extras pasan a ser parte de él
+      moved = comboExtras.slice(); comboExtras = []; comboTab = "combo";
+      comboBuilderCart.push(...moved.filter(x => !comboBuilderCart.includes(x)));
+    }
+    const e = document.getElementById("build-combo-error");
+    e.hidden = !out.length;
+    if (out.length) e.textContent = out.map(p => p.title).join(", ") + " no tiene plan de " + comboMonthsLabel(months) + ": lo quitamos de tu combo.";
+    renderComboBuilderCart();
+  }
+
   function openComboBuilder(preset) {
     comboBuilderCart = Array.isArray(preset) ? preset.slice() : [];
+    comboMonths = 1; comboExtras = []; comboTab = "combo";
     document.getElementById("build-combo-error").hidden = true;
     document.getElementById("build-combo-manual-email").value = "";
     document.getElementById("build-combo-manual-password").value = "";
@@ -1913,7 +1967,8 @@
     document.getElementById("build-combo-modal").hidden = true;
   }
 
-  async function startCustomComboCheckout(platforms, clientEmail, clientPassword) {
+  async function startCustomComboCheckout(platforms, clientEmail, clientPassword, plan = { comboMonths: 1, comboExtras: [] }) {
+    const count = platforms.length + plan.comboExtras.length;
     const modal = document.getElementById("checkout-modal");
     modal.hidden = false;
     showCheckoutState("loading");
@@ -1923,11 +1978,11 @@
       beforeAccounts = cachedDashboard.length ? cachedDashboard : (await api("/dashboard")).accounts || [];
       const order = await api("/checkout", {
         method: "POST",
-        body: { customComboPlatforms: platforms, clientEmail, clientPassword, saleLink: activeSaleCode || undefined },
+        body: { customComboPlatforms: platforms, ...plan, clientEmail, clientPassword, saleLink: activeSaleCode || undefined },
       });
       activeSaleCode = null;
 
-      adBeginCheckout("combo-armado", "Combo: " + platforms.join(" + "), order.amount, order.orderName, order.meta);
+      adBeginCheckout("combo-armado", "Combo: " + [...platforms, ...plan.comboExtras].join(" + "), order.amount, order.orderName, order.meta);
       await ensureYapeInfo();
       document.getElementById("checkout-amount").textContent = "S/ " + order.amount;
       document.getElementById("checkout-amount-copy").dataset.copy = order.amount;
@@ -1938,10 +1993,10 @@
       document.getElementById("checkout-waiting-text").textContent = "Esperando tu pago…";
 
       showCheckoutState("ready");
-      startPolling(beforeAccounts, platforms.length);
+      startPolling(beforeAccounts, count);
       armPayExpiry({
         expiresInMs: order.expiresInMs, amount: order.amount, check: orderPayCheck(order.orderName),
-        restart: () => startCustomComboCheckout(platforms, clientEmail, clientPassword),
+        restart: () => startCustomComboCheckout(platforms, clientEmail, clientPassword, plan),
       });
     } catch (err) {
       if (err.isBusinessError) {
@@ -1950,7 +2005,7 @@
       } else {
         const reserveInfo = { platformLabel: "tu combo", amount: null };
         showCheckoutReserved(reserveInfo);
-        startPolling(beforeAccounts, platforms.length, reserveInfo);
+        startPolling(beforeAccounts, count, reserveInfo);
       }
     }
   }
@@ -1962,24 +2017,37 @@
       const btn = e.target.closest(".build-combo-add-btn");
       if (!btn || btn.disabled) return;
       const platform = btn.dataset.platform;
-      if (!comboBuilderCart.includes(platform)) comboBuilderCart.push(platform);
+      if (comboTab === "extra") { if (!comboExtras.includes(platform)) comboExtras.push(platform); }
+      else {
+        if (!comboBuilderCart.includes(platform)) comboBuilderCart.push(platform);
+        comboExtras = comboExtras.filter(x => x !== platform); // ya va en el combo
+      }
       renderComboBuilderCart();
+    });
+    document.getElementById("build-combo-months").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-months]");
+      if (b) setComboMonths(Number(b.dataset.months));
+    });
+    document.getElementById("build-combo-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
+      if (b) { comboTab = b.dataset.tab; renderComboBuilderCart(); }
     });
 
     document.getElementById("build-combo-cart-list").addEventListener("click", (e) => {
       const btn = e.target.closest(".build-combo-remove-btn");
       if (!btn) return;
-      comboBuilderCart = comboBuilderCart.filter(p => p !== btn.dataset.platform);
+      if (btn.dataset.extra) comboExtras = comboExtras.filter(p => p !== btn.dataset.platform);
+      else comboBuilderCart = comboBuilderCart.filter(p => p !== btn.dataset.platform);
       renderComboBuilderCart();
     });
 
     document.getElementById("build-combo-buy-btn").addEventListener("click", () => {
-      if (comboBuilderCart.length < MIN_CUSTOM_COMBO_ITEMS) return;
+      const { items, extras, total } = comboBuilderSelection();
+      if (items.length < MIN_CUSTOM_COMBO_ITEMS) return;
       const errorEl = document.getElementById("build-combo-error");
       errorEl.hidden = true;
 
-      const { items, total } = comboBuilderSelection();
-      const manualItems = items.filter(p => isManualActivationPlatform(p.platform));
+      const manualItems = [...items, ...extras].filter(p => isManualActivationPlatform(p.platform));
       let clientEmail, clientPassword;
       if (manualItems.length > 0) {
         clientEmail = document.getElementById("build-combo-manual-email").value.trim();
@@ -1998,17 +2066,19 @@
         }
       }
 
-      const platforms = [...comboBuilderCart];
+      const platforms = items.map(p => p.platform);
+      const plan = { comboMonths, comboExtras: extras.map(p => p.platform) };
       closeComboBuilder();
-      adTrack("AddToCart", adContent("combo-armado", "Combo: " + platforms.join(" + ")));
+      adTrack("AddToCart", adContent("combo-armado", "Combo: " + [...platforms, ...plan.comboExtras].join(" + ")));
       if (!isAuthenticated) {
         startGuestCheckout({
-          kind: "armado", id: "armado", platforms, clientEmail, clientPassword, expected: platforms.length,
-          platformLabel: "Tu combo de " + platforms.length, price: total.toFixed(2).replace(/\.00$/, ""),
+          kind: "armado", id: "armado", platforms, plan, clientEmail, clientPassword, expected: platforms.length + plan.comboExtras.length,
+          platformLabel: "Tu combo de " + platforms.length + (comboMonths > 1 ? " · " + comboMonthsLabel(comboMonths) : "")
+            + (extras.length ? " + " + extras.length + (extras.length > 1 ? " anuales" : " anual") : ""), price: total.toFixed(2).replace(/\.00$/, ""),
         });
         return;
       }
-      withEmail(() => startCustomComboCheckout(platforms, clientEmail, clientPassword));
+      withEmail(() => startCustomComboCheckout(platforms, clientEmail, clientPassword, plan));
     });
   }
 
@@ -3000,12 +3070,12 @@
     setFormError("guest-error", "");
     const btn = document.getElementById("guest-pay");
     btn.disabled = true;
-    const { kind, id, platforms, months, clientEmail, clientPassword, expected, platformLabel } = guestCtx;
+    const { kind, id, platforms, plan, months, clientEmail, clientPassword, expected, platformLabel } = guestCtx;
     const lp0 = document.querySelector("#checkout-loading p");
     if (lp0) lp0.textContent = "Preparando tu orden…";
     showCheckoutState("loading");
     try {
-      const body = { email, clientEmail, clientPassword, ...(kind === "combo" ? { comboId: id } : kind === "armado" ? { customComboPlatforms: platforms } : { platform: id, months }) };
+      const body = { email, clientEmail, clientPassword, ...(kind === "combo" ? { comboId: id } : kind === "armado" ? { customComboPlatforms: platforms, ...plan } : { platform: id, months }) };
       const order = await api("/guest/checkout", { method: "POST", body });
       rememberEmail(email);
       adBeginCheckout(kind === "platform" ? id : "combo-" + id, platformLabel || id, order.amount, order.gid, order.meta);
@@ -3055,7 +3125,7 @@
 
   // «Ya tengo cuenta»: el camino de siempre (inicia sesión y retoma esta misma compra).
   function guestLoginAndBuy(ctx) {
-    requireAuth(() => withEmail(() => ctx.kind === "armado" ? startCustomComboCheckout(ctx.platforms, ctx.clientEmail, ctx.clientPassword)
+    requireAuth(() => withEmail(() => ctx.kind === "armado" ? startCustomComboCheckout(ctx.platforms, ctx.clientEmail, ctx.clientPassword, ctx.plan)
       : startCheckout({ kind: ctx.kind, id: ctx.id, months: ctx.months, clientEmail: ctx.clientEmail, clientPassword: ctx.clientPassword, isReserve: false, platformLabel: ctx.platformLabel, price: ctx.price })),
       { label: ctx.platformLabel, price: ctx.price, image: ctx.image });
   }
