@@ -1,5 +1,5 @@
 import { db } from "../db/db";
-import { getAccountById } from "../db/access.repository";
+import { getAccountById, type AccessAccountWithProfiles } from "../db/access.repository";
 import { sameEmailGroupIds } from "../db/codes.repository";
 import { listManualOverridesForAccount } from "../db/manual-overrides.repository";
 import { TOTP_SOURCE_ID } from "./codes-lookup.service";
@@ -108,10 +108,20 @@ export function replaceChatgptGroup(accountId: number, input: {
 /** Por qué una cuenta NO está vacía (null = vacía y se puede tocar). */
 export function accountBusyReason(accountId: number): string | null {
   const acc = getAccountById(accountId);
-  if (!acc) return "Cuenta no encontrada.";
+  return acc ? busyReasonOf(acc) : "Cuenta no encontrada.";
+}
+
+/** El cliente del mayorista ya se cambió a otra cuenta y el perfil le quedó apartado: es un sobrante, no su stock. */
+function movedAway(profileId: number, wholesalerId: number): boolean {
+  return !!db.prepare(`
+    SELECT 1 FROM account_change_undo WHERE from_kind = 'profile' AND from_profile_id = ? AND wholesaler_id = ? AND undone_at IS NULL LIMIT 1
+  `).get(profileId, wholesalerId);
+}
+
+export function busyReasonOf(acc: AccessAccountWithProfiles): string | null {
   const clients = acc.profiles.filter(p => p.clientPhone).length;
   if (clients > 0) return `Esta cuenta tiene ${clients} cliente(s): no está vacía.`;
-  if (acc.profiles.some(p => p.wholesalerId != null)) return "Esta cuenta tiene perfiles asignados a un mayorista: no está vacía.";
+  if (acc.profiles.some(p => p.wholesalerId != null && !movedAway(p.id, p.wholesalerId))) return "Esta cuenta tiene perfiles asignados a un mayorista: no está vacía.";
   if (listManualOverridesForAccount(acc.platform, acc.email).length > 0) return "Esta cuenta tiene reemplazos en uso: no está vacía.";
   return null;
 }

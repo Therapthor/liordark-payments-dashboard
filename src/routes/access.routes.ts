@@ -1,5 +1,5 @@
 import { OZARK_ID, ozarkOptionsFor } from "../services/ozark.service";
-import { BulkError, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
+import { BulkError, busyReasonOf, replaceChatgptGroup, chatgptGroupSize, resetEmptyAccountTo30, deleteEmptyAccount, restoreDeletedAccount } from "../services/account-bulk.service";
 import { findCustomerByEmail, findCustomerByPhone } from "../db/customer.repository";
 import { manguitoPlanFor } from "../services/prorrateo.service";
 import { Router } from "express";
@@ -146,6 +146,8 @@ function withStatus(account: AccessAccountWithProfiles) {
     brain:    isBrainPlatform(account.platform),
     // ChatGPT: cuántas filas comparten este correo («🔁 Reemplazar en todas (N)»).
     chatgptGroup: chatgptGroupSize(account.id, account.platform),
+    // Sin ningún cliente: muestra el botecito 🗑 (borra sin confirmar, con «Deshacer»).
+    canDelete: busyReasonOf(account) === null,
   };
 }
 

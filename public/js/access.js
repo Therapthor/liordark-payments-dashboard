@@ -338,7 +338,7 @@
 
   // «Vacías» = cuentas sin ningún cliente (ni perfil con cliente ni perfil
   // reservado a un mayorista). Libres = perfiles que se pueden vender.
-  const isEmptyAccount = a => a.profiles.every(p => !p.clientPhone && p.wholesalerId == null);
+  const isEmptyAccount = a => a.canDelete || a.profiles.every(p => !p.clientPhone && p.wholesalerId == null);
   const freeProfileCount = a => a.profiles.filter(p => !p.clientPhone && p.wholesalerId == null).length;
   const EMPTY_KEY = "access-empty-filter";
   function readEmptyFilter(platform) {
@@ -381,6 +381,27 @@
   }
 
   // ── Cuentas vacías: «↺ 30 días» y «🗑 Borrar» (sin confirmar, con «Deshacer») ──
+  async function deleteEmpty(btn) {
+    btn.disabled = true;
+    const id = Number(btn.dataset.accountId);
+    const redraw = async () => { if (activePlatformDetail) renderPlatformAccounts(); if (activeQuery) await refresh(); };
+    try {
+      const { token } = await api("/accounts/" + id + "/empty-delete", { method: "POST" });
+      const gone = activePlatformAccounts.find(x => x.id === id);
+      const card = btn.closest(".access-account");
+      activePlatformAccounts = activePlatformAccounts.filter(x => x.id !== id);
+      if (activeQuery && card) card.remove();
+      if (activePlatformDetail) renderPlatformAccounts();
+      if (gone) refreshPlatformSummaryText(gone.platform);
+      showUndo("Borrada", async () => {
+        const { account } = await api("/accounts/restore", { method: "POST", body: JSON.stringify({ token }) });
+        if (activePlatformDetail && String(account.platform).toUpperCase() === String(activePlatformDetail).toUpperCase()) activePlatformAccounts.push(account);
+        await redraw();
+        refreshPlatformSummaryText(account.platform);
+      });
+    } catch (err) { btn.disabled = false; alert(err.message); }
+  }
+
   function wireEmptyRows(target) {
     target.querySelectorAll(".access-empty-reset").forEach(btn => {
       btn.addEventListener("click", async () => {
@@ -394,27 +415,7 @@
         } catch (err) { btn.disabled = false; alert(err.message); }
       });
     });
-    target.querySelectorAll(".access-empty-del").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        const id = Number(btn.dataset.accountId);
-        try {
-          const { token } = await api("/accounts/" + id + "/empty-delete", { method: "POST" });
-          const gone = activePlatformAccounts.find(x => x.id === id);
-          activePlatformAccounts = activePlatformAccounts.filter(x => x.id !== id);
-          renderPlatformAccounts();
-          if (gone) refreshPlatformSummaryText(gone.platform);
-          showUndo("Borrada", async () => {
-            const { account } = await api("/accounts/restore", { method: "POST", body: JSON.stringify({ token }) });
-            if (activePlatformDetail && String(account.platform).toUpperCase() === String(activePlatformDetail).toUpperCase()) {
-              activePlatformAccounts.push(account);
-              renderPlatformAccounts();
-            }
-            refreshPlatformSummaryText(account.platform);
-          });
-        } catch (err) { btn.disabled = false; alert(err.message); }
-      });
-    });
+    target.querySelectorAll(".access-empty-del").forEach(btn => btn.addEventListener("click", () => deleteEmpty(btn)));
   }
 
   // Aviso «Borrada · Deshacer» de ~6 s (abajo, sobre la barra del celular).
@@ -685,6 +686,7 @@
             <button type="button" class="btn-secondary btn-sm access-open-code" data-account-id="${account.id}" data-platform="${escapeHtml(account.platform)}" data-email="${escapeHtml(account.email)}" title="Ver el código de este correo">🔢 Código</button>
             <button type="button" class="btn-secondary btn-sm access-provider-support" data-account="${accountAttr}" title="Pedir soporte al proveedor por WhatsApp">🔑 Soporte</button>
             ${canResetExpiry(account) ? `<button type="button" class="btn-secondary btn-sm access-reset-expiry" data-account-id="${account.id}" data-clients="${occupiedCount}" title="Resetear fecha: que venza en 30 días desde hoy">📅 30 días</button>` : ""}
+            ${account.canDelete ? `<button type="button" class="btn-secondary btn-sm access-trash" data-account-id="${account.id}" title="Borrar esta cuenta vacía (puedes deshacer unos segundos)" aria-label="Borrar cuenta">🗑</button>` : ""}
             <button type="button" class="btn-secondary btn-sm access-duplicate" data-account-id="${account.id}" title="Crear otra cuenta igual, con todos los perfiles libres">⧉ Duplicar</button>
             <button type="button" class="btn-secondary btn-sm access-provider-renew-request" data-account="${accountAttr}" title="Pedir al proveedor que renueve esta cuenta">🔁 Renovar proveedor</button>
           </span>
@@ -894,6 +896,8 @@
         window.open(waLink(phone, msg), "_blank");
       });
     });
+
+    target.querySelectorAll(".access-trash").forEach(btn => btn.addEventListener("click", (e) => { e.preventDefault(); deleteEmpty(btn); }));
 
     target.querySelectorAll(".access-reset-expiry").forEach(btn => {
       btn.addEventListener("click", async (e) => {

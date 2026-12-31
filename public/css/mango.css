@@ -1723,6 +1723,8 @@ button.mp-kpi:active { transform: scale(0.98); }
 #access-platform-empty-toggle.is-active { background: var(--mp-ink); border-color: var(--mp-ink); color: #fff; }
 #access-platform-detail .mp-toolbar-tools { flex-wrap: wrap; }
 .access-empty-list { display: grid; gap: 6px; }
+.access-trash { width: 34px; padding-inline: 0 !important; justify-content: center; }
+@media (max-width: 720px) { .access-trash { width: 40px; } }
 .access-empty-row {
   display: grid; grid-template-columns: minmax(0, 2.2fr) auto auto auto auto; align-items: center; gap: 6px 14px;
   padding: 9px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--mp-line); font-size: 13.5px;
@@ -3181,7 +3183,7 @@ body.mv-on, body.mv-on * { cursor: grabbing !important; -webkit-user-select: non
   .access-acc-tags { grid-area: 1 / 6 / 3; }
 }
 @container cuentas (min-width: 1240px) {
-  .access-account-summary { grid-template-columns: minmax(0, 1fr) 82px 142px 86px 70px 176px 344px; }
+  .access-account-summary { grid-template-columns: minmax(0, 1fr) 82px 142px 86px 70px 160px 376px; }
   .access-account-summary-actions { grid-area: 1 / 7 / 3; flex-wrap: nowrap; justify-content: flex-end; margin-top: 0; }
 }
 
