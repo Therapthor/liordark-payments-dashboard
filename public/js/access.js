@@ -1483,7 +1483,7 @@
         : select.value === "mailreader_bandeja"
         ? "Cuentas — una por línea: <code>correo:contraseña https://www.mailreader.tech/read_code?uuid=…</code>"
         : "Cuentas — una por línea: <code>correo:contraseña https://mibalu.fun/buzon/…</code>")
-      : "Cuentas — una por línea, formato <code>correo:contraseña</code>";
+      : "Cuentas — una por línea: <code>correo:contraseña</code> o separados por espacio";
     lines.placeholder = totp
       ? "correo1@gmail.com:clave123 JBSWY3DPEHPK3PXP\ncorreo2@gmail.com:clave456 KRUG KZTB OBXW 6ZLT"
       : key
@@ -1495,6 +1495,38 @@
         ? "correo1@example.com:clave123 https://www.mailreader.tech/read_code?uuid=xxxx\ncorreo2@example.com:clave456 https://www.mailreader.tech/read_code?uuid=yyyy"
         : "correo1@juanpa.tel:clave123 https://mibalu.fun/buzon/xxxx\ncorreo2@juanpa.tel:clave456 https://mibalu.fun/buzon/yyyy")
       : BULK_CODE_LINES_DEFAULT;
+  }
+
+  // Ordena lo pegado como «correo:contraseña …»: acepta espacios, tabulación,
+  // | ; , - → entre los dos, etiquetas («Correo: … Contraseña: …»), numeración
+  // y la contraseña en la línea de abajo. Lo que no se entiende queda tal cual
+  // (parseBulkLines avisa) y cada cuenta se queda en su misma línea.
+  const MAIL_RE = /[^\s@:|;,<>()"'=]+@[^\s@:|;,<>()"'=]+\.[A-Za-z]{2,}/;
+  function tidyAccountLines(text, codeSource) {
+    const rows = String(text || "").replace(/[\u200b-\u200d\u2060\ufeff]/g, "").split("\n").map(l => l.trim());
+    // Correo solo y su contraseña debajo: se juntan.
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const m = rows[i].match(MAIL_RE);
+      if (!m || /[^\s:]/.test(rows[i].slice(m.index + m[0].length)) || !rows[i + 1] || MAIL_RE.test(rows[i + 1])) continue;
+      rows[i] = rows[i].replace(/[\s:]+$/, "") + " " + rows[i + 1];
+      rows[i + 1] = "";
+    }
+    return rows.map(row => {
+      const m = row.match(MAIL_RE);
+      if (!m || !/^[^\p{L}\p{N}]*(\d{1,3}(\s*[.)\-:]\s*|\s+))?[^\p{L}\p{N}]*((correo|e-?mail|usuario|user|cuenta)\s*[:=]?\s*)?$/iu.test(row.slice(0, m.index))) return row;
+      const after = row.slice(m.index + m[0].length);
+      // Un solo separador: lo que siga ya es la contraseña (puede empezar con un signo).
+      const sep = after.match(/^\s*(?::|\||;|,|-+>|=+>?|→|-{2,}|[-–—/](?=\s))?\s*/)[0];
+      if (!sep) return row;
+      let rest = after.slice(sep.length);
+      if (/\s/.test(sep)) rest = rest.replace(/^[^\p{L}\p{N}\s]*\s*(contraseña|contrasena|clave|password|pass|pwd)\s*[:=]\s*/iu, "");
+      if (codeSource) {
+        // Detrás va además la clave o el link: también se acepta «correo | contraseña | link».
+        rest = rest.replace(/\s+[|;,–—-]\s+/g, " ");
+        if (!/\s/.test(rest)) rest = rest.replace(/\|(?=[^|]+$)/, " ");
+      }
+      return rest ? m[0] + ":" + rest : row;
+    }).join("\n");
   }
 
   // Separa y revisa las líneas del lote ANTES de mandarlas — mismo criterio
@@ -1532,7 +1564,7 @@
       }
       const idx = rest.indexOf(":");
       if (idx === -1 || !rest.slice(0, idx).trim() || !rest.slice(idx + 1).trim()) {
-        errors.push({ line, message: "debe tener el formato correo:contraseña." });
+        errors.push({ line, message: "falta el correo o la contraseña (correo:contraseña o correo contraseña)." });
       }
     });
     return { count, errors };
@@ -1547,6 +1579,14 @@
       if (/^(www\.)?spotpre\.com$/i.test(u.hostname)) return /^\/inbox\/[A-Za-z0-9_-]{8,64}\/?$/.test(u.pathname);
       return /^\/buzon\/[A-Za-z0-9-]{8,80}\/?$/.test(u.pathname);
     } catch { return false; }
+  }
+
+  /** Deja el cuadro ordenado (así se ve lo que se entendió) y devuelve su texto. */
+  function tidyBulkBox() {
+    const box = document.getElementById("bulk-lines");
+    const text = tidyAccountLines(box.value, document.getElementById("bulk-code-source").value);
+    if (text !== box.value) box.value = text;
+    return text;
   }
 
   function showBulkErrors(errors) {
@@ -1588,6 +1628,7 @@
     document.getElementById("bulk-platform").addEventListener("change", applyBulkCodeSuggestion);
     document.getElementById("bulk-platform").addEventListener("change", syncBulkRenewalVisibility);
     document.getElementById("bulk-provider").addEventListener("change", applyBulkCodeSuggestion);
+    document.getElementById("bulk-lines").addEventListener("change", tidyBulkBox);
     document.getElementById("bulk-code-source").addEventListener("change", () => { bulkCodeTouched = true; syncBulkCodeHint(); });
     document.getElementById("bulk-lines").addEventListener("input", () => { document.getElementById("bulk-error").hidden = true; });
 
@@ -1598,7 +1639,7 @@
         platform:  document.getElementById("bulk-platform").value,
         provider:  document.getElementById("bulk-provider").value,
         expiresAt: document.getElementById("bulk-expires").value,
-        lines:     document.getElementById("bulk-lines").value,
+        lines:     tidyBulkBox(),
         providerRenewalEnabled:    renewalEnabled,
         providerRenewalCost:       renewalEnabled ? document.getElementById("bulk-renewal-cost").value : "",
         providerRenewalCurrency:   document.getElementById("bulk-renewal-currency").value,
