@@ -1543,3 +1543,5 @@ body[data-nav-dir] .topnav .nav-btn.active { animation: mpTabPop 420ms var(--eas
 .checkout-choose > * { width: 100%; box-sizing: border-box; }
 .choose-opt, .choose-opt-body { text-align: left; }
 .choose-breakdown { max-width: none; }
+/* El globito de Manguito Pro espera: nunca encima de una ventana abierta (ingresar, correo, pago) */
+body:has(.modal-backdrop:not([hidden])) .mg-tour { visibility: hidden; }

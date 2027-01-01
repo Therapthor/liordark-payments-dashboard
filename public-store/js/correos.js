@@ -65,5 +65,20 @@
     const goodUser = fixName(user), goodHost = FIXES[host];
     return goodUser || goodHost ? (goodUser || user) + "@" + (goodHost || host) : "";
   }
-  window.Correos = { FIXES, valid, fix, used: usedEmails, remember: rememberEmail, forget: e => saveUsedEmails(usedEmails().filter(x => x !== e)) };
+  // Código pedido y aún sin escribir. Al salir a ver el correo, el celular puede cerrar la página: al volver
+  // se sigue en «Escribe tu código» en vez de empezar de cero. No guarda el código. Vale 10 min, como en el servidor.
+  function espera(key) {
+    const leer = () => {
+      try { const f = JSON.parse(localStorage.getItem(key) || "null"); return f && f.hasta > Date.now() && f.hasta < Date.now() + 11 * 60e3 ? f : null; } catch { return null; }
+    };
+    const guarda = f => { try { localStorage.setItem(key, JSON.stringify(f)); } catch { /* sin almacenamiento */ } };
+    return {
+      /** Lo pendiente (o null) con `seg` = segundos que faltan para poder reenviar. */
+      ver() { const f = leer(); return f ? { ...f, seg: Math.max(0, Math.ceil((f.reenvio - Date.now()) / 1000)) } : null; },
+      nuevo(datos, seg) { guarda({ ...datos, hasta: Date.now() + 10 * 60e3, reenvio: Date.now() + (seg || 60) * 1000 }); },
+      cambia(datos) { const f = leer(); if (f) guarda({ ...f, ...datos }); },
+      borra() { try { localStorage.removeItem(key); } catch { /* sin almacenamiento */ } },
+    };
+  }
+  window.Correos = { codigo: espera("lq_codigo"), confirmar: espera("lq_confirmar"), FIXES, valid, fix, used: usedEmails, remember: rememberEmail, forget: e => saveUsedEmails(usedEmails().filter(x => x !== e)) };
 })();

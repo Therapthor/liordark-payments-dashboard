@@ -25,13 +25,14 @@ import {
   issueCustomerSession,
   customerIdFromRequest,
   staleSessionCustomerId,
+  networkOf,
   CUSTOMER_SESSION_COOKIE,
   hashPassword,
   requireCustomerSession,
   type RequestWithCustomer,
 } from "../services/customer-auth.service";
 import { db } from "../db/db";
-import { allowSend, allowVerify, allowHits, maskEmailDots, issueCode, verifyCode, newTicket, pendingRegistration, pendingMerge, RESEND_COOLDOWN_SEC, type Gate } from "../services/email-login.service";
+import { allowSend, allowVerify, allowHits, maskEmailDots, issueCode, verifyCode, newTicket, noteEnter, liveEnterTicket, pendingRegistration, pendingMerge, RESEND_COOLDOWN_SEC, type Gate } from "../services/email-login.service";
 import { mergeCustomers, mergeSummary, emailIsDead } from "../services/customer-merge.service";
 import { sendEmail, maskEmail } from "../services/email.service";
 import { deliveryStateForTicket } from "../services/resend-webhook.service";
@@ -73,7 +74,7 @@ const MAX_REGISTRATIONS_PER_IP = 3;
 const USE_EMAIL_MESSAGE = "Ahora entras con tu correo: te enviamos un código de 4 dígitos cada vez que entras.";
 const SUSPENDED_MESSAGE = "Tu cuenta está suspendida temporalmente. Contáctanos si es un error.";
 const LOGIN_GENERIC = "Si el correo está registrado, te enviamos un código. Revisa también la carpeta de spam.";
-const BAD_CODE = "Código incorrecto o vencido. Si ya lo intentaste varias veces, pide uno nuevo.";
+const BAD_CODE = "Código incorrecto o vencido. Usa el último que te enviamos o pide uno nuevo.";
 
 function lockedMessage(retryAfterSeconds: number): string {
   return `Por seguridad tu acceso quedó bloqueado por ${lockoutDurationText(retryAfterSeconds)}. ${HELP}`;
@@ -186,11 +187,15 @@ const MAX_ATTACH_PER_PHONE_HOUR = 3;
 /** Los que entran solo con correo no tienen celular: guardan uno interno que nunca coincide con uno real (empieza con 000). */
 const isPlaceholderPhone = isInternalPhone;
 
-type CodeStart = { ok: true; ticket: string; maskedEmail?: string } | { ok: false; status: number; body: Record<string, unknown> };
+type CodeStart = { ok: true; ticket: string; maskedEmail?: string; resendIn?: number } | { ok: false; status: number; body: Record<string, unknown> };
 
 async function startCode(req: import("express").Request, email: string, extra: { phone?: string; customerId?: number | undefined }, masked: boolean): Promise<CodeStart> {
+  const network = networkOf(clientIp(req));
   const gate = allowSend(email, clientIp(req));
   if (!gate.ok) {
+    // Ya tiene un código vigente en su correo: se le lleva a escribirlo, en vez de hacerlo esperar.
+    const live = liveEnterTicket(email, network, extra.customerId ?? null, extra.phone ?? "");
+    if (live) return { ok: true, ticket: live, resendIn: gate.reason === "cooldown" ? gate.retryAfterSec : RESEND_COOLDOWN_SEC, ...(masked ? { maskedEmail: maskEmailDots(email) } : {}) };
     const body = gate.reason === "cooldown"
       ? { message: `Espera ${gate.retryAfterSec} s para pedir otro código.`, retryAfterSeconds: gate.retryAfterSec }
       : { message: "Pediste demasiados códigos. Prueba de nuevo en una hora.", retryAfterSeconds: gate.retryAfterSec };
@@ -199,6 +204,7 @@ async function startCode(req: import("express").Request, email: string, extra: {
   const ticket = newTicket();
   const sent = await issueCode({ purpose: "register", email, phone: extra.phone ?? "", customerId: extra.customerId, ticket });
   if (!sent) return { ok: false, status: 502, body: { message: "No pudimos enviar el correo ahora. Intenta de nuevo en un momento." } };
+  noteEnter(email, network);
   return { ok: true, ticket, ...(masked ? { maskedEmail: maskEmailDots(email) } : {}) };
 }
 
@@ -207,7 +213,7 @@ router.post("/enter", async (req, res) => {
   if (ipLock) return res.status(ipLock.status).json({ message: ipLock.message });
   const ip = clientIp(req);
   const reply = (r: CodeStart) => r.ok
-    ? res.json({ ok: true, step: "code", ticket: r.ticket, ...(r.maskedEmail ? { maskedEmail: r.maskedEmail } : {}), resendInSeconds: RESEND_COOLDOWN_SEC })
+    ? res.json({ ok: true, step: "code", ticket: r.ticket, ...(r.maskedEmail ? { maskedEmail: r.maskedEmail } : {}), resendInSeconds: r.resendIn ?? RESEND_COOLDOWN_SEC })
     : res.status(r.status).json(r.body);
 
   // «Confirma que eres tú»: dispositivo o red nuevos → código al correo de la cuenta.

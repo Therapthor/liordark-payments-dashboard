@@ -140,7 +140,9 @@
       : buying ? "Te enviamos un código para entrar."
       : "Te enviamos un código a tu correo.";
     ["enter-error", "code-error", "email-form-error", "confirm-error"].forEach(id => setFormError(id, ""));
-    if (confirmInfo) showConfirmCard(); else showStartCard();
+    const wait = window.Correos.codigo.ver(); // ya le llegó un código: sigue donde se quedó
+    if (wait) showCodeCard({ ticket: wait.ticket, shown: wait.shown }, wait.seg, true);
+    else if (confirmInfo) showConfirmCard(); else showStartCard();
     document.getElementById("auth-modal").hidden = false;
   }
 
@@ -170,6 +172,7 @@
   // Una sola pantalla (sin pestañas ni registro). Con celular: si tiene correo, el código va
   // a ese correo (tapado en pantalla); si no, se pide un correo. Cuenta nueva = correo nuevo.
   let codeFlow = null; // { ticket, shown } · shown = correo tapado o el que escribió
+  let authLink = "";    // #codigos, #soporte… de donde vino: se guarda con el código para volver ahí
   let enterPhone = "";  // celular (9 dígitos) que está esperando su correo
   let enterSmsToken = ""; // prueba de que el celular es suyo (SMS), para poder registrar el correo
 
@@ -236,8 +239,10 @@
     return input.value;
   }
 
-  function showCodeCard(flow, resendIn) {
+  function showCodeCard(flow, resendIn, resumed) {
     codeFlow = flow;
+    if (resumed) window.Correos.codigo.cambia({ cerrado: false });
+    else if (flow.kind !== "sms") window.Correos.codigo.nuevo({ ticket: flow.ticket, shown: flow.shown, link: authLink }, resendIn);
     if (flow.kind === "sms") sentText("code-text", "Te enviamos un SMS a ", flow.shown, ".");
     else sentText("code-text", "Lo enviamos a ", flow.shown, ". Revisa también el spam.");
     document.getElementById("code-submit").textContent = flow.kind === "sms" ? "Continuar" : authSubmitLabel;
@@ -245,7 +250,7 @@
     const input = document.getElementById("code-input");
     input.value = "";
     showAuthCard("code-card");
-    startCooldown(document.getElementById("code-resend"), resendIn || 60, "Reenviar", "auth");
+    startCooldown(document.getElementById("code-resend"), resendIn ?? 60, "Reenviar", "auth");
     setTimeout(() => input.focus(), 50);
     startCodeWatch(flow);
   }
@@ -308,7 +313,7 @@
     sync();
     codeWatch.sync = setInterval(sync, 500);
   }
-  function changeCodeEmail() { codeFlow = null; stopCodeWatch(); showStartCard(); }
+  function changeCodeEmail() { window.Correos.codigo.borra(); codeFlow = null; stopCodeWatch(); showStartCard(); }
 
   function cooldownFrom(err) {
     return err && err.data && err.data.retryAfterSeconds && err.data.retryAfterSeconds <= 600 ? err.data.retryAfterSeconds : 0;
@@ -472,12 +477,12 @@
     document.getElementById("code-help-resend").addEventListener("click", () => document.getElementById("code-resend").click());
     document.getElementById("email-back").addEventListener("click", () => { enterPhone = ""; showStartCard(); });
     document.getElementById("confirm-other").addEventListener("click", () => { confirmInfo = null; showStartCard(); });
-    document.getElementById("nav-login-btn").addEventListener("click", () => { pendingAfterAuth = null; openAuthModal(); });
-    // Cerrar sin ingresar cancela la compra pendiente.
-    document.getElementById("auth-modal-close").addEventListener("click", () => { pendingAfterAuth = null; closeAuthModal(); });
-    document.getElementById("auth-modal").addEventListener("click", (e) => {
-      if (e.target.id === "auth-modal") { pendingAfterAuth = null; closeAuthModal(); }
-    });
+    document.getElementById("nav-login-btn").addEventListener("click", () => { pendingAfterAuth = null; authLink = ""; openAuthModal(); });
+    // Cerrar sin ingresar cancela la compra pendiente. Si había un código, la ventana ya no se abre
+    // sola al recargar, pero «Ingresar» sigue llevando a escribirlo.
+    const cancelAuth = () => { pendingAfterAuth = null; authLink = ""; window.Correos.codigo.cambia({ cerrado: true, link: "" }); closeAuthModal(); };
+    document.getElementById("auth-modal-close").addEventListener("click", cancelAuth);
+    document.getElementById("auth-modal").addEventListener("click", (e) => { if (e.target.id === "auth-modal") cancelAuth(); });
   }
 
   function setFormError(id, message) {
@@ -606,11 +611,12 @@
         ["enter-email", "enter-id"].forEach(i => rememberEmail(document.getElementById(i).value)); // queda como «Usado antes»
         codeFlow = null;
         confirmInfo = null;
+        window.Correos.codigo.borra();
         await onAuthenticated();
       } catch (err) {
         setFormError("code-error", err.message);
         codeInput.value = "";
-        if (err.data && err.data.expired) { codeFlow = null; showStartCard(); setFormError("enter-error", err.message); }
+        if (err.data && err.data.expired) { window.Correos.codigo.borra(); codeFlow = null; showStartCard(); setFormError("enter-error", err.message); }
         else codeInput.focus();
       } finally {
         btn.disabled = false;
@@ -627,6 +633,7 @@
           ? await api("/auth/enter", { method: "POST", body: { id: codeFlow.phone } })
           : await api("/auth/enter-resend", { method: "POST", body: { ticket: codeFlow.ticket } });
         startCooldown(btn, r.resendInSeconds || 60, "Reenviar", "auth");
+        if (codeFlow.kind !== "sms") window.Correos.codigo.nuevo({ ticket: codeFlow.ticket, shown: codeFlow.shown, link: authLink }, r.resendInSeconds);
         const ok = document.getElementById("code-error");
         ok.textContent = "Código nuevo enviado.";
         ok.hidden = false;
@@ -634,7 +641,7 @@
       } catch (err) {
         setFormError("code-error", err.message);
         startCooldown(btn, cooldownFrom(err), "Reenviar", "auth");
-        if (err.data && err.data.expired) { codeFlow = null; showStartCard(); }
+        if (err.data && err.data.expired) { window.Correos.codigo.borra(); codeFlow = null; showStartCard(); }
       }
     });
 
@@ -649,6 +656,7 @@
 
   async function onAuthenticated(silent, meNow) {
     isAuthenticated = true;
+    window.Correos.codigo.borra();
     loadStockAlerts();
     loadRemindState();
     closeAuthModal();
@@ -780,7 +788,11 @@
       openAuthModal({ title: "Ingresar", subtitle: "Ingresa para continuar.", button: "Entrar" });
       return;
     }
-    if (location.hash === "#manguito") {
+    // Si la página se cerró mientras veía su correo, sigue yendo a donde iba.
+    const wait = window.Correos.codigo.ver();
+    const goTo = location.hash || (wait && !wait.cerrado && wait.link) || "";
+    authLink = goTo;
+    if (goTo === "#manguito") {
       history.replaceState(null, "", location.pathname + location.search);
       pendingAfterAuth = () => location.assign("/manguito/");
       openAuthModal({ title: "Manguito Pro", subtitle: "Ingresa para usar Manguito Pro.", button: "Entrar" });
@@ -793,13 +805,13 @@
       openAuthModal({ title: "Recordarme del directo", subtitle: "Entra gratis y te avisamos por correo cuando empiece.", button: "Entrar" });
       return;
     }
-    if (location.hash === "#directo-login") {
+    if (goTo === "#directo-login") {
       history.replaceState(null, "", location.pathname + location.search);
       pendingAfterAuth = () => location.assign("/directo");
       openAuthModal({ title: "Ingresar", subtitle: "Entra gratis para ver el directo.", button: "Entrar" });
       return;
     }
-    const linkPage = LINK_PAGES[location.hash];
+    const linkPage = LINK_PAGES[goTo];
     if (linkPage) {
       history.replaceState(null, "", location.pathname + location.search);
       pendingAfterAuth = () => switchPage(linkPage);
@@ -813,7 +825,9 @@
       let state = "expired";
       try { state = (await api("/sale-link-status/" + encodeURIComponent(code))).state; } catch { /* sin red */ }
       showSaleNotice(state);
+      return;
     }
+    if (wait && !wait.cerrado && document.querySelector(".modal-backdrop:not([hidden])") === null) openAuthModal();
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -2345,6 +2359,8 @@
     const input = document.getElementById("email-reminder-input");
     input.value = "";
     document.getElementById("email-reminder-modal").hidden = false;
+    const wait = isForcedEmailMode(mode) ? window.Correos.confirmar.ver() : null; // la página se cerró al ver el correo
+    if (wait) { emailTarget = wait.email; showEmailCodeStep(wait.shown, wait.seg); return; }
     if (mode !== "change") {
       try {
         const { email } = await api("/account/email");
@@ -2360,13 +2376,14 @@
     setFormError("email-code-error", "");
     const code = document.getElementById("email-code-input");
     code.value = "";
-    startCooldown(document.getElementById("email-code-resend"), resendIn || 60, "Reenviar código", "email");
+    startCooldown(document.getElementById("email-code-resend"), resendIn ?? 60, "Reenviar código", "email");
     setTimeout(() => code.focus(), 50);
   }
 
   async function sendEmailCode(email) {
     const r = await api("/auth/email/send", { method: "POST", body: { email } });
     emailTarget = email;
+    window.Correos.confirmar.nuevo({ email, shown: r.maskedEmail }, r.resendInSeconds);
     showEmailCodeStep(r.maskedEmail, r.resendInSeconds);
   }
 
@@ -2381,6 +2398,7 @@
       const r = await api("/auth/email/verify", { method: "POST", body: { code } });
       customerHasEmail = true;
       emailNeedsFix = false;
+      window.Correos.confirmar.borra();
       updateDashboardNotifyBtn();
       closeEmailReminderModal(true);
       updateEmailBanner();
@@ -2414,6 +2432,7 @@
       if (e.target.id === "email-reminder-modal") closeEmailReminderModal();
     });
     document.getElementById("email-reminder-logout").addEventListener("click", async () => {
+      window.Correos.confirmar.borra();
       emailModalMode = "reminder";
       afterEmailSaved = null;
       document.getElementById("email-reminder-modal").hidden = true;
@@ -2457,6 +2476,7 @@
       }
     });
     document.getElementById("email-code-edit").addEventListener("click", () => {
+      window.Correos.confirmar.borra();
       document.getElementById("email-step-code").hidden = true;
       document.getElementById("email-step-input").hidden = false;
       document.getElementById("email-reminder-input").value = emailTarget;

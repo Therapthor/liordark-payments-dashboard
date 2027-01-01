@@ -31,6 +31,8 @@
   const pideCelular = tel => { celular = tel || ""; $("mg-mail-label").textContent = celular ? "Ahora escribe tu correo" : "Tu correo"; };
 
   function show(message, conKey) {
+    const pend = conKey || location.hash === "#key" ? null : C.codigo.ver();
+    if (pend) { escribe(pend.ticket, pend.shown, pend.seg); aviso(code, message); return; } // volvió de ver su correo
     const k = conKey || location.hash === "#key" || usaKey();
     ver(k ? key : mail);
     pideCelular("");
@@ -58,15 +60,19 @@
     try {
       const r = await post("/enter", celular ? { phone: celular, email: v } : { id: v });
       if (r.step === "email") { pideCelular(r.phone); correo.value = ""; correo.focus(); return; } // ese celular aún no tiene correo
-      ticket = r.ticket;
-      $("mg-code-para").textContent = r.maskedEmail || v;
-      digitos.value = ""; aviso(code, ""); ver(code); espera(r.resendInSeconds || 60); vigila(ticket);
-      setTimeout(() => digitos.focus(), 60);
+      C.codigo.nuevo({ ticket: r.ticket, shown: r.maskedEmail || v }, r.resendInSeconds);
+      escribe(r.ticket, r.maskedEmail || v, r.resendInSeconds || 60);
     } catch (err) { aviso(mail, err.message); }
     finally { btn.disabled = false; btn.classList.remove("loading"); }
   });
 
   // ── Paso 2: código ──
+  function escribe(t, para, seg) {
+    ticket = t;
+    $("mg-code-para").textContent = para;
+    digitos.value = ""; aviso(code, ""); ver(code); espera(seg); vigila(ticket);
+    setTimeout(() => digitos.focus(), 60);
+  }
   function espera(seg) {
     clearInterval(reloj);
     const hasta = Date.now() + seg * 1000;
@@ -101,24 +107,24 @@
     btn.disabled = true; btn.classList.add("loading");
     try {
       await post("/enter-verify", { ticket, code: digitos.value });
-      C.remember(correo.value); recuerda(false);
+      C.codigo.borra(); C.remember(correo.value); recuerda(false);
       clearTimeout(espia); clearInterval(reloj);
       window.MangoEntrar.done();
     } catch (err) {
       digitos.value = "";
-      if (err.data && err.data.expired) { ver(mail); aviso(mail, err.message); }
+      if (err.data && err.data.expired) { C.codigo.borra(); ver(mail); aviso(mail, err.message); }
       else { aviso(code, err.message); digitos.focus(); }
     } finally { btn.disabled = false; btn.classList.remove("loading"); }
   });
   resend.addEventListener("click", async () => {
     resend.disabled = true;
-    try { const r = await post("/enter-resend", { ticket }); aviso(code, ""); digitos.value = ""; digitos.focus(); espera(r.resendInSeconds || 60); vigila(ticket); }
+    try { const r = await post("/enter-resend", { ticket }); C.codigo.nuevo({ ticket, shown: $("mg-code-para").textContent }, r.resendInSeconds); aviso(code, ""); digitos.value = ""; digitos.focus(); espera(r.resendInSeconds || 60); vigila(ticket); }
     catch (err) {
-      if (err.data && err.data.expired) { ver(mail); aviso(mail, err.message); return; }
+      if (err.data && err.data.expired) { C.codigo.borra(); ver(mail); aviso(mail, err.message); return; }
       aviso(code, err.message); espera((err.data && err.data.retryAfterSeconds) || 30);
     }
   });
-  $("mg-code-back").addEventListener("click", () => { ver(mail); pideCelular(""); foco(correo); });
+  $("mg-code-back").addEventListener("click", () => { C.codigo.borra(); ver(mail); pideCelular(""); foco(correo); });
   otra.addEventListener("click", () => {
     const aKey = key.hidden;
     if (location.hash === "#key") history.replaceState(null, "", location.pathname);

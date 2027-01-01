@@ -162,6 +162,21 @@ export async function issueCode(p: {
   return sent;
 }
 
+// Quien pidió el código y perdió la pantalla (el celular cerró la página mientras veía su correo):
+// si vuelve a poner el mismo correo desde la misma red, sigue con el código que ya le llegó.
+const startedKey = (email: string, network: string): string => "enter-from:" + digest(email.toLowerCase() + "|" + network);
+
+export function noteEnter(email: string, network: string): void { addHit(startedKey(email, network)); }
+
+/** Pedido vigente (sin usar, sin vencer, con intentos) de ESE correo, pedido desde ESA red. */
+export function liveEnterTicket(email: string, network: string, customerId: number | null, phone: string): string | null {
+  if (countHits(startedKey(email, network), CODE_TTL_MS) < 1) return null;
+  const row = db.prepare(`SELECT * FROM email_codes WHERE purpose = 'register' AND email = ? ORDER BY id DESC LIMIT 1`).get(email.toLowerCase()) as CodeRow | undefined;
+  const live = !!row && !!row.ticket && !row.used_at && row.expires_at > Date.now() + 30_000 && row.attempts < MAX_CODE_ATTEMPTS
+    && (row.customer_id ?? null) === customerId && row.phone === phone;
+  return live ? row!.ticket : null;
+}
+
 export type VerifyResult =
   | { ok: true; row: { email: string; phone: string; customerId: number | null } }
   | { ok: false; reason: "invalid" | "locked" };
