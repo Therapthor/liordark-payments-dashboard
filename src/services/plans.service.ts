@@ -57,9 +57,10 @@ const VIX_PLANS:         PlanOption[] = [plan(1, 3, null), plan(3, 7.5, false), 
 // Spotify (2 USDT la cuenta individual, se paga mes a mes): margen chico,
 // descuentos chicos (−8/−12/−17 %).
 const SPOTIFY_PLANS:     PlanOption[] = [plan(1, 12, null), plan(3, 33, false), plan(6, 63, false), plan(12, 120, false)];
-// Adobe (1 dispositivo, cuenta individual): −13 / −20 / −30 % por mes.
-const ADOBE_PLANS:       PlanOption[] = [plan(1, 25, null), plan(3, 65, false), plan(6, 120, false), plan(12, 210, false)];
-// dic-2026: todo lo activo tiene hasta 12 meses. Donde no hay costo anotado, el
+// Adobe (1 dispositivo, 7 USDT al mes la cuenta): solo 1 y 3 meses. Los de 6 y
+// 12 se retiraron (ene-2027, pedido del dueño): el anual se vendía a pérdida.
+const ADOBE_PLANS:       PlanOption[] = [plan(1, 25, null), plan(3, 65, false)];
+// dic-2026: todo lo activo tiene hasta 12 meses (menos Adobe). Donde no hay costo anotado, el
 // anual nunca baja por mes del precio mayorista (Claude 16, Apple TV 4, Movistar 20, Viki 2).
 const CLAUDE_PLANS:      PlanOption[] = [plan(1, 20, null), plan(3, 55, false), plan(6, 105, false), plan(12, 200, false)];
 const APPLE_TV_PLANS:    PlanOption[] = [plan(1, 6, null), plan(3, 16, false), plan(6, 30, false), plan(12, 54, false)];
